@@ -47,10 +47,15 @@ export function pairStatusLabel(status) {
   }[status] || String(status || "");
 }
 
+/** The pill's words: an ask that never arrived is not "no answer in time". */
+export function pairPillLabel(pair) {
+  return pair?.status === "expired" && pair.plan?.ended_early ? "Ended: ask not delivered" : pairStatusLabel(pair?.status);
+}
+
 const PILL_CLASS = { candidate: "", proposed: "warning", asked: "warning", introduced: "active", met: "success", still_talking: "success", no_show: "failed", declined: "deleted", expired: "deleted" };
 
-function pill(status) {
-  return `<span class="status-pill ${PILL_CLASS[status] || ""}">${esc(pairStatusLabel(status))}</span>`;
+function pill(pair) {
+  return `<span class="status-pill ${PILL_CLASS[pair.status] || ""}">${esc(pairPillLabel(pair))}</span>`;
 }
 
 /** A name for a member id, from the view's members. */
@@ -131,6 +136,7 @@ function unreachedBlock(pair, view) {
     <div class="pool-unreached" role="status">
       <strong>Not reached</strong>
       <ul>${lines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>
+      ${pair.plan?.ended_early ? '<p>The pair was ended at once, so nobody is kept waiting. It does not count against them: the two can be picked again.</p>' : ""}
       ${canResend ? `<button type="button" class="secondary-button" data-resend="${esc(pair.id)}">Send again</button>` : ""}
     </div>`;
 }
@@ -190,7 +196,7 @@ export function renderPairs(view) {
           <strong>${esc(nameOf(view, pair.user_a))} &amp; ${esc(nameOf(view, pair.user_b))}</strong>
           <span class="pool-muted">${esc(pair.created_at ? new Date(pair.created_at).toLocaleString() : "")}${pair.introduced_at ? ` · introduced ${esc(new Date(pair.introduced_at).toLocaleDateString())}` : ""}</span>
         </div>
-        ${pill(pair.status)}
+        ${pill(pair)}
       </div>
       ${unreachedBlock(pair, view)}
       ${checkBlock(pair.check)}

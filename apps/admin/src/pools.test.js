@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  esc, nameOf, pairStatusLabel, pickProgressLabel, planChanges, readinessLine, renderPairs, renderPickResult, renderPoolList, renderSuggestions, toLocalInput, unreachedLines,
+  esc, nameOf, pairPillLabel, pairStatusLabel, pickProgressLabel, planChanges, readinessLine, renderPairs, renderPickResult, renderPoolList, renderSuggestions, toLocalInput, unreachedLines,
   weekdayName,
 } from "./pools.js";
 
@@ -76,8 +76,12 @@ test("a pair says who was not reached and offers to send again once Omi stopped 
   const trying = { ...asked, undelivered: { u2: { step: "match_intro", why: "no_chat", gave_up: false } } };
   assert.deepEqual(unreachedLines(trying, view), ["Aman did not get the introduction: they have no chat with Omi yet. Omi is trying again."]);
   assert.doesNotMatch(renderPairs({ ...view, pairs: [trying] }), /data-resend/);
-  // Over: the line stays, sending again would do nothing.
-  assert.doesNotMatch(renderPairs({ ...view, pairs: [{ ...asked, status: "expired" }] }), /data-resend/);
+  // Omi gave up on the ask, so the server ended the pair: the box says so, the pill does not say "no answer", and there is nothing to send again.
+  const ended = renderPairs({ ...view, pairs: [{ ...asked, status: "expired", plan: { ended_early: { why: "ask_undelivered", user_id: "u2" } } }] });
+  assert.doesNotMatch(ended, /data-resend/);
+  assert.match(ended, /ended at once, so nobody is kept waiting/);
+  assert.match(ended, />Ended: ask not delivered</);
+  assert.equal(pairPillLabel({ status: "expired", plan: { expired_count: 1 } }), "No answer in time");
   assert.deepEqual(unreachedLines({ undelivered: {} }, view), []);
   assert.doesNotMatch(renderPairs(view), /Not reached/);
 });

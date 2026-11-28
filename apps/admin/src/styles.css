@@ -528,6 +528,10 @@ tr.selected td { background: var(--primary-soft); }
   padding-left: 18px;
 }
 
+.pool-unreached p {
+  margin: 0;
+}
+
 .pool-member.is-ready {
   border-color: var(--good);
 }
