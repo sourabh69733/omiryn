@@ -77,6 +77,9 @@ export function ChatPage({ initialConversationId, userAvatar, userNames, onOpenN
   // Messages from this index on arrived while the chat was open, so they fade in; history does not.
   const newFromIndexRef = useRef(0);
   const [error, setError] = useState("");
+  // Our server did not answer when the chat opened: the last chat stays open for writing, what is
+  // written is kept, and the page tries again until the server is back.
+  const [offline, setOffline] = useState(false);
   const [composerLimit, setComposerLimit] = useState<{ until?: number; message: string; kind: "burst" | "monthly" } | null>(null);
   const [pauseNow, setPauseNow] = useState(() => Date.now());
   // Right-side drawer: earlier chats, or usage (dev only). The chat stays open beside it.
@@ -396,24 +399,47 @@ export function ChatPage({ initialConversationId, userAvatar, userNames, onOpenN
   useEffect(() => {
     if (initializedRef.current) return;
     initializedRef.current = true;
-    Promise.all([
-      apiFetch("/api/agent/status").then((response) => response.ok ? response.json() : {}),
-      fetchSummaries()
-    ]).then(([status, rows]) => {
+    void startChat();
+  }, []);
+
+  // Opens the chat to show: a linked one, else Omi's thread, else a new one. With no answer from the
+  // server, the last chat opens for writing only (see `offline`).
+  async function startChat() {
+    try {
+      const [status, rows] = await Promise.all([
+        apiFetch("/api/agent/status").then((response) => response.ok ? response.json() : {}).catch(() => ({})),
+        fetchSummaries()
+      ]);
+      setOffline(false);
       setRuntime(status);
       const urlConversationId = new URLSearchParams(window.location.search).get("conversation_id");
       const availableIds = new Set(rows.map((row) => row.id));
       // A link to a message (Vibe proof) may open an earlier chat; otherwise it is always Omi's thread.
       const linked = [urlConversationId, initialConversationId].find((id) => id && availableIds.has(id));
       const preferred = linked || omiThreadId(rows);
-      if (preferred) return openConversation(preferred);
+      if (preferred) return await openConversation(preferred);
       window.localStorage.removeItem("omiryn.activeConversationId");
-      return createConversation();
-    }).catch((caught) => {
-      setError(caught instanceof Error ? caught.message : "Could not open chat.");
+      return await createConversation();
+    } catch (caught) {
+      const lastId = savedActiveChatId();
+      if (lastId) {
+        setOffline(true);
+        setError("");
+        setConversation((current) => (current && current.id === lastId ? current : { id: lastId, agent_name: "Omi", status: "active", messages: restoreOutbox(lastId, []) }));
+      } else {
+        setError(caught instanceof Error ? caught.message : "Could not open chat.");
+      }
       setLoading(false);
-    });
-  }, []);
+    }
+  }
+
+  // While the server is away, try again every few seconds; once it answers, the real chat opens
+  // with anything written meanwhile shown as "Not sent", ready to retry.
+  useEffect(() => {
+    if (!offline) return;
+    const timer = window.setInterval(() => void startChat(), 8000);
+    return () => window.clearInterval(timer);
+  }, [offline]);
 
   useLayoutEffect(() => {
     if (loading || !conversation || !window.location.hash.startsWith("#message-")) return;
@@ -1393,6 +1419,7 @@ export function ChatPage({ initialConversationId, userAvatar, userNames, onOpenN
             {typingVisible ? <div className={`message-row agent is-new ${lastVisibleIsAgent ? "cluster-end same-cluster" : "cluster-single"}`}><span className="chat-avatar agent"><AgentOrb active /></span><div className="message agent typing-message"><div className="message-content typing-content"><span className="typing-dots"><span /><span /><span /></span></div></div></div> : null}
             {sending && slowReply ? <p className="typing-slow-note" role="status">Taking longer than usual…</p> : null}
           </div>
+          {offline ? <div className="chat-error-notice"><Notice tone="info">Can't reach Omiryn right now. You can keep writing: it's saved here and goes once we're back.</Notice></div> : null}
           {error ? <div className="chat-error-notice"><Notice tone="error">{error}</Notice></div> : null}
           {composerBlocked ? <p className={`composer-pause-note ${composerLimit?.kind === "monthly" ? "is-monthly" : ""}`} id="composer-pause-note" role="status">{composerLimit?.message}<span>{composerLimit?.kind === "monthly" ? `Resets in ${formatLimitCountdown(pauseRemainingSeconds)}` : `Try again in ${formatLimitCountdown(pauseRemainingSeconds)}`}</span></p> : null}
           {vibeNote && vibeNote.conversationId === conversation?.id && vibeStepNote(vibeNote.milestone) ? (
@@ -1792,4 +1819,12 @@ function pickerPlace(anchor: { top: number; bottom: number; left: number; right:
   const above = anchor.top - PICKER_HEIGHT - 6;
   const top = below + PICKER_HEIGHT <= viewHeight - 8 ? below : Math.max(8, Math.min(above, viewHeight - PICKER_HEIGHT - 8));
   return { width, left, top };
+}
+
+function savedActiveChatId() {
+  try {
+    return window.localStorage.getItem("omiryn.activeConversationId");
+  } catch {
+    return null;
+  }
 }
