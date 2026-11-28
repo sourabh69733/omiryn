@@ -15,6 +15,7 @@ from collections import Counter
 from datetime import datetime, tzinfo
 from typing import Any
 
+from agent.shared.language import message_language
 from agent.shared.timeline import message_time, session_gap
 
 STYLE_VERSION = 1
@@ -24,17 +25,7 @@ SHORT_CHARS = 30
 LONG_CHARS = 120
 # A message with one of these is a laugh in text.
 _LAUGH = re.compile(r"(?:\bha(?:ha)+\b|\bhe(?:he)+\b|\blol+\b|\blmao\b|\brofl\b|\bxd\b|😂|🤣|😆|💀)", re.IGNORECASE)
-_DEVANAGARI = re.compile(r"[ऀ-ॿ]")
 _EMOJI = re.compile(r"[\U0001F300-\U0001FAFF☀-➿]")
-# Romanised Hindi function words: a message with two of them, or one in a short message, is
-# Hinglish. Function words, not topic words, so the list is about how people write, not what they
-# write about; words that are also common English ("the", "main", "par") are left out.
-_HINDI_WORDS = frozenset(
-    "hai hain nahi nhi kya kyu kyun yaar yar bhi kar karo kiya toh mera meri tera teri aur abhi kuch acha accha "
-    "haan haa matlab bas tha thi ho hoga hogi ka ki ke mujhe tujhe bahut bohot bhai thik theek chal chalo "
-    "mai hum tum aap woh yeh ye kab kaha kahan kaise kaisa kaisi lekin phir fir sab".split()
-)
-_WORD = re.compile(r"[a-z]+")
 # Local hours grouped into bands for the pair lines.
 _BANDS = (("morning", range(5, 12)), ("day", range(12, 17)), ("evening", range(17, 22)), ("night", (22, 23, 0, 1, 2, 3, 4)))
 # Share of a person's messages an hour needs to count as one of their usual hours.
@@ -86,13 +77,9 @@ def style_counts(conversations: list[dict[str, Any]], zone: tzinfo) -> dict[str,
             questions += "?" in text
             laughs += bool(_LAUGH.search(text))
             emoji += bool(_EMOJI.search(text))
-            if _DEVANAGARI.search(text):
-                devanagari += 1
-            else:
-                latin = _WORD.findall(text.lower())
-                hindi = sum(1 for word in latin if word in _HINDI_WORDS)
-                if hindi >= 2 or (hindi == 1 and len(latin) <= 4):
-                    hinglish += 1
+            language = message_language(text)
+            devanagari += language == "devanagari"
+            hinglish += language == "hinglish"
             local = at.astimezone(zone)
             hours[local.hour] += 1
             days.add(local.date().isoformat())
