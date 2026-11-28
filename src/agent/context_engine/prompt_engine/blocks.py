@@ -23,6 +23,7 @@ from agent.context_engine.prompt_engine.modules.matching_understanding import (
     matching_understanding_prompt,
 )
 from agent.context_engine.prompt_engine.modules.omiryn_facts import APP_PAGES_FACTS, IDENTITY_FACTS, PRIVACY_FACTS, abilities_block
+from agent.shared.language import message_language
 from agent.context_engine.prompt_engine.modules.output_format import output_format_prompt
 from agent.context_engine.prompt_engine.modules.safety import safety_module_prompt
 from agent.context_engine.prompt_engine.modules.tone import tone_module_prompt
@@ -50,6 +51,8 @@ _SOURCE_BLOCKS = {
     "recent_sessions": "this_chat",
     "conversation_threads": "this_chat",
 }
+_LANGUAGE_NAMES = {"english": "English", "hinglish": "Hinglish (Hindi in Roman letters)", "devanagari": "Hindi (Devanagari)"}
+
 BLOCK_CHAR_LIMITS = {
     "omi": 9000,
     "rules": 4200,
@@ -88,6 +91,8 @@ class TurnFacts:
     constraints: tuple[str, ...] = ()
     earlier_constraints: tuple[str, ...] = ()
     active_topic: str | None = None
+    # english, hinglish or devanagari, from code; None when the message is too short to tell.
+    user_language: str | None = None
 
     @property
     def no_questions(self) -> bool:
@@ -119,6 +124,7 @@ def turn_facts(
         constraints=constraints,
         earlier_constraints=tuple(item for item in earlier_constraints if item not in constraints),
         active_topic=active_topic,
+        user_language=message_language(latest),
     )
 
 
@@ -266,6 +272,11 @@ def _turn_lines(facts: TurnFacts) -> str:
     asked = ", and it asks something" if facts.user_asked else ""
     words = "1 word" if facts.user_words == 1 else f"{facts.user_words} words"
     lines.append(f"Their latest message: {words}{asked}.")
+    # Said per turn because the history pulls the other way: after a Hinglish chat, an English
+    # message still got a Hinglish reply.
+    language = _LANGUAGE_NAMES.get(facts.user_language or "")
+    if language:
+        lines.append(f"It is written in {language}: reply in {language}, whatever language came before.")
     lines.append(
         "Your last reply asked them a question."
         if facts.omi_last_asked
