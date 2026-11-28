@@ -394,6 +394,7 @@ The backend review of 8 November found ten problems around the judge, none in wh
 - **The pick is a job, not a request.** The operator starts it and gets a run back at once; the job judges in short passes and stores each judgement, so a pool of forty (780 calls) no longer has to fit in one web request. The operator page polls the run and reads the proposal from it.
 - **A plan can come later.** A pair that came through the ask is introduced with no place or time. The operator can now set them afterwards; Omi tells both, the reminder is queued and the first check-in moves to after the meet.
 - **"Told" means it reached them.** A message WhatsApp or Telegram refused does not count. The ask and the introduction are tried three times; after that the pair names who was not reached and why, and the operator can send it again.
+- **An ask that cannot arrive ends the pair (decided 28 November).** When Omi gives up on an ask, the pair becomes `expired` at once instead of holding both people for two days. The other person hears "not this week" if they had already heard the ask. It is not a lapse (3.6): nobody stayed silent, so the two may be picked again. An introduction that did not arrive never ends a pair: both already said yes, and the operator sends it again.
 - **What the operator reads.** Reasons, the difference, the meet line and the chemistry line, as before. The memory statements the judge compared, the clash note and the notes on answers stay in the database.
 - **A person sees a pair only after Omi told them.** Not on the pools call either.
 
