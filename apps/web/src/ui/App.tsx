@@ -84,13 +84,30 @@ export function App() {
   useEffect(() => {
     if (authState !== "signed_in") return;
     let cancelled = false;
+    // Setup done is remembered in this browser: a server that is down must not send someone who
+    // finished setup back to it. Only the server's own answer can say setup is not done.
+    const knownComplete = () => {
+      try {
+        return window.localStorage.getItem("omiryn.basicsComplete") === "1";
+      } catch {
+        return false;
+      }
+    };
     apiFetch("/api/me/basics")
-      .then(async (response) => response.ok ? response.json() : { complete: false })
+      .then(async (response) => {
+        if (response.status >= 500) return { complete: knownComplete() };
+        return response.ok ? response.json() : { complete: false };
+      })
       .then((data) => {
+        try {
+          if (data.complete) window.localStorage.setItem("omiryn.basicsComplete", "1");
+        } catch {
+          // Not remembered; nothing else changes.
+        }
         if (!cancelled) setProfileState(data.complete ? "complete" : "incomplete");
       })
       .catch(() => {
-        if (!cancelled) setProfileState("incomplete");
+        if (!cancelled) setProfileState(knownComplete() ? "complete" : "incomplete");
       });
     return () => { cancelled = true; };
   }, [authState]);

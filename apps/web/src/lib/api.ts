@@ -27,13 +27,42 @@ export function apiWebSocketUrl(input: string) {
   return url;
 }
 
+// The sign-in settings are public (the Supabase address and its public key). They are kept in
+// this browser after the first load, so a returning user stays signed in while our server is down.
+const AUTH_CONFIG_KEY = "omiryn.authConfig";
+
+function savedAuthConfig(): AuthConfig | null {
+  try {
+    const raw = window.localStorage.getItem(AUTH_CONFIG_KEY);
+    return raw ? (JSON.parse(raw) as AuthConfig) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadAuthConfig(): Promise<AuthConfig> {
+  try {
+    const response = await fetch(apiUrl("/api/auth/config"));
+    if (!response.ok) throw new Error("Could not load sign-in configuration.");
+    const config = (await response.json()) as AuthConfig;
+    try {
+      window.localStorage.setItem(AUTH_CONFIG_KEY, JSON.stringify(config));
+    } catch {
+      // Not kept; the next load asks the server again.
+    }
+    return config;
+  } catch (error) {
+    const saved = savedAuthConfig();
+    if (saved) return saved;
+    throw error instanceof Error && error.message.startsWith("Could not") ? error : new Error("Could not load sign-in configuration.");
+  }
+}
+
 async function getAuthClient() {
   if (authClientPromise) return authClientPromise;
 
-  authClientPromise = fetch(apiUrl("/api/auth/config"))
-    .then(async (response) => {
-      if (!response.ok) throw new Error("Could not load sign-in configuration.");
-      const config = (await response.json()) as AuthConfig;
+  authClientPromise = loadAuthConfig()
+    .then((config) => {
       if (config.auth_provider !== "supabase") return null;
 
       const provider = config.providers?.supabase;
@@ -97,6 +126,11 @@ export async function signInWithGoogle() {
 export async function signOut() {
   // Unsent messages and drafts are kept in this browser; none stay for the next person.
   clearSavedWriting();
+  try {
+    window.localStorage.removeItem("omiryn.basicsComplete");
+  } catch {
+    // Nothing kept.
+  }
   const authClient = await getAuthClient();
   if (authClient) await authClient.auth.signOut();
   window.dispatchEvent(new Event("omiryn:auth-required"));
