@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from agent.context_engine.sources.match_hosting import match_hosting_sources
 from agent.jobs.worker import JobWorker
 from agent.matching.asking import MATCH_NOT_THIS_WEEK_JOB, ask_pair, run_match_ask_job
-from agent.matching.hosting import run_match_check_in_job, run_match_intro_job
+from agent.matching.hosting import Undelivered, run_match_check_in_job, run_match_intro_job
 from agent.matching.pair_chat import MATCH_CLOSED_JOB, chat_state, close_pair
 from agent.matching.pick import eligible_pairs
 from agent.matching.pool import pool_view, propose_pair
@@ -308,9 +308,11 @@ class PairChatTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_quiet_marker_is_never_shown_as_a_bubble(self) -> None:
         with patch("agent.matching.asking.utc_now", return_value=DAY), patch("agent.matching.hosting.utc_now", return_value=DAY):
             await ask_pair(self.pair["id"], created_by="op")
-            with patch("agent.proactive.service._initiative_text", new=AsyncMock(return_value="<no_reply>")):
-                self.assertFalse(await run_match_ask_job({"user_id": "ua", "kind": "match_ask", "payload": {"pair_id": self.pair["id"]}}))
+            with patch("agent.proactive.service._initiative_text", new=AsyncMock(return_value="<no_reply>")), self.assertRaises(Undelivered):
+                # A first try that wrote nothing is run again by the worker; the pair stays asked meanwhile.
+                await run_match_ask_job({"user_id": "ua", "kind": "match_ask", "payload": {"pair_id": self.pair["id"]}, "attempts": 1})
             self.assertEqual(len(get_conversation("ua-web", "ua")["messages"]), 1)  # nothing was added
+            self.assertEqual(get_match_pair(self.pair["id"])["status"], "asked")
             with patch("agent.proactive.service._initiative_text", new=AsyncMock(return_value="<no_reply><next_message>There is someone you might like.")):
                 self.assertTrue(await run_match_ask_job({"user_id": "ub", "kind": "match_ask", "payload": {"pair_id": self.pair["id"]}}))
         self.assertEqual([m["content"] for m in get_conversation("ub-web", "ub")["messages"][1:]], ["There is someone you might like."])
