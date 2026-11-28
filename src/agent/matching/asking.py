@@ -111,13 +111,59 @@ async def run_match_ask_job(job: dict[str, Any]) -> bool:
         name=facts["name"], group=facts["group"], reasons=reasons, difference=difference, purpose=_ASK_FOR_CHAT if _chat_announced() else _ASK_FOR_MEET
     )
     # Only an ask that reached the person opens their answer: the card, the tool, the two buttons.
-    return await tell_step(job, pair, user_id, kind="match_ask", user_text=f"meeting {facts['name']}", instructions=instructions, cue=_ASK_CUE)
+    sent = await tell_step(job, pair, user_id, kind="match_ask", user_text=f"meeting {facts['name']}", instructions=instructions, cue=_ASK_CUE)
+    if not sent:
+        # Omi has stopped trying (while it still tries, tell_step raises): the pair cannot go ahead.
+        end_undelivered_ask(pair["id"], user_id)
+        return False
+    after = get_match_pair(pair["id"])
+    if after is not None and after["status"] == "expired" and (after.get("plan") or {}).get("ended_early"):
+        # The other person's ask gave up while this one was being written: this person has just
+        # heard of someone, so they are told it is off.
+        _not_this_week(pair["id"], user_id)
+    return True
+
+
+def end_undelivered_ask(pair_id: str, user_id: str) -> bool:
+    """The ask could not reach `user_id` and Omi stopped trying: the pair ends now, not after the
+    two days of the answer window. Both are free for the next pick at once. The other person, if
+    they already heard the ask, is told it is not happening this week, whether or not they answered.
+
+    This is not a lapse: nobody stayed silent, so it does not count towards "asked twice with no
+    answer, never again" (agent.matching.pick.lapses). The pair keeps the note of who was not
+    reached and why. False when the pair was no longer asked (answered or lapsed in the same moment).
+    """
+    ended = False
+    now = utc_now().isoformat()
+
+    def end(plan: dict[str, Any]) -> dict[str, Any]:
+        nonlocal ended
+        ended = True
+        plan["ended_early"] = {"why": "ask_undelivered", "user_id": user_id, "at": now}
+        return plan
+
+    pair = update_match_pair_plan(pair_id, end, status="expired", only_if_status="asked")
+    if pair is None or not ended:
+        return False
+    other = pair["user_b"] if pair["user_a"] == user_id else pair["user_a"]
+    if (((pair.get("plan") or {}).get("told") or {}).get(other) or {}).get("sent"):
+        _not_this_week(pair_id, other)
+    logger.info("agent.matching.ask_ended_early pair_id=%s", pair_id)
+    return True
+
+
+def _not_this_week(pair_id: str, user_id: str) -> None:
+    from agent.jobs.queue import schedule_job
+
+    conversation = hosting_conversation(user_id)
+    schedule_job(MATCH_NOT_THIS_WEEK_JOB, user_id, conversation["id"] if conversation else None, payload={"pair_id": pair_id}, key=f"{pair_id}:ntw")
 
 
 def resend_undelivered(pair_id: str) -> list[str]:
     """The operator sends a step again to whoever it did not reach: the ask while the pair is
     asked, the introduction once it is introduced. Returns who was queued. The answer window
-    does not move."""
+    does not move. An ask Omi gave up on has already ended its pair (end_undelivered_ask), so in
+    practice this is for introductions, and for an ask still inside its three tries."""
     from agent.jobs.queue import schedule_job
 
     pair = get_match_pair(pair_id)
@@ -257,6 +303,7 @@ __all__ = [
     "MATCH_ASK_JOB",
     "MATCH_NOT_THIS_WEEK_JOB",
     "ask_pair",
+    "end_undelivered_ask",
     "heard_about",
     "open_ask_for",
     "record_answer",

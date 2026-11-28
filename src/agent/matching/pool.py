@@ -65,6 +65,7 @@ def operator_plan(plan: dict[str, Any] | None) -> dict[str, Any] | None:
         "expired_count": int(plan.get("expired_count") or 0),
         "set_by": plan.get("set_by"),
         "closed_by": plan.get("closed_by"),
+        "ended_early": plan.get("ended_early"),
         "told": {
             user_id: {key: note.get(key) for key in ("at", "sent", "step", "failed", "failed_step", "failed_at", "attempts", "gave_up", "plan_at") if note.get(key) is not None}
             for user_id, note in told.items() if isinstance(note, dict)

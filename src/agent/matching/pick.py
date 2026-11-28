@@ -172,8 +172,13 @@ def propose(ready: list[str], candidates: list[Candidate]) -> Proposal:
 def lapses(rows: list[dict[str, Any]]) -> int:
     """How many times these two were asked and the ask ran out unanswered. Each pick stores a new
     row for a pair it offers again, so the rows are counted; a row the operator put back to
-    proposed and asked again carries its own count."""
-    return sum(max(1, int((row.get("plan") or {}).get("expired_count") or 0)) for row in rows if row["status"] == "expired")
+    proposed and asked again carries its own count. A pair ended early because the ask never
+    reached someone is not a lapse: nobody stayed silent."""
+    return sum(
+        max(1, int((row.get("plan") or {}).get("expired_count") or 0))
+        for row in rows
+        if row["status"] == "expired" and not (row.get("plan") or {}).get("ended_early")
+    )
 
 
 def eligible_pairs(
