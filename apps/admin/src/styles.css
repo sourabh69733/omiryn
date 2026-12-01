@@ -171,7 +171,7 @@ input, select {
 .tone-bad { color: var(--bad); font-weight: 600; }
 .text-link { font-size: 13px; font-weight: 550; }
 
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px; }
 .stats.compact { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); margin-top: 16px; }
 .stat {
   display: grid; align-content: start; gap: 2px;
