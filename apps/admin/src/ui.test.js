@@ -66,10 +66,13 @@ test("dashboard says all clear or lists what needs a look", () => {
 
 test("funnel bars show the share kept from the step before", async () => {
   const { funnel } = await import("./ui.js");
-  const html = funnel([{ label: "Saw it", count: 10, unit: "sessions" }, { label: "Signed in", count: 4 }]);
+  const html = funnel([{ label: "Saw it", count: 10, unit: "sessions" }, { label: "Started", count: 4, unit: "sessions" }, { label: "Signed in", count: 6 }]);
   assert.match(html, /40% of previous/);
   assert.match(html, /browser sessions/);
   assert.match(html, /width:40%/);
+  // Sessions then people: not comparable, so no share (it read "150% of previous").
+  assert.match(html, /counts people, not sessions/);
+  assert.doesNotMatch(html, /150%/);
 });
 
 test("experience colours speed by Google's limits and growth shades cohort cells", async () => {

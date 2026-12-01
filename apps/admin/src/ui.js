@@ -233,7 +233,11 @@ export function funnel(steps) {
     .map((step, index) => {
       const count = Number(step.count || 0);
       const previous = index ? Number(steps[index - 1].count || 0) : null;
-      const kept = previous === null ? "" : `<span class="funnel-kept">${previous ? pct(count, previous) : "-"} of previous</span>`;
+      // Browser sessions and people are different counts: no "% of previous" across that change.
+      const sameUnit = index > 0 && (steps[index - 1].unit || "people") === (step.unit || "people");
+      const kept = previous === null ? "" : sameUnit
+        ? `<span class="funnel-kept">${previous ? pct(count, previous) : "-"} of previous</span>`
+        : `<span class="funnel-kept">counts people, not sessions</span>`;
       return `<li><span class="funnel-label">${esc(step.label)}${step.unit === "sessions" ? ' <small class="muted">(browser sessions)</small>' : ""}</span>
         <span class="funnel-track"><i style="width:${Math.min(100, (count / top) * 100)}%"></i></span>
         <span class="funnel-count">${esc(num(count))}</span>${kept}</li>`;
