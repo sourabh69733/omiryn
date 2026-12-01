@@ -10,6 +10,7 @@ import * as growth from "./pages/growth.js";
 import * as system from "./pages/system.js";
 import * as requests from "./pages/requests.js";
 import * as pools from "./pages/pools.js";
+import * as reports from "./pages/reports.js";
 
 const ROUTES = [
   { name: "dashboard", path: /^\/$/, page: dashboard, title: "Dashboard", subtitle: "How Omiryn is doing today and this week." },
@@ -19,6 +20,7 @@ const ROUTES = [
   { name: "growth", path: /^\/growth\/?$/, page: growth, title: "Growth", subtitle: "How new people get started, whether they come back, and how matches turn out." },
   { name: "system", path: /^\/system\/?$/, page: system, title: "System", subtitle: "Background jobs, memory pipeline, channels, evals and the admin access log." },
   { name: "requests", path: /^\/requests\/?$/, page: requests, title: "Requests", subtitle: "Feedback, invites, data requests and app errors." },
+  { name: "reports", path: /^\/reports\/?$/, page: reports, title: "Reports", subtitle: "What people reported about someone they were matched with. The reason and their note; never the chat." },
   { name: "pools", path: /^\/pools\/?$/, page: pools, title: "Pools", subtitle: "Match pools: who is ready, suggested pairs and the introductions you confirmed." },
 ];
 
