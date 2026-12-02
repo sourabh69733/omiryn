@@ -75,6 +75,15 @@ class PromiseCheckTest(unittest.TestCase):
         self.assertEqual(info, {"checked": True, "promises": 1, "rewritten": True})
         checker.assert_awaited_once()
 
+    def test_the_rewrite_note_says_how_to_speak_while_the_voice_is_neutral(self) -> None:
+        job, notes = self._job("Mujhse khud message nahi hoga, par jab tum likhoge tab puch lenge.")
+        self._run("Done. All the best for tomorrow!", job, {"promises": ["Done"]})
+        self.assertIn("About yourself use no gender", notes[0])
+        male, male_notes = self._job("Main khud message nahi kar sakta.")
+        male = ReplyJob(reply_messages=male.reply_messages, generation_arguments=male.generation_arguments, generate=male.generate, user_text=ASK, voice="male")
+        self._run("Done. All the best for tomorrow!", male, {"promises": ["Done"]})
+        self.assertNotIn("About yourself use no gender", male_notes[0])
+
     def test_no_promise_keeps_the_draft(self) -> None:
         job, notes = self._job("unused")
         (reply, info), _checker = self._run("I can't message first, but tell me how it went!", job, {"promises": []})

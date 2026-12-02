@@ -41,7 +41,8 @@ class NeutralVoiceSlipsTest(unittest.TestCase):
     def test_the_instruction_names_the_words_and_keeps_the_rest(self) -> None:
         note = voice_rewrite_instruction("Main kar sakta hoon.", ["sakta hoon"])
         self.assertIn('"sakta hoon"', note)
-        self.assertIn("Keep everything else as it was", note)
+        self.assertIn("changing only those words", note)
+        self.assertIn("do not shorten it", note)
 
 
 class VoiceCheckTest(unittest.TestCase):
@@ -83,6 +84,13 @@ class VoiceCheckTest(unittest.TestCase):
         job, _notes = self._job("  ")
         reply, info = asyncio.run(check_voice("Main kar sakta hoon.", job))
         self.assertEqual((reply, info), ("Main kar sakta hoon.", {"forms": 1, "rewritten": False}))
+
+    def test_a_rewrite_that_cuts_the_reply_is_not_used(self) -> None:
+        draft = "Main khud se message nahi kar sakta, par jab tum kal likhoge tab pakka puchunga. All the best!"
+        job, _notes = self._job("Mujhe yaad rahega. All the best!")
+        reply, info = asyncio.run(check_voice(draft, job))
+        self.assertEqual(reply, draft)
+        self.assertEqual(info, {"forms": 2, "rewritten": False, "shrunk": True})
 
     def test_can_be_switched_off(self) -> None:
         job, notes = self._job("unused")
