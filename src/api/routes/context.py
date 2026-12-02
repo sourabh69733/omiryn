@@ -64,7 +64,14 @@ async def _make_read(user_id: str, source_id: str, kept_read: str | None = None)
     from agent.matching.notes import add_upload_to_notes
 
     try:
-        await make_stored_read(user_id, source_id, kept=open_sealed_read(kept_read))
+        kept = open_sealed_read(kept_read)
+        made = await make_stored_read(user_id, source_id, kept=kept)
+        if kept is not None and made is kept:
+            # The read they saw before signing in was kept: one count for the admin Reads page.
+            from storage import save_public_event
+            from .try_read import TRY_READ_KEPT_EVENT
+
+            save_public_event({"event_name": TRY_READ_KEPT_EVENT, "path": "/try", "metadata": {}})
     except Exception as error:
         logger.warning("agent.chat_read.at_upload_failed source_id=%s error_type=%s", source_id, type(error).__name__)
     try:

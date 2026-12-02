@@ -26,7 +26,7 @@ from agent.cognition.background.uploads.chat_read import build_chat_read, why_no
 from agent.cognition.background.uploads.sealed_read import keyed_mark, seal_read
 from agent.shared.timeline import user_zone
 from ingestion.upload_chat import whatsapp_upload_messages
-from storage import reserve_public_event
+from storage import reserve_public_event, save_public_event
 
 from ..ip_location import client_ip
 from ..models import PublicChatRead
@@ -36,6 +36,10 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 TRY_READ_EVENT = f"{SERVER_EVENT_PREFIX}try_read"
+# A try turned away by the daily limits, and a tried read kept after sign-in: counts for the admin
+# Reads page. No chat, no names, no address: only which limit, or that it was kept.
+TRY_READ_REFUSED_EVENT = f"{SERVER_EVENT_PREFIX}try_read_refused"
+TRY_READ_KEPT_EVENT = f"{SERVER_EVENT_PREFIX}try_read_kept"
 DAILY_LIMIT = 100
 PER_ADDRESS_DAILY = 3
 _DAY = timedelta(hours=24)
@@ -66,6 +70,7 @@ async def try_chat_read(payload: PublicChatRead, request: Request) -> dict[str, 
         path="/try",
     )
     if refused:
+        save_public_event({"event_name": TRY_READ_REFUSED_EVENT, "path": "/try", "metadata": {"limit": "per_address" if refused == "session" else "daily"}})
         detail = "You've had today's free reads. Sign in to read more chats." if refused == "session" else "A lot of people are trying this right now. Sign in to get your read, or come back tomorrow."
         raise HTTPException(status_code=429, detail={"code": "sign_in_to_read", "message": detail})
 
