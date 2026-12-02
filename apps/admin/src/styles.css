@@ -589,3 +589,14 @@ tr.selected td { background: var(--primary-soft); }
   .hide-narrow { display: none; }
   .stat-value { font-size: 22px; }
 }
+
+/* Reports: one card per report, with the team's note and the status buttons. */
+.report-card { display: grid; gap: 6px; }
+.report-card header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.report-card header time { margin-left: auto; }
+.report-review { font-size: 13px; }
+.report-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.report-actions input { flex: 1 1 220px; min-height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 13px; }
+.report-actions button { min-height: 34px; }
+.report-repeat { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0; padding: 0; list-style: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
