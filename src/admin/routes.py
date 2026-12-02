@@ -148,6 +148,15 @@ def admin_experience_endpoint(days: int = 7, admin: CurrentUser = Depends(requir
     return admin_experience(days=days)
 
 
+@router.get("/api/admin/reads")
+def admin_reads_endpoint(days: int = 30, admin: CurrentUser = Depends(require_admin_user)) -> dict[str, object]:
+    """The read of a chat: reads made, from uploads and from the try page, cost, limits hit, kept after sign-in."""
+    from admin.reads import admin_reads
+
+    record_audit_event("admin.view_reads", actor_id=admin.id, actor_role="admin")
+    return admin_reads(days=days)
+
+
 @router.get("/api/admin/growth")
 def admin_growth_endpoint(weeks: int = 8, admin: CurrentUser = Depends(require_admin_user)) -> dict[str, object]:
     record_audit_event("admin.view_growth", actor_id=admin.id, actor_role="admin")

@@ -15,7 +15,7 @@ from sqlalchemy import select
 from agent.cognition.background.uploads.chat_read import READ_VERSION, make_stored_read, read_status
 from agent.cognition.background.uploads.sealed_read import SEAL_FOR_SECONDS, keyed_mark, open_sealed_read, same_chat, seal_read
 from api.main import app
-from api.routes.try_read import TRY_READ_EVENT
+from api.routes.try_read import TRY_READ_EVENT, TRY_READ_KEPT_EVENT, TRY_READ_REFUSED_EVENT
 from security.auth import CurrentUser, current_user
 from storage import list_conversations, list_user_context_sources, reset_db, save_user_profile
 from storage.database import ENGINE
@@ -40,9 +40,9 @@ WRITTEN = {"headline": "Two people, thirty messages", "roast": "Both of you coun
 HEADERS = {"X-Timezone": "Asia/Kolkata", "X-Forwarded-For": "8.8.4.4"}
 
 
-def events() -> list[dict]:
+def events(name: str = TRY_READ_EVENT) -> list[dict]:
     with ENGINE.connect() as connection:
-        return [dict(row) for row in connection.execute(select(public_events).where(public_events.c.event_name == TRY_READ_EVENT)).mappings()]
+        return [dict(row) for row in connection.execute(select(public_events).where(public_events.c.event_name == name)).mappings()]
 
 
 class SealTest(unittest.TestCase):
@@ -127,6 +127,9 @@ class TryReadTest(unittest.TestCase):
             self.assertEqual(self.ask(headers=other).status_code, 200)
             self.assertEqual(self.ask(headers=other).status_code, 429)  # everyone together: three a day
         self.assertEqual(writer.await_count, 3)
+        # Each turned-away try is counted for the admin, with which limit and nothing of the chat.
+        refused = events(TRY_READ_REFUSED_EVENT)
+        self.assertEqual(sorted(row["metadata_json"]["limit"] for row in refused), ["daily", "per_address", "per_address"])
         with patch.dict(os.environ, {"PUBLIC_CHAT_READ_DAILY_LIMIT": "0"}):
             self.assertEqual(self.ask().status_code, 404)
 
@@ -182,6 +185,7 @@ class KeepTest(unittest.TestCase):
         stored = read_status(source_id, self.USER)
         self.assertEqual(stored, {key: value for key, value in tried.items() if key != "kept"})
         self.assertEqual(writer.await_count, 1)  # written once, before sign-in
+        self.assertEqual(len(events(TRY_READ_KEPT_EVENT)), 1)
 
     def test_a_seal_of_another_chat_or_a_broken_one_is_ignored(self) -> None:
         tried = self.tried(AsyncMock(return_value=WRITTEN), export(n=40))
@@ -193,6 +197,7 @@ class KeepTest(unittest.TestCase):
         for source_id in (other, broken, none):
             self.assertEqual(read_status(source_id, self.USER)["written"]["headline"], "Made after sign-in")
         self.assertEqual(writer.await_count, 3)
+        self.assertEqual(events(TRY_READ_KEPT_EVENT), [])
 
     def test_keeping_is_also_refused_for_a_chat_that_cannot_have_a_read(self) -> None:
         tried = self.tried(AsyncMock(return_value=WRITTEN))
@@ -203,3 +208,34 @@ class KeepTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AdminReadsTest(unittest.TestCase):
+    """The admin Reads page: counts and costs, never a chat."""
+
+    def setUp(self) -> None:
+        reset_db()
+
+    def test_reads_tries_limits_and_kept_add_up(self) -> None:
+        from admin.reads import admin_reads
+        from storage import save_public_event
+        from storage.schema import agent_usage_events
+
+        now = datetime.now(ZoneInfo("UTC"))
+        with ENGINE.begin() as connection:
+            for index, (conversation, ok, cost) in enumerate([("c-1", True, 0.04), ("", True, 0.03), ("", False, 0.0)]):
+                connection.execute(agent_usage_events.insert().values(
+                    id=f"u{index}", user_id="u", conversation_id=conversation, request_kind="chat_read", provider="anthropic", model="claude-sonnet-5-5",
+                    success=ok, latency_ms=1000, estimated_cost_usd=cost, raw_usage_json={}, created_at=now,
+                ))
+        for name in (TRY_READ_EVENT, TRY_READ_EVENT, TRY_READ_REFUSED_EVENT, TRY_READ_KEPT_EVENT):
+            save_public_event({"event_name": name, "path": "/try"})
+        data = admin_reads(days=7)
+        totals = data["totals"]
+        self.assertEqual((totals["upload_reads"], totals["try_reads"], totals["failed"], totals["reads"]), (1, 2, 1, 3))
+        self.assertEqual((totals["tries"], totals["refused"], totals["kept"], totals["kept_share"]), (2, 1, 1, 0.5))
+        self.assertAlmostEqual(totals["cost_usd"], 0.07)
+        self.assertEqual(len(data["daily"]), 7)
+        self.assertEqual(data["models"][0]["model"], "claude-sonnet-5-5")
+        with patch("admin.auth.production_runtime_enabled", return_value=False):
+            self.assertEqual(TestClient(app).get("/api/admin/reads?days=7").status_code, 200)
