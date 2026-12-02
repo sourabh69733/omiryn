@@ -89,8 +89,9 @@ def later_promises(raw: Any, reply: str) -> list[str]:
     return kept[:MAX_PROMISES]
 
 
-def promise_rewrite_instruction(draft: str, promises: list[str]) -> str:
-    """The last message the model reads for the one rewrite."""
+def promise_rewrite_instruction(draft: str, promises: list[str], *, voice_note: str = "") -> str:
+    """The last message the model reads for the one rewrite. voice_note: how to speak of itself,
+    so the new sentence about what it cannot do does not bring a gendered verb in."""
     quoted = ", ".join(f'"{promise}"' for promise in promises)
     return (
         f'Rewrite needed: your draft reply was "{draft.strip()[:DRAFT_CHARS]}". In it you agree or '
@@ -98,6 +99,7 @@ def promise_rewrite_instruction(draft: str, promises: list[str]) -> str:
         "write, and you have no reminders or alarms. Write the reply again without that promise: say "
         "in a few plain words that you cannot write first, and offer to bring it up when they next "
         "write. Keep everything else as it was: the same warmth, language, length and format rules."
+        + (f" {voice_note}" if voice_note else "")
     )
 
 

@@ -19,7 +19,7 @@ from agent.context_engine.policy.facts import fact_check_input, fact_problems, f
 from agent.context_engine.policy.identity import maker_claim, maker_claim_reason
 from agent.context_engine.policy.replies import has_copy_text, outside_copy_text, own_words, strip_voice_marker
 from agent.context_engine.policy.promises import later_promises, names_a_later_time, promise_check_input, promise_rewrite_instruction
-from agent.context_engine.policy.voice import neutral_voice_slips, voice_rewrite_instruction
+from agent.context_engine.policy.voice import NEUTRAL_FORMS, neutral_voice_slips, reply_voice, shrunk, voice_rewrite_instruction
 from agent.context_engine.policy.requests import (
     asked_question_requests,
     broken_requests,
@@ -252,7 +252,8 @@ async def check_promises(reply: str, job: ReplyJob) -> tuple[str, dict[str, Any]
     if not promises:
         return reply, {"checked": True, "promises": 0}
     try:
-        rewritten = await job.rewrite(promise_rewrite_instruction(reply, promises), job.reply_messages)
+        voice_note = NEUTRAL_FORMS if reply_voice(reply, job.voice) == "neutral" else ""
+        rewritten = await job.rewrite(promise_rewrite_instruction(reply, promises, voice_note=voice_note), job.reply_messages)
     except Exception as error:
         return reply, {"checked": True, "promises": len(promises), "rewritten": False, "error": type(error).__name__}
     if not rewritten.strip():
@@ -274,6 +275,9 @@ async def check_voice(reply: str, job: ReplyJob) -> tuple[str, dict[str, Any] | 
         return reply, {**found, "rewritten": False, "error": type(error).__name__}
     if not rewritten.strip():
         return reply, {**found, "rewritten": False}
+    if shrunk(reply, rewritten):
+        # It cut the reply instead of swapping words; a complete draft beats a neutral stub.
+        return reply, {**found, "rewritten": False, "shrunk": True}
     if question_rule_reason(own_words(rewritten), job.question_limit):
         rewritten = _trim_own_questions(rewritten, job.question_limit)
     asked_voice = strip_voice_marker(reply)[1]

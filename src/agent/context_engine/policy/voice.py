@@ -17,6 +17,16 @@ from .replies import own_words, strip_voice_marker
 
 DRAFT_CHARS = 1500
 MAX_FORMS = 4
+# A voice rewrite swaps words. One that comes back under this share of the draft's words dropped
+# something (seen: "I cannot message first, but when you write I will ask" became "I'll remember").
+KEPT_SHARE = 0.7
+MIN_WORDS_TO_COMPARE = 6
+# How to speak of oneself with no gender; said in any rewrite note while the voice is neutral.
+NEUTRAL_FORMS = (
+    "About yourself use no gender, neither the masculine form nor the feminine one (not 'sakta "
+    "hoon' or 'sakti hoon', not 'puchunga' or 'puchungi'): say it another way that sounds natural, "
+    "like 'mujhse nahi hoga', 'mujhe aata hai', 'mujhe lagta hai', 'puch lenge', 'dekhte hain'."
+)
 # Words inside quote marks are someone else's: what the user said, or a line for them to send.
 _QUOTED = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”|(?<!\w)'[^'\n]*'(?!\w)")
 _SENTENCE_END = ".!?\n>"
@@ -54,13 +64,17 @@ def voice_rewrite_instruction(draft: str, forms: list[str]) -> str:
     return (
         f'Rewrite needed: your draft reply was "{draft.strip()[:DRAFT_CHARS]}". In it you speak about '
         f"yourself with a gendered verb ({quoted}). Your voice is gender-neutral. Write the same reply "
-        "again and say those parts with no gender about yourself, neither the masculine form nor the "
-        "feminine one ('sakti', 'lungi'), in a way that sounds natural "
-        "(forms like 'mujhe aata hai', 'mujhe lagta hai', 'maine socha', 'yaad rahega', 'kar lenge', "
-        "'dekhte hain'). If those words are not about you (they are in a message you wrote for them to "
-        "send, or are someone else's words), leave them. Keep everything else as it was: the same "
-        "meaning, language, length and format rules."
+        f"again, changing only those words. {NEUTRAL_FORMS} If those words are not about you (they are "
+        "in a message you wrote for them to send, or are someone else's words), leave them. Every "
+        "sentence and every point of the draft stays, in the same order: do not shorten it, and do not "
+        "drop what you said you cannot do. Same language, length and format rules."
     )
 
 
-__all__ = ["neutral_voice_slips", "reply_voice", "voice_rewrite_instruction"]
+def shrunk(draft: str, rewritten: str) -> bool:
+    """The rewrite lost a good part of the draft: it was asked to swap a few words, not to cut."""
+    before, after = len(own_words(draft).split()), len(own_words(rewritten).split())
+    return before >= MIN_WORDS_TO_COMPARE and after < before * KEPT_SHARE
+
+
+__all__ = ["NEUTRAL_FORMS", "neutral_voice_slips", "reply_voice", "shrunk", "voice_rewrite_instruction"]
