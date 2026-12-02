@@ -9,6 +9,7 @@ from agent.context_engine.policy.freshness import (
     stale_reply_reason,
     trim_questions,
 )
+from agent.context_engine.policy.replies import outside_quotes, unquoted
 from agent.runtime.steps import ReplyJob, freshen_reply, turn_notes as _turn_notes
 
 
@@ -185,6 +186,37 @@ class FreshenReplyTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(freshness["questions_trimmed"])
         self.assertFalse(freshness["still_stale"])
 
+    async def test_a_question_in_a_line_written_to_send_is_not_omi_asking(self) -> None:
+        generate = AsyncMock(return_value="unused")
+        draft = 'Try this: "Itna short reply? Sab theek hai?"\nKis baat pe aaya ye?'
+        reply, freshness = await self._freshen(draft, generate)
+        self.assertEqual((reply, freshness), (draft, None))
+        generate.assert_not_awaited()
+
+    async def test_a_question_rewrite_that_drops_the_answer_is_not_used(self) -> None:
+        draft = (
+            "It usually means she is not fine, so pick one of these.\n"
+            '1. If she is annoyed: "Ye thoda scary lag raha hai. Sab theek hai?"\n'
+            '2. To end it peacefully: "Cool, let me know when you are free."\n'
+            "Context kya tha? Kis baat pe ye reply aaya tumhe?"
+        )
+        generate = AsyncMock(return_value="Ye thoda scary lag raha hai. Sab theek hai?")
+        reply, freshness = await self._freshen(draft, generate)
+        self.assertIn('"Ye thoda scary lag raha hai. Sab theek hai?"', reply)
+        self.assertIn('"Cool, let me know when you are free."', reply)
+        self.assertIn("Kis baat pe ye reply aaya tumhe?", reply)
+        self.assertNotIn("Context kya tha?", reply)
+        self.assertEqual(freshness["rewritten"], False)
+        self.assertEqual((freshness["shrunk"], freshness["questions_trimmed"]), (True, True))
+
+    async def test_a_question_rewrite_that_only_drops_the_question_is_used(self) -> None:
+        generate = AsyncMock(return_value="Paneer bhurji aur paratha banao, jaldi ban jata hai. Mood kya hai?")
+        reply, freshness = await self._freshen(
+            "Paneer bhurji aur paratha kaisa rahega? Jaldi ban jata hai. Mood kya hai?", generate
+        )
+        self.assertEqual(reply, "Paneer bhurji aur paratha banao, jaldi ban jata hai. Mood kya hai?")
+        self.assertTrue(freshness["rewritten"])
+
     async def test_check_can_be_switched_off(self) -> None:
         generate = AsyncMock()
         with patch.dict(os.environ, {"AGENT_FRESHNESS_CHECK": "false"}):
@@ -195,6 +227,22 @@ class FreshenReplyTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuotedTextTest(unittest.TestCase):
+    def test_quoted_text_is_left_out(self) -> None:
+        self.assertNotIn("?", unquoted('Send "kahan ho?" or \'sab theek?\' and wait.'))
+        # An apostrophe inside a word opens no quote.
+        self.assertIn("why?", unquoted("I don't know why? It's odd."))
+
+    def test_a_quoted_question_survives_a_change_to_the_rest(self) -> None:
+        text = 'Send this: "Kahan ho? Sab theek?"\nWaise hua kya? Kab se aisa hai?'
+        trimmed = outside_quotes(text, lambda own: trim_questions(own, 1))
+        self.assertIn('"Kahan ho? Sab theek?"', trimmed)
+        self.assertEqual(unquoted(trimmed).count("?"), 1)
+
+    def test_text_with_no_quotes_is_changed_as_usual(self) -> None:
+        self.assertEqual(outside_quotes("which one? was it any good?", lambda own: trim_questions(own, 1)), "was it any good?")
 
 
 class RepeatedQuestionTest(unittest.TestCase):
