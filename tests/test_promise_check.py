@@ -44,6 +44,11 @@ class LaterPromisesTest(unittest.TestCase):
         for raw in (None, [], {"promises": None}, {"promises": [None, 3, ""]}, {"other": ["Done"]}):
             self.assertEqual(later_promises(raw, "Done."), [], raw)
 
+    def test_doing_the_task_now_is_not_a_promise(self) -> None:
+        from agent.context_engine.policy.promises import PROMISE_CHECK_SYSTEM_PROMPT
+
+        self.assertIn("Doing in this same reply what the message asked for", PROMISE_CHECK_SYSTEM_PROMPT)
+
     def test_the_instruction_names_the_promise(self) -> None:
         note = promise_rewrite_instruction("Done. All the best!", ["Done"])
         self.assertIn('"Done"', note)

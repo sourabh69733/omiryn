@@ -38,6 +38,9 @@ Not a promise:
   "jab tum message karoge tab puchenge").
 - Telling the person to set their own alarm or reminder.
 - Good wishes, advice, or plans for what the person will do.
+- Doing in this same reply what the message asked for: a plan, a list or a message about a later
+  day, written out now ("Done! Here is your Sunday plan"). "Done" is a promise only when the
+  message asked the companion to act at a later time.
 - Remembering something ("I'll keep that in mind"), when nothing is promised for a later time.
 If you are not sure, do not report it.
 
