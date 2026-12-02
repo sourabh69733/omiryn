@@ -121,7 +121,7 @@ export function view(data, now = Date.now(), filter = "open") {
       title: filter === "done" ? "Done" : filter === "all" ? "All reports" : "Open reports",
       kicker: filter === "open" ? "Oldest first" : "Newest first",
       actions: tabs,
-      body: shown.length ? `<div class="cards">${shown.map(reportCard).join("")}</div>` : empty(filter === "open" ? "Nothing open. Every report is done." : filter === "done" ? "Nothing marked done yet." : "No reports yet."),
+      body: shown.length ? `<div class="cards">${shown.map(reportCard).join("")}</div>` : empty(!reports.length ? "No reports yet." : filter === "open" ? "Nothing open. Every report is done." : filter === "done" ? "Nothing marked done yet." : "No reports yet."),
     })}
     <p class="muted" style="margin-top:12px">A report closes the match for both people. The team sees the reason and the note, never their chat.</p>`;
 }

@@ -30,5 +30,6 @@ test("the page shows reasons in words, escapes notes, and offers the next step",
   assert.ok(html.includes('value="looking"') && html.includes('value="done"'));
   const done = view({ reports: [report("a", "u1", "2026-11-30T10:00:00Z", { review_status: "done", review_note: "warned them" })] }, NOW, "done");
   assert.ok(done.includes("warned them") && done.includes('value="new"'));
-  assert.ok(view({ reports: [] }, NOW).includes("Nothing open."));
+  assert.ok(view({ reports: [] }, NOW).includes("No reports yet."));
+  assert.ok(view({ reports: [report("d", "u1", "2026-11-30T10:00:00Z", { review_status: "done" })] }, NOW).includes("Nothing open."));
 });
