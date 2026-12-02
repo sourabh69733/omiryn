@@ -916,6 +916,11 @@ match_reports = Table(
     Column("reason", String, nullable=False),
     Column("note", String, nullable=True),
     Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    # The team's handling: new, looking (someone is on it) or done, with a short note of what was done.
+    Column("review_status", String, nullable=True),
+    Column("review_note", String, nullable=True),
+    Column("reviewed_by", String, nullable=True),
+    Column("reviewed_at", DateTime(timezone=True), nullable=True),
 )
 # One run of the pick for a pool (match day). A background job does it in passes, so the row says
 # where it stands and what came out. Ids, counts and states only: what the judge wrote stays on

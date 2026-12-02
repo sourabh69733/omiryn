@@ -24,6 +24,8 @@ PREVIEW_CHARS = 120
 # What the chat list shows for a picture sent without words.
 _MEDIA_WORDS = {"image/gif": "GIF"}
 MATCH_REPORT_REASONS = ("uncomfortable", "not_who_they_said", "spam", "other")
+# How the team has handled a report: not yet looked at, someone is on it, or done.
+MATCH_REPORT_REVIEW_STATUSES = ("new", "looking", "done")
 _NOTE_CHARS = 1000
 
 
@@ -272,6 +274,23 @@ def save_match_report(pair_id: str, reporter_id: str, reported_id: str, reason: 
     return _report(row)
 
 
+def review_match_report(report_id: str, *, status: str, note: str | None, reviewer_id: str) -> dict[str, Any] | None:
+    """Record the team's handling of a report; None when there is no such report."""
+    if status not in MATCH_REPORT_REVIEW_STATUSES:
+        raise ValueError(f"unknown review status: {status}")
+    cleaned = " ".join(str(note or "").split())[:_NOTE_CHARS] or None
+    with ENGINE.begin() as connection:
+        found = connection.execute(
+            match_reports.update()
+            .where(match_reports.c.id == report_id)
+            .values(review_status=status, review_note=cleaned, reviewed_by=reviewer_id, reviewed_at=utc_now())
+        ).rowcount
+        if not found:
+            return None
+        row = connection.execute(select(match_reports).where(match_reports.c.id == report_id)).mappings().one()
+    return _report(row)
+
+
 def list_match_reports(limit: int = 100) -> list[dict[str, Any]]:
     with ENGINE.begin() as connection:
         rows = connection.execute(select(match_reports).order_by(match_reports.c.created_at.desc()).limit(max(1, min(int(limit), 500)))).mappings().all()
@@ -321,11 +340,13 @@ def _report(row: Any) -> dict[str, Any]:
     return {
         "id": row["id"], "pair_id": row["pair_id"], "reporter_id": row["reporter_id"], "reported_id": row["reported_id"], "reason": row["reason"],
         "note": _unprotect_text(row["reporter_id"], row["note"]) if row["note"] else None, "created_at": _isoformat_utc(row["created_at"]),
+        "review_status": row.get("review_status") or "new", "review_note": row.get("review_note"),
+        "reviewed_by": row.get("reviewed_by"), "reviewed_at": _isoformat_utc(row["reviewed_at"]) if row.get("reviewed_at") else None,
     }
 
 
 __all__ = [
-    "MATCH_MESSAGE_CHARS", "MATCH_REPORT_REASONS", "add_match_message", "block_match_user", "blocked_match_pairs", "delete_match_chat_for_user",
+    "MATCH_MESSAGE_CHARS", "MATCH_REPORT_REASONS", "MATCH_REPORT_REVIEW_STATUSES", "review_match_report", "add_match_message", "block_match_user", "blocked_match_pairs", "delete_match_chat_for_user",
     "get_match_media", "list_match_messages", "list_match_reports", "set_match_reaction", "set_match_chat_archived", "mark_match_chat_read", "match_block_between", "match_chat_counts", "match_chat_summaries",
     "match_users_blocked_by", "save_match_report",
 ]
