@@ -242,6 +242,16 @@ class PairChatTest(unittest.IsolatedAsyncioTestCase):
             listed = TestClient(app).get("/api/admin/match-reports")
         self.assertEqual(listed.status_code, 200)
         self.assertEqual(listed.json()["reports"][0]["id"], report["id"])
+        self.assertEqual(listed.json()["reports"][0]["review_status"], "new")
+        # The team marks it: a bad status or a missing report is refused; a review is kept.
+        with patch("admin.auth.production_runtime_enabled", return_value=False):
+            client = TestClient(app)
+            self.assertEqual(client.patch(f"/api/admin/match-reports/{report['id']}", json={"status": "closed"}).status_code, 400)
+            self.assertEqual(client.patch("/api/admin/match-reports/nope", json={"status": "done"}).status_code, 404)
+            reviewed = client.patch(f"/api/admin/match-reports/{report['id']}", json={"status": "done", "note": "  warned   them  "}).json()["report"]
+        self.assertEqual((reviewed["review_status"], reviewed["review_note"]), ("done", "warned them"))
+        self.assertTrue(reviewed["reviewed_at"])
+        self.assertEqual(list_match_reports()[0]["review_status"], "done")
         # A second report on the closed pair is still recorded, and may add the block.
         self.assertEqual(close_pair(pair_id, "ub", block=True, reason="other")["status"], "blocked")
         self.assertEqual(len(list_match_reports()), 2)

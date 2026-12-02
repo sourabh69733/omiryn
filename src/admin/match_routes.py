@@ -20,7 +20,7 @@ from agent.matching.hosting import PlanNotOpen, introduce_pair, set_meet_plan
 from agent.matching.pick_job import start_pick
 from agent.matching.pool import operator_pair, pick_run_view
 from security.auth import CurrentUser
-from storage import PAIR_STATUSES, create_match_pool, get_match_pool, latest_match_pick_run, list_match_pools, list_match_reports, set_match_pair_status
+from storage import PAIR_STATUSES, create_match_pool, get_match_pool, latest_match_pick_run, list_match_pools, list_match_reports, review_match_report, set_match_pair_status, MATCH_REPORT_REVIEW_STATUSES
 from storage.audit_log import record_audit_event
 
 router = APIRouter()
@@ -38,6 +38,13 @@ class PairCreate(BaseModel):
 
 class PairStatus(BaseModel):
     status: str
+
+
+class ReportReview(BaseModel):
+    """The team's handling of a report: new, looking or done, and an optional short note."""
+
+    status: str
+    note: str | None = Field(default=None, max_length=1000)
 
 
 class PairIntroduction(BaseModel):
@@ -171,6 +178,18 @@ async def admin_match_reports(admin: CurrentUser = Depends(require_admin_user)) 
     Never the chat between the two."""
     record_audit_event("admin.view_match_reports", actor_id=admin.id, actor_role="admin")
     return {"reports": list_match_reports()}
+
+
+@router.patch("/api/admin/match-reports/{report_id}")
+async def admin_review_match_report(report_id: str, payload: ReportReview, admin: CurrentUser = Depends(require_admin_user)) -> dict[str, object]:
+    """Mark a report as looked at or done, with a note of what was done. Audited."""
+    if payload.status not in MATCH_REPORT_REVIEW_STATUSES:
+        raise HTTPException(status_code=400, detail=f"status must be one of {', '.join(MATCH_REPORT_REVIEW_STATUSES)}")
+    report = review_match_report(report_id, status=payload.status, note=payload.note, reviewer_id=admin.id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="No such report.")
+    record_audit_event("admin.review_match_report", actor_id=admin.id, actor_role="admin", target_id=report_id)
+    return {"report": report}
 
 
 @router.patch("/api/admin/pairs/{pair_id}")
