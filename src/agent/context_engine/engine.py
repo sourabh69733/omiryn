@@ -204,6 +204,7 @@ def build_model_context_package(
         thread_guidance=reply_context.thread_guidance,
         snapshot=snapshot,
         question_limit=question_limit,
+        agent_voice=_conversation_voice(conversation_id, user_id),
     )
 
 

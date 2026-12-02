@@ -20,6 +20,8 @@ class ReplyJob:
     generation_arguments: dict[str, Any]
     generate: Generate
     question_limit: int = 1
+    # How Omi speaks about itself in this chat: neutral, female or male.
+    voice: str = "neutral"
     user_id: str | None = None
     conversation_id: str = ""
     user_text: str = ""

@@ -193,6 +193,7 @@ async def run_agent_turn(
         # Looked up at call time, so the client can be swapped in one place.
         generate=lambda *args, **kwargs: generate_agent_reply(*args, **kwargs),
         question_limit=context_package.question_limit,
+        voice=context_package.agent_voice,
         user_id=user_id,
         conversation_id=conversation_id,
         user_text=user_text,

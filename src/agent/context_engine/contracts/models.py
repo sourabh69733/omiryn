@@ -144,3 +144,5 @@ class ModelContextPackage:
     snapshot: dict[str, Any] | None = None
     # Questions this reply may ask: 0 when the plan forbids one (cooldown, "no questions").
     question_limit: int = 1
+    # How Omi speaks about itself in this chat: neutral, female or male.
+    agent_voice: str = "neutral"
