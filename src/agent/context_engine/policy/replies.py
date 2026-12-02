@@ -214,6 +214,34 @@ def _held(index: int) -> str:
     return f"⟦copy{index}⟧"
 
 
+# Words inside quote marks are someone else's: what the user said, or a line for them to send.
+# A model that does not write the copy tags still puts such a line in quotes.
+QUOTED = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”|(?<!\w)'[^'\n]*'(?!\w)")
+
+
+def unquoted(text: str) -> str:
+    """The text without what stands in quote marks."""
+    return QUOTED.sub(" ", str(text or ""))
+
+
+def outside_quotes(text: str, change: Callable[[str], str]) -> str:
+    """`change` applied while each quoted line that holds a question is held as a marker, so a
+    question in a message written for the user to send is not taken for Omi asking. A quote comes
+    back exactly as written, unless `change` dropped the sentence around it."""
+    quotes: list[str] = []
+
+    def hold(match: re.Match[str]) -> str:
+        if "?" not in match.group(0):
+            return match.group(0)
+        quotes.append(match.group(0))
+        return f"⟦quote{len(quotes) - 1}⟧"
+
+    changed = change(QUOTED.sub(hold, str(text or "")))
+    for index, quote in enumerate(quotes):
+        changed = changed.replace(f"⟦quote{index}⟧", quote)
+    return changed
+
+
 def split_assistant_reply(reply: str, *, user_text: str | None = None) -> list[str]:
     cleaned = tidy_lines(normalize_part_separators(normalize_assistant_script(str(reply or ""))))
     if not cleaned:

@@ -17,7 +17,7 @@ from agent.context_engine.policy.freshness import (
 )
 from agent.context_engine.policy.facts import fact_check_input, fact_problems, fact_rewrite_instruction, looked_up_evidence
 from agent.context_engine.policy.identity import maker_claim, maker_claim_reason
-from agent.context_engine.policy.replies import has_copy_text, outside_copy_text, own_words, strip_voice_marker
+from agent.context_engine.policy.replies import has_copy_text, outside_copy_text, outside_quotes, own_words, strip_voice_marker, unquoted
 from agent.context_engine.policy.promises import later_promises, names_a_later_time, promise_check_input, promise_rewrite_instruction
 from agent.context_engine.policy.voice import NEUTRAL_FORMS, neutral_voice_slips, reply_voice, shrunk, voice_rewrite_instruction
 from agent.context_engine.policy.requests import (
@@ -37,6 +37,9 @@ from .job import ReplyJob
 Check = Callable[[str, ReplyJob], Awaitable[tuple[str, dict[str, Any] | None]]]
 
 _BARE_ACKNOWLEDGEMENT_WORDS = 3
+# Dropping one question of two shortens a reply; one that comes back under half its words lost
+# the answer itself (seen: three lines to send and a question came back as one line).
+_QUESTION_REWRITE_KEPT_SHARE = 0.5
 
 
 def freshness_check_enabled() -> bool:
@@ -89,7 +92,7 @@ async def freshen_reply(reply: str, job: ReplyJob) -> tuple[str, dict[str, Any] 
         return reply, None
 
     def too_many_questions(text: str) -> str | None:
-        return question_rule_reason(own_words(text), job.question_limit)
+        return _too_many_questions(text, job.question_limit)
 
     def problem(text: str) -> str | None:
         # Only Omi's own words are checked: a question in a mail it drafted is not Omi asking.
@@ -119,6 +122,11 @@ async def freshen_reply(reply: str, job: ReplyJob) -> tuple[str, dict[str, Any] 
         return reply, {"reason": reason, "rewritten": False, "error": type(error).__name__}
     if not rewritten.strip():
         return reply, {"reason": reason, "rewritten": False}
+    only_questions = too_many_questions(reply) is not None and stale_reply_reason(own_words(reply), job.previous_replies) is None
+    if only_questions and shrunk(reply, rewritten, kept_share=_QUESTION_REWRITE_KEPT_SHARE):
+        # Asked to drop a question, it dropped the answer. The draft stays; code drops the question.
+        kept = _trim_own_questions(reply, job.question_limit)
+        return kept, {"reason": reason, "rewritten": False, "shrunk": True, "questions_trimmed": kept != reply}
     trimmed = False
     if too_many_questions(rewritten):
         # The model tends to copy the questions in its own history, even when asked not to.
@@ -130,9 +138,15 @@ async def freshen_reply(reply: str, job: ReplyJob) -> tuple[str, dict[str, Any] 
     return rewritten, {"reason": reason, "rewritten": True, "questions_trimmed": trimmed, "still_stale": problem(rewritten) is not None}
 
 
+def _too_many_questions(reply: str, question_limit: int) -> str | None:
+    """Why Omi's own words break the question limit. A question inside text to copy or inside
+    quote marks is a line for the user to send, not Omi asking."""
+    return question_rule_reason(unquoted(own_words(reply)), question_limit)
+
+
 def _trim_own_questions(reply: str, question_limit: int) -> str:
     """Drop Omi's own questions past the limit; text written for the user to send is not touched."""
-    return outside_copy_text(reply, lambda text: trim_questions(text, question_limit))
+    return outside_copy_text(reply, lambda text: outside_quotes(text, lambda own: trim_questions(own, question_limit)))
 
 
 def _bare_acknowledgement(reply: str) -> bool:
@@ -175,7 +189,7 @@ async def follow_requests(reply: str, job: ReplyJob) -> tuple[str, dict[str, Any
         return reply, {"checked": True, "broken": broken, "rewritten": False, "error": type(error).__name__}
     if not rewritten.strip():
         return reply, {"checked": True, "broken": broken, "rewritten": False}
-    if question_rule_reason(own_words(rewritten), job.question_limit):
+    if _too_many_questions(rewritten, job.question_limit):
         rewritten = _trim_own_questions(rewritten, job.question_limit)
     rewritten = outside_copy_text(rewritten, lambda text: without_repeated_questions(text, job.previous_replies))
     return rewritten, {"checked": True, "reason": reason, "broken": broken, "rewritten": True, "saved_requests": len(saved)}
@@ -278,7 +292,7 @@ async def check_voice(reply: str, job: ReplyJob) -> tuple[str, dict[str, Any] | 
     if shrunk(reply, rewritten):
         # It cut the reply instead of swapping words; a complete draft beats a neutral stub.
         return reply, {**found, "rewritten": False, "shrunk": True}
-    if question_rule_reason(own_words(rewritten), job.question_limit):
+    if _too_many_questions(rewritten, job.question_limit):
         rewritten = _trim_own_questions(rewritten, job.question_limit)
     asked_voice = strip_voice_marker(reply)[1]
     if asked_voice and strip_voice_marker(rewritten)[1] is None:

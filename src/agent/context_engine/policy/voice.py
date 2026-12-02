@@ -9,11 +9,9 @@ The step is `check_voice` in `agent.runtime.steps.checks`.
 
 from __future__ import annotations
 
-import re
-
 from agent.shared.language import gendered_self_forms
 
-from .replies import own_words, strip_voice_marker
+from .replies import own_words, strip_voice_marker, unquoted
 
 DRAFT_CHARS = 1500
 MAX_FORMS = 4
@@ -27,8 +25,6 @@ NEUTRAL_FORMS = (
     "hoon' or 'sakti hoon', not 'puchunga' or 'puchungi'): say it another way that sounds natural, "
     "like 'mujhse nahi hoga', 'mujhe aata hai', 'mujhe lagta hai', 'puch lenge', 'dekhte hain'."
 )
-# Words inside quote marks are someone else's: what the user said, or a line for them to send.
-_QUOTED = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”|(?<!\w)'[^'\n]*'(?!\w)")
 _SENTENCE_END = ".!?\n>"
 
 
@@ -41,7 +37,7 @@ def neutral_voice_slips(reply: str, chat_voice: str) -> list[str]:
     """The gendered first-person forms in Omi's own words, when the voice is neutral; else none."""
     if reply_voice(reply, chat_voice) != "neutral":
         return []
-    text = _QUOTED.sub(" ", own_words(reply))
+    text = unquoted(own_words(reply))
     slips: list[str] = []
     for form in gendered_self_forms(text):
         if _is_a_name(form, text) or form.casefold() in {slip.casefold() for slip in slips}:
@@ -71,10 +67,10 @@ def voice_rewrite_instruction(draft: str, forms: list[str]) -> str:
     )
 
 
-def shrunk(draft: str, rewritten: str) -> bool:
+def shrunk(draft: str, rewritten: str, *, kept_share: float = KEPT_SHARE) -> bool:
     """The rewrite lost a good part of the draft: it was asked to swap a few words, not to cut."""
     before, after = len(own_words(draft).split()), len(own_words(rewritten).split())
-    return before >= MIN_WORDS_TO_COMPARE and after < before * KEPT_SHARE
+    return before >= MIN_WORDS_TO_COMPARE and after < before * kept_share
 
 
 __all__ = ["NEUTRAL_FORMS", "neutral_voice_slips", "reply_voice", "shrunk", "voice_rewrite_instruction"]
