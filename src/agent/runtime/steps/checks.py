@@ -17,7 +17,9 @@ from agent.context_engine.policy.freshness import (
 )
 from agent.context_engine.policy.facts import fact_check_input, fact_problems, fact_rewrite_instruction, looked_up_evidence
 from agent.context_engine.policy.identity import maker_claim, maker_claim_reason
-from agent.context_engine.policy.replies import has_copy_text, outside_copy_text, own_words
+from agent.context_engine.policy.replies import has_copy_text, outside_copy_text, own_words, strip_voice_marker
+from agent.context_engine.policy.promises import later_promises, names_a_later_time, promise_check_input, promise_rewrite_instruction
+from agent.context_engine.policy.voice import neutral_voice_slips, voice_rewrite_instruction
 from agent.context_engine.policy.requests import (
     asked_question_requests,
     broken_requests,
@@ -28,7 +30,7 @@ from agent.context_engine.policy.requests import (
     request_check_reason,
 )
 from agent.memory_engine.memories.talk_requests import save_talk_requests
-from agent.providers import check_reply_facts, check_reply_requests
+from agent.providers import check_reply_facts, check_reply_promises, check_reply_requests
 
 from .job import ReplyJob
 
@@ -54,6 +56,22 @@ def fact_check_enabled() -> bool:
     questions it rewrote 10 replies, 1 judged better, 9 the same, none worse, and the rewrites
     removed made-up facts. It costs about 2.4 s on a reply that looked something up."""
     return os.getenv("AGENT_FACT_CHECK", "true").strip().lower() != "false"
+
+
+def promise_check_enabled() -> bool:
+    return os.getenv("AGENT_PROMISE_CHECK", "true").strip().lower() != "false"
+
+
+def _writes_first() -> bool:
+    """Whether Omi can write to a person on its own (checking in is switched on)."""
+    # Imported here: the proactive service builds on the reply steps.
+    from agent.proactive.service import proactive_messaging_enabled
+
+    return proactive_messaging_enabled()
+
+
+def voice_check_enabled() -> bool:
+    return os.getenv("AGENT_VOICE_CHECK", "true").strip().lower() != "false"
 
 
 def request_check_mode() -> str:
@@ -212,14 +230,70 @@ async def check_identity(reply: str, job: ReplyJob) -> tuple[str, dict[str, Any]
     return rewritten, {"quote": quote, "rewritten": True, "still_claims": maker_claim(rewritten) is not None}
 
 
+async def check_promises(reply: str, job: ReplyJob) -> tuple[str, dict[str, Any] | None]:
+    """One rewrite when the draft agrees to ask, remind or check in later while Omi cannot write
+    first. Runs only when the message or the draft names a later time. A small model quotes the
+    promise; code keeps a quote that is really in the reply. Off once checking in is switched on:
+    what Omi may promise then is a different rule."""
+    spoken = own_words(reply)
+    if not promise_check_enabled() or _writes_first() or not spoken.strip():
+        return reply, None
+    if not (names_a_later_time(job.user_text) or names_a_later_time(spoken)):
+        return reply, None
+    try:
+        raw = await check_reply_promises(
+            promise_check_input(spoken, job.user_text),
+            conversation_id=str(job.generation_arguments.get("conversation_id") or job.conversation_id or ""),
+        )
+    except Exception as error:
+        return reply, {"checked": False, "error": type(error).__name__}
+    promises = later_promises(raw, spoken)
+    # Counts only: the quotes are words of the reply, which never go to the trace.
+    if not promises:
+        return reply, {"checked": True, "promises": 0}
+    try:
+        rewritten = await job.rewrite(promise_rewrite_instruction(reply, promises), job.reply_messages)
+    except Exception as error:
+        return reply, {"checked": True, "promises": len(promises), "rewritten": False, "error": type(error).__name__}
+    if not rewritten.strip():
+        return reply, {"checked": True, "promises": len(promises), "rewritten": False}
+    return rewritten, {"checked": True, "promises": len(promises), "rewritten": True}
+
+
+async def check_voice(reply: str, job: ReplyJob) -> tuple[str, dict[str, Any] | None]:
+    """One rewrite when the voice is neutral and the draft speaks of Omi with a gendered Hindi verb
+    ("kar sakta hoon", "puch lungi"). Code finds the forms; the model says it another way."""
+    slips = neutral_voice_slips(reply, job.voice) if voice_check_enabled() else []
+    if not slips:
+        return reply, None
+    # Counts only: the forms are words of the reply, which never go to the trace.
+    found = {"forms": len(slips)}
+    try:
+        rewritten = await job.rewrite(voice_rewrite_instruction(reply, slips), job.reply_messages)
+    except Exception as error:
+        return reply, {**found, "rewritten": False, "error": type(error).__name__}
+    if not rewritten.strip():
+        return reply, {**found, "rewritten": False}
+    if question_rule_reason(own_words(rewritten), job.question_limit):
+        rewritten = _trim_own_questions(rewritten, job.question_limit)
+    asked_voice = strip_voice_marker(reply)[1]
+    if asked_voice and strip_voice_marker(rewritten)[1] is None:
+        # The draft switched back to neutral with its marker; the rewrite must not lose the switch.
+        rewritten = f"<voice:{asked_voice}> {rewritten}"
+    return rewritten, {**found, "rewritten": True, "still_gendered": len(neutral_voice_slips(rewritten, job.voice))}
+
+
 # In order; the name is the key of its result in the turn trace. Freshness comes last so it reads
 # the text the user will see: a request rewrite has no repeat check of its own.
 REPLY_CHECKS: tuple[tuple[str, Check], ...] = (
     # Facts first: the checks after it read the corrected text.
     ("fact_check", check_facts),
     ("identity_check", check_identity),
+    ("promise_check", check_promises),
     ("request_check", follow_requests),
     ("freshness", freshen_reply),
+    # Last: any rewrite before it can bring a gendered form back, and this one only swaps words.
+    ("voice_check", check_voice),
 )
 
-__all__ = ["REPLY_CHECKS", "check_facts", "check_identity", "fact_check_enabled", "follow_requests", "freshen_reply", "freshness_check_enabled", "identity_check_enabled", "request_check_enabled", "request_check_mode"]
+__all__ = ["REPLY_CHECKS", "check_facts", "check_identity", "check_promises", "check_voice", "fact_check_enabled", "follow_requests", "freshen_reply", "freshness_check_enabled", "identity_check_enabled", "promise_check_enabled", "request_check_enabled", "request_check_mode", "voice_check_enabled"]
