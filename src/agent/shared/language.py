@@ -20,10 +20,12 @@ HINDI_WORDS = frozenset(
 _MIN_ENGLISH_WORDS = 3
 
 # A verb about oneself that says a gender: "main sochta hoon", "sakti hoon", "puch lunga",
-# "kar raha hoon". Only first person: "tum karte ho" is about the user, not Omi.
+# "kar raha hoon". Only first person: "tum karte ho" is about the user, not Omi. A "nahi" drops
+# the "hoon" ("main alarm nahi laga sakta"), so that form is found by its "main ... nahi".
 _GENDERED_SELF = re.compile(
     r"\b(?:\w+(?:ta|ti)|raha|rahi|gaya|gayi|chuka|chuki)\s+(?:hoon|hun|hu|huun)\b"
-    r"|\b\w+(?:unga|ungi|oonga|oongi)\b",
+    r"|\b\w+(?:unga|ungi|oonga|oongi)\b"
+    r"|(?<=\bmain\s)(?:\w+\s+){0,3}?(?:nahi|nahin|nhi)\s+(?:\w+\s+){0,2}?(?:sakta|sakti|paata|paati|pata|pati|jaanta|jaanti|janta|janti|chahta|chahti|karta|karti)\b",
     re.IGNORECASE,
 )
 

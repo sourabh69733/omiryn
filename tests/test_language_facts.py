@@ -26,9 +26,10 @@ class GenderedSelfFormsTest(unittest.TestCase):
         self.assertEqual(gendered_self_forms("Main news search kar sakta hoon."), ["sakta hoon"])
         self.assertEqual(gendered_self_forms("Pakka puch lungi kal!"), ["lungi"])
         self.assertEqual(gendered_self_forms("Main abhi soch raha hoon"), ["raha hoon"])
+        self.assertEqual(gendered_self_forms("Main alarm nahi laga sakta, par tum set kar lo."), ["alarm nahi laga sakta"])
 
     def test_leaves_neutral_and_user_forms_alone(self) -> None:
-        for text in ("Mujhe lagta hai yeh sahi hai.", "Maine socha tum karte ho.", "Chalo dekhte hain.", "Tum kar sakte ho."):
+        for text in ("Mujhe lagta hai yeh sahi hai.", "Maine socha tum karte ho.", "Chalo dekhte hain.", "Tum kar sakte ho.", "Woh nahi kar sakta.", "Main nahi, woh kar sakta hai."):
             self.assertEqual(gendered_self_forms(text), [], text)
 
 
