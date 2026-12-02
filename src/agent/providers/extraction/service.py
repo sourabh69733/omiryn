@@ -29,6 +29,7 @@ from agent.cognition.background.vibe.prompt import (
 )
 from agent.context_engine.policy.facts import FACT_CHECK_SYSTEM_PROMPT
 from agent.context_engine.policy.lookup import LOOKUP_PLAN_SYSTEM_PROMPT
+from agent.context_engine.policy.promises import PROMISE_CHECK_SYSTEM_PROMPT
 from agent.context_engine.policy.requests import REQUEST_CHECK_SYSTEM_PROMPT
 from agent.outputs.profile_draft.models import normalize_extracted_profile
 from agent.outputs.profile_draft.prompts import EXTRACTION_REPAIR_PROMPT, EXTRACTION_SYSTEM_PROMPT
@@ -49,6 +50,7 @@ from agent.observability.usage import (
     MATCH_REASONS,
     LOOKUP_PLAN,
     REPLY_FACT_CHECK,
+    REPLY_PROMISE_CHECK,
     SEARCH_QUERIES,
     UPLOAD_MERGE,
     UPLOAD_PART,
@@ -468,6 +470,39 @@ async def check_reply_facts(
             continue
         return _parse_json_object(content)
     return {"conflicts": [], "unsupported": []}
+
+
+async def check_reply_promises(
+    text: str,
+    *,
+    conversation_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 20,
+) -> dict[str, Any]:
+    """Where a drafted reply agrees to write or remind later on its own: {"promises": ["quote"]}."""
+    provider = _provider_name()
+    if provider == "mock":
+        return {"promises": []}
+    models = [model] if model else request_check_models(provider)
+    for index, name in enumerate(models):
+        try:
+            content = await provider_chat(
+                provider=provider,
+                system_prompt=PROMISE_CHECK_SYSTEM_PROMPT,
+                messages=[{"role": "user", "content": text}],
+                temperature=0,
+                conversation_id=conversation_id,
+                request_kind=REPLY_PROMISE_CHECK,
+                model=name,
+                timeout_seconds=timeout_seconds,
+                response_format={"type": "json_object"},
+            )
+        except AgentProviderError:
+            if index == len(models) - 1:
+                raise
+            continue
+        return _parse_json_object(content)
+    return {"promises": []}
 
 
 async def write_vibe_intro(
