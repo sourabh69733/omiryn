@@ -1,3 +1,4 @@
+import { adminFetch } from "../auth.js";
 import { empty, esc, num, panel, pill, shortId, skeleton, stat, table, timeTag, titleize } from "../ui.js";
 
 export async function render({ root, api, isCurrent }) {
@@ -5,6 +6,23 @@ export async function render({ root, api, isCurrent }) {
   const data = await api("/api/admin/requests?limit=100");
   if (!isCurrent()) return;
   root.innerHTML = view(data);
+  // A screenshot is fetched with the admin's session and shown in place of its button.
+  const listeners = new AbortController();
+  root.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-screenshot]");
+    if (!button) return;
+    button.disabled = true;
+    button.textContent = "Loading…";
+    const response = await adminFetch(`/api/admin/feedback/${encodeURIComponent(button.dataset.screenshot)}/screenshot`).catch(() => null);
+    if (!response?.ok) {
+      button.disabled = false;
+      button.textContent = "Could not load. Try again";
+      return;
+    }
+    const url = URL.createObjectURL(await response.blob());
+    button.outerHTML = `<a class="request-shot" href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="Screenshot sent with this message"></a>`;
+  }, { signal: listeners.signal });
+  return () => listeners.abort();
 }
 
 function userLink(userId) {
@@ -26,6 +44,7 @@ function requestCard(item) {
   return `<article class="card">
     <header>${pill(isInvite ? "invite" : "feedback", type)} ${item.status ? pill(item.status) : ""}${timeTag(item.created_at)}</header>
     <p>${esc(item.message_preview || item.message || "No message.")}</p>
+    ${metadata.screenshot ? `<button type="button" class="secondary-button request-shot-button" data-screenshot="${esc(item.id)}">Show screenshot</button>` : ""}
     <footer>${esc(item.email || "No email")} ${userLink(item.user_id)} · ${item.allow_contact ? "may contact" : "no contact"}</footer>
   </article>`;
 }
