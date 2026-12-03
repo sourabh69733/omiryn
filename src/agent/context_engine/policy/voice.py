@@ -23,7 +23,9 @@ MIN_WORDS_TO_COMPARE = 6
 NEUTRAL_FORMS = (
     "About yourself use no gender, neither the masculine form nor the feminine one (not 'sakta "
     "hoon' or 'sakti hoon', not 'puchunga' or 'puchungi'): say it another way that sounds natural, "
-    "like 'mujhse nahi hoga', 'mujhe aata hai', 'mujhe lagta hai', 'puch lenge', 'dekhte hain'."
+    "like 'mujhse nahi hoga', 'mujhe aata hai', 'mujhe lagta hai', 'puch lenge', 'dekhte hain'. "
+    "A future form about yourself ('rakhunga', 'kar paunga', 'bataungi') becomes the plural 'we' "
+    "form or a 'mujhse' form: 'yaad rakhenge', 'mujhse nahi ho payega', 'batate hain'."
 )
 _SENTENCE_END = ".!?\n>"
 
