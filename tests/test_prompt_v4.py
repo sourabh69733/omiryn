@@ -234,6 +234,7 @@ class PromptV43Test(unittest.TestCase):
             "v4-4": (True, True, True, True, "context_v4"),
             "v4-5": (True, True, True, True, "context_v4"),
             "v4-6": (True, True, True, True, "context_v4"),
+            "v4-7": (True, True, True, True, "context_v4"),
         }
         actual = {
             v.version_id: (v.blocks_prompt, v.listener_first, v.matching_understanding, v.plans_turn, v.engine_version)
