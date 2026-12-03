@@ -20,8 +20,10 @@ from admin.queries import (
     as_int,
     clip,
     day_key,
+    is_test_user,
     iso,
     percentile,
+    real_users,
     run_parallel,
     utc_day,
     utc_now,
@@ -64,11 +66,13 @@ def _channel() -> Any:
     return func.coalesce(agent_conversations.c.channel, literal_column("'web'"))
 
 
-def _known_users():
-    return union(
-        select(user_profiles.c.user_id.label("user_id")),
-        select(agent_conversations.c.user_id.label("user_id")).where(agent_conversations.c.user_id.is_not(None)),
-    ).subquery("known_users")
+def _known_users(include_test: bool = False):
+    profiles = select(user_profiles.c.user_id.label("user_id"))
+    chats = select(agent_conversations.c.user_id.label("user_id")).where(agent_conversations.c.user_id.is_not(None))
+    if not include_test:
+        profiles = profiles.where(real_users(user_profiles.c.user_id))
+        chats = chats.where(real_users(agent_conversations.c.user_id))
+    return union(profiles, chats).subquery("known_users")
 
 
 def _count(connection: Any, table: Any, *where: Any) -> int:
@@ -114,8 +118,8 @@ def admin_dashboard(days: int = 14) -> dict[str, Any]:
         row = connection.execute(
             select(
                 select(func.count()).select_from(known).scalar_subquery().label("users_total"),
-                select(func.count()).where(user_profiles.c.created_at >= week).scalar_subquery().label("new_users_7d"),
-                select(func.count()).where(user_profiles.c.created_at >= today).scalar_subquery().label("new_users_today"),
+                select(func.count()).where(user_profiles.c.created_at >= week, real_users(user_profiles.c.user_id)).scalar_subquery().label("new_users_7d"),
+                select(func.count()).where(user_profiles.c.created_at >= today, real_users(user_profiles.c.user_id)).scalar_subquery().label("new_users_today"),
                 active_between(today).label("active_today"),
                 active_between(week).label("active_7d"),
                 active_between(two_weeks, week).label("active_prev_7d"),
@@ -180,7 +184,7 @@ def admin_dashboard(days: int = 14) -> dict[str, Any]:
                 .where(usage.created_at >= window)
                 .group_by(usage_day),
                 select(literal("new").label("metric"), profile_day.label("day"), func.count().label("value"))
-                .where(user_profiles.c.created_at >= window)
+                .where(user_profiles.c.created_at >= window, real_users(user_profiles.c.user_id))
                 .group_by(profile_day),
             )
         ).all()
@@ -392,8 +396,9 @@ def admin_people(limit: int = 500) -> dict[str, Any]:
     week = now - timedelta(days=7)
 
     def people(connection: Any) -> list[dict[str, Any]]:
-        known = _known_users()
-        activity = activity_union()
+        # Every account, test ones marked: the Users page hides them unless asked.
+        known = _known_users(include_test=True)
+        activity = activity_union(include_test=True)
         usage = agent_usage_events.c
         last = (
             select(activity.c.user_id, func.max(activity.c.at).label("last_at"), func.min(activity.c.at).label("first_at"))
@@ -486,6 +491,7 @@ def admin_people(limit: int = 500) -> dict[str, Any]:
                 "memories": as_int(row.memories),
                 "profile_facts": as_int(row.facts),
                 "linked_channels": as_int(row.links),
+                "test": is_test_user(row.user_id),
             }
             for row in rows
         ]

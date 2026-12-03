@@ -129,6 +129,18 @@ class AdminInsightsTest(unittest.TestCase):
         self.assertEqual((anna["replies"], anna["replies_7d"], anna["failed_replies"]), (2, 1, 1))
         self.assertEqual((anna["memories"], anna["chats"], anna["place"]), (1, 1, "Pune"))
 
+    def test_eval_accounts_are_not_counted_but_can_be_listed(self) -> None:
+        bot = "ai-user-eval-greeting-1a2b3c4d"
+        with ENGINE.begin() as connection:
+            connection.execute(user_profiles.insert().values(user_id=bot, display_name="User ai-user", created_at=utc_now(), updated_at=utc_now()))
+        save_conversation({"id": "bot-chat", "status": "active", "messages": []}, bot)
+        _reply(bot)
+        kpis = self.get("/api/admin/dashboard")["kpis"]
+        self.assertEqual((kpis["users_total"], kpis["active_today"], kpis["new_users_7d"]), (2, 2, 1))
+        people = {person["user_id"]: person for person in self.get("/api/admin/people")["people"]}
+        self.assertTrue(people[bot]["test"])
+        self.assertFalse(people[ANNA]["test"])
+
     def test_person_shows_counts_not_content_and_is_audited(self) -> None:
         person = self.get(f"/api/admin/people/{ANNA}")
         self.assertEqual(person["profile"]["display_name"], "Anna")

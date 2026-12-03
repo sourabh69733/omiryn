@@ -21,6 +21,7 @@ from admin.queries import (
     day_key,
     iso,
     percentile,
+    real_users,
     run_parallel,
     utc_day,
     utc_now,
@@ -342,7 +343,7 @@ def admin_growth(weeks: int = 8) -> dict[str, Any]:
         messages = connection.execute(
             select(distinct(app_events.c.user_id)).where(app_events.c.event_name.like("quota.chat%"))
         ).scalars().all()
-        profiles = connection.execute(select(user_profiles.c.user_id)).scalars().all()
+        profiles = connection.execute(select(user_profiles.c.user_id).where(real_users(user_profiles.c.user_id))).scalars().all()
         return {
             "screen_sessions": sessions("sign_in_screen_viewed"),
             "started_sessions": sessions("sign_in_started"),

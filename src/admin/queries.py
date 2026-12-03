@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from typing import Any, Callable
 
-from sqlalchemy import func, literal_column, select, union_all
+from sqlalchemy import and_, func, literal_column, or_, select, union_all
 
 from storage import ENGINE
 from storage.schema import agent_usage_events, app_events
@@ -86,13 +86,35 @@ def percentile(values: list[float], share: float) -> int | None:
     return int(ordered[index])
 
 
-def activity_union():
-    """Every signed-in action that counts as someone using Omiryn: app events and Omi's replies."""
+# Accounts the eval runners make start with one of these (see the user ids in src/agent/evals).
+# They are never real people: the counts leave them out, and the Users page shows them only when
+# asked. A real account id is a UUID, which starts with eight hex digits, so none of these (each
+# has a letter past f before its first dash) can match one.
+TEST_USER_PREFIXES = (
+    "ai-user-", "ability-", "behavior-eval-", "change-", "chat-search-", "closure-", "declined-", "eval-",
+    "focus-mark-", "honesty-", "identity-", "language-", "memory-eval-user-", "memory-judge-calibration-",
+    "memory-v3-eval-user-", "recall-", "retrieval-case-", "talk-", "thread-eval-", "upload-chats-",
+)
+
+
+def is_test_user(user_id: Any) -> bool:
+    return str(user_id or "").startswith(TEST_USER_PREFIXES)
+
+
+def real_users(column: Any) -> Any:
+    """SQL: this user id is not a test account (a missing id is kept; other filters decide)."""
+    return or_(column.is_(None), and_(*(~column.startswith(prefix, autoescape=True) for prefix in TEST_USER_PREFIXES)))
+
+
+def activity_union(include_test: bool = False):
+    """Every signed-in action that counts as someone using Omiryn: app events and Omi's replies.
+    Test accounts are left out unless `include_test`."""
+    events_where = [app_events.c.user_id.is_not(None)]
+    replies_where = [agent_usage_events.c.user_id.is_not(None), agent_usage_events.c.request_kind == CHAT_REPLY]
+    if not include_test:
+        events_where.append(real_users(app_events.c.user_id))
+        replies_where.append(real_users(agent_usage_events.c.user_id))
     return union_all(
-        select(app_events.c.user_id.label("user_id"), app_events.c.created_at.label("at")).where(
-            app_events.c.user_id.is_not(None)
-        ),
-        select(agent_usage_events.c.user_id.label("user_id"), agent_usage_events.c.created_at.label("at")).where(
-            agent_usage_events.c.user_id.is_not(None), agent_usage_events.c.request_kind == CHAT_REPLY
-        ),
+        select(app_events.c.user_id.label("user_id"), app_events.c.created_at.label("at")).where(*events_where),
+        select(agent_usage_events.c.user_id.label("user_id"), agent_usage_events.c.created_at.label("at")).where(*replies_where),
     ).subquery("activity")
