@@ -370,6 +370,44 @@ async def create_me_feedback(
     return {"submission": submission}
 
 
+SCREENSHOT_MAX_BYTES = 8 * 1024 * 1024
+
+
+@router.post("/api/me/feedback/{feedback_id}/screenshot", status_code=201)
+async def add_me_feedback_screenshot(
+    feedback_id: str,
+    request: Request,
+    user: CurrentUser = Depends(require_user),
+) -> dict[str, object]:
+    """One screenshot with a message the person just sent (a bug report), as the request body.
+    Re-encoded without its metadata, kept encrypted, deleted with the account."""
+    if not user:
+        raise HTTPException(status_code=401, detail="Sign in to continue.")
+    if int(request.headers.get("content-length") or 0) > SCREENSHOT_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="That picture is too big. Try one under 8 MB.")
+    content = await request.body()
+    if not content:
+        raise HTTPException(status_code=400, detail="No picture was sent.")
+    if len(content) > SCREENSHOT_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="That picture is too big. Try one under 8 MB.")
+    from io import BytesIO
+
+    from PIL import Image
+
+    from storage import attach_feedback_screenshot
+
+    try:
+        cleaned = sanitize_profile_photo(content)
+        with Image.open(BytesIO(cleaned)) as image:
+            width, height = image.size
+    except Exception:
+        raise HTTPException(status_code=415, detail="Send a JPG, PNG or WebP picture.") from None
+    attached = attach_feedback_screenshot(feedback_id, user.id, {"data": cleaned, "content_type": "image/jpeg", "width": width, "height": height})
+    if attached is None:
+        raise HTTPException(status_code=404, detail="No such message, or it already has a screenshot.")
+    return {"screenshot": attached}
+
+
 @router.post("/api/me/community-invites", status_code=201)
 async def create_me_community_invite(
     payload: CommunityInviteRequestCreate,

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 
 from admin.auth import require_admin_user
 from admin.experience import admin_experience, admin_growth
@@ -146,6 +146,18 @@ def admin_system_endpoint(admin: CurrentUser = Depends(require_admin_user)) -> d
 def admin_experience_endpoint(days: int = 7, admin: CurrentUser = Depends(require_admin_user)) -> dict[str, object]:
     record_audit_event("admin.view_experience", actor_id=admin.id, actor_role="admin")
     return admin_experience(days=days)
+
+
+@router.get("/api/admin/feedback/{feedback_id}/screenshot")
+def admin_feedback_screenshot(feedback_id: str, admin: CurrentUser = Depends(require_admin_user)) -> Response:
+    """The screenshot a person added to a message to the team. Audited."""
+    from storage import get_feedback_screenshot
+
+    picture = get_feedback_screenshot(feedback_id)
+    if picture is None:
+        raise HTTPException(status_code=404, detail="No screenshot for this message.")
+    record_audit_event("admin.view_feedback_screenshot", actor_id=admin.id, actor_role="admin", target_id=feedback_id)
+    return Response(content=picture["data"], media_type=picture["content_type"], headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/admin/reads")
