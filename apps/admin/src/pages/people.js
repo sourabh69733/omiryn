@@ -20,12 +20,15 @@ import {
 } from "../ui.js";
 
 const DAY = 86400000;
+// Test accounts (made by the eval runners) stay out of every filter but their own.
+const real = (p) => !p.test;
 const FILTERS = {
-  all: { label: "All", test: () => true },
-  active: { label: "Active this week", test: (p, now) => p.last_active_at && now - new Date(p.last_active_at) < 7 * DAY },
-  quiet: { label: "Quiet 14+ days", test: (p, now) => !p.last_active_at || now - new Date(p.last_active_at) >= 14 * DAY },
-  failures: { label: "Had failures", test: (p) => p.failed_replies > 0 },
-  memories: { label: "No memories", test: (p) => !p.memories },
+  all: { label: "All", test: (p) => real(p) },
+  active: { label: "Active this week", test: (p, now) => real(p) && p.last_active_at && now - new Date(p.last_active_at) < 7 * DAY },
+  quiet: { label: "Quiet 14+ days", test: (p, now) => real(p) && (!p.last_active_at || now - new Date(p.last_active_at) >= 14 * DAY) },
+  failures: { label: "Had failures", test: (p) => real(p) && p.failed_replies > 0 },
+  memories: { label: "No memories", test: (p) => real(p) && !p.memories },
+  test: { label: "Test users", test: (p) => Boolean(p.test) },
 };
 const SORTS = {
   last_active_at: { label: "Last active", value: (p) => p.last_active_at || "" },

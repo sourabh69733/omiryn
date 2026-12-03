@@ -53,6 +53,11 @@ test("people filter by search and activity, and sort", () => {
   assert.deepEqual(filterPeople(people, { filter: "quiet" }, now).map((p) => p.user_id), ["b2"]);
   assert.deepEqual(filterPeople(people, { filter: "failures" }, now).map((p) => p.user_id), ["b2"]);
   assert.deepEqual(filterPeople(people, { sort: "replies" }, now).map((p) => p.user_id), ["b2", "a1"]);
+  // A test account shows only under "Test users".
+  const withBot = [...people, { user_id: "ai-user-eval-x", display_name: "User ai-user", last_active_at: "2026-11-12T11:00:00Z", replies: 1, failed_replies: 1, memories: 0, test: true }];
+  assert.deepEqual(filterPeople(withBot, {}, now).map((p) => p.user_id), ["a1", "b2"]);
+  assert.deepEqual(filterPeople(withBot, { filter: "failures" }, now).map((p) => p.user_id), ["b2"]);
+  assert.deepEqual(filterPeople(withBot, { filter: "test" }, now).map((p) => p.user_id), ["ai-user-eval-x"]);
 });
 
 test("dashboard says all clear or lists what needs a look", () => {
