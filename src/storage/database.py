@@ -176,6 +176,7 @@ def _ensure_runtime_columns() -> None:
         "agent_jobs": ("payload_json",),
         "match_pairs": ("plan_json", "introduced_at"),
         "match_chat_reads": ("archived_at",),
+        "match_messages": ("reply_to_id",),
         "match_reports": ("review_status", "review_note", "reviewed_by", "reviewed_at"),
         "agent_conversations": (
             "user_id",

@@ -871,6 +871,8 @@ match_messages = Table(
     Column("body", String, nullable=False),
     # The app's id for a pending bubble: a retried send is saved once.
     Column("client_id", String, nullable=True),
+    # The message this one replies to, in the same pair.
+    Column("reply_to_id", Integer, nullable=True),
     Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
 )
 Index("ix_match_messages_pair", match_messages.c.pair_id, match_messages.c.id)

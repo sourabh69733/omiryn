@@ -30,7 +30,7 @@ _NOTE_CHARS = 1000
 
 
 def add_match_message(
-    pair_id: str, sender_id: str, text: str, *, client_id: str | None = None, media: dict[str, Any] | None = None
+    pair_id: str, sender_id: str, text: str, *, client_id: str | None = None, media: dict[str, Any] | None = None, reply_to: int | None = None
 ) -> dict[str, Any] | None:
     """Save one message; a second send with the same `client_id` returns the first. None: no such pair.
 
@@ -51,9 +51,14 @@ def add_match_message(
             ).mappings().first()
             if existing is not None:
                 return _with_extras(connection, [_message(existing, key_owner)])[0]
+        # A reply points only at a message of the same pair; anything else is sent as a plain message.
+        if reply_to is not None:
+            reply_to = connection.execute(
+                select(match_messages.c.id).where(match_messages.c.id == int(reply_to), match_messages.c.pair_id == pair_id)
+            ).scalar()
         row = connection.execute(
             match_messages.insert()
-            .values(pair_id=pair_id, sender_id=owner_id, body=_protect_text(key_owner, body), client_id=client_id or None, created_at=utc_now())
+            .values(pair_id=pair_id, sender_id=owner_id, body=_protect_text(key_owner, body), client_id=client_id or None, reply_to_id=reply_to, created_at=utc_now())
             .returning(match_messages)
         ).mappings().one()
         if media is not None:
@@ -326,13 +331,30 @@ def _with_extras(connection, messages: list[dict[str, Any]]) -> list[dict[str, A
         select(match_reactions.c.message_id, match_reactions.c.user_id, match_reactions.c.emoji).where(match_reactions.c.message_id.in_(ids))
     ).all():
         reactions.setdefault(int(message_id), {})[user_id] = emoji
-    return [{**message, "image": pictures.get(message["id"]), "reactions": reactions.get(message["id"], {})} for message in messages]
+    # The message each reply quotes: its sender and a short line (a picture's kind when it has no words).
+    quoted_ids = sorted({int(message["reply_to_id"]) for message in messages if message.get("reply_to_id")})
+    quotes: dict[int, dict[str, Any]] = {}
+    if quoted_ids:
+        rows = connection.execute(
+            select(match_messages.c.id, match_messages.c.sender_id, match_messages.c.body, match_pairs.c.user_a)
+            .join(match_pairs, match_pairs.c.id == match_messages.c.pair_id)
+            .where(match_messages.c.id.in_(quoted_ids))
+        ).all()
+        kinds = dict(connection.execute(select(match_media.c.message_id, match_media.c.content_type).where(match_media.c.message_id.in_(quoted_ids))).all())
+        for quoted_id, sender, body, key_owner in rows:
+            words = " ".join(_unprotect_text(key_owner, body).split())[:PREVIEW_CHARS]
+            quotes[int(quoted_id)] = {"id": int(quoted_id), "sender_id": sender, "text": words or _MEDIA_WORDS.get(kinds.get(quoted_id), "Photo")}
+    return [
+        {**message, "image": pictures.get(message["id"]), "reactions": reactions.get(message["id"], {}), "reply_to": quotes.get(int(message["reply_to_id"])) if message.get("reply_to_id") else None}
+        for message in messages
+    ]
 
 
 def _message(row: Any, key_owner: str) -> dict[str, Any]:
     return {
         "id": int(row["id"]), "pair_id": row["pair_id"], "sender_id": row["sender_id"], "text": _unprotect_text(key_owner, row["body"]),
         "client_id": row.get("client_id"), "created_at": _isoformat_utc(row["created_at"]),
+        "reply_to_id": row.get("reply_to_id"),
     }
 
 
