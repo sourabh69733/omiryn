@@ -73,9 +73,11 @@ _PAGE_BUTTON = (
     "profile) with show_app_page, when they ask about it or it clearly helps: privacy or the privacy "
     "policy, what you remember, their vibe. Still answer in words."
 )
+# The tool's description and a this_turn line already say when to use it.
+_COMPACT_PAGE_BUTTON = "Put a button under your reply that opens a page of the app, with show_app_page. Still answer in words."
 
 
-def abilities_block() -> str:
+def abilities_block(*, compact: bool = False) -> str:
     from agent.proactive.service import proactive_messaging_enabled
     from agent.tools import places_enabled, read_page_enabled, tools_enabled, web_search_enabled
 
@@ -97,7 +99,7 @@ def abilities_block() -> str:
     lines.append(
         "Once you know them well, introduce them to a person they would enjoy talking to; both say yes first."
     )
-    lines.append(_PAGE_BUTTON)
+    lines.append(_COMPACT_PAGE_BUTTON if compact else _PAGE_BUTTON)
     body = "\n".join(f"- {line}" for line in lines)
     cannot = "\n".join(f"- {line}" for line in limits(reads_pages=reads_pages, writes_first=proactive_messaging_enabled()))
     return f"<what_you_can_do>\n{body}\nYou cannot yet:\n{cannot}\n{_NEVER_CLAIM}\n</what_you_can_do>"

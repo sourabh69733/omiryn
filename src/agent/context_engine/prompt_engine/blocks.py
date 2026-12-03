@@ -13,6 +13,14 @@ from typing import Any
 from agent.context_engine.assembly.budget import budget_context_sources
 from agent.context_engine.contracts.models import MatchingUnderstanding
 from agent.context_engine.prompt_engine.models import PromptBehaviorVersion
+from agent.context_engine.prompt_engine.modules.compact import (
+    COMPACT_APP_PAGES_FACTS,
+    COMPACT_IDENTITY_FACTS,
+    COMPACT_PRIVACY_FACTS,
+    compact_language_prompt,
+    compact_output_format_prompt,
+    compact_safety_prompt,
+)
 from agent.context_engine.prompt_engine.modules.behavior import (
     build_companion_behavior,
     time_awareness_prompt,
@@ -149,23 +157,26 @@ def build_companion_system_prompt_v4(
     time_facts, time_rules = _split_time_prompt(time_awareness_prompt(user_profile))
     grouped = _grouped_sources(context_sources)
     attached = grouped.pop("attached", [])
+    compact = prompt_version.compact
     blocks = [
         ("omi", [
             prompt_version.base_prompt.replace("{name}", behavior.persona_name),
             voice_prompt(behavior.voice),
             tone_module_prompt(agent_tone) if agent_tone not in {"", "auto"} else "",
-            abilities_block() if prompt_version.introduces_itself else "",
-            PRIVACY_FACTS if prompt_version.introduces_itself else "",
-            IDENTITY_FACTS if prompt_version.knows_itself else "",
-            APP_PAGES_FACTS if prompt_version.knows_itself else "",
+            abilities_block(compact=compact) if prompt_version.introduces_itself else "",
+            (COMPACT_PRIVACY_FACTS if compact else PRIVACY_FACTS) if prompt_version.introduces_itself else "",
+            (COMPACT_IDENTITY_FACTS if compact else IDENTITY_FACTS) if prompt_version.knows_itself else "",
+            (COMPACT_APP_PAGES_FACTS if compact else APP_PAGES_FACTS) if prompt_version.knows_itself else "",
         ]),
         ("rules", [
             prompt_version.prompt_contract,
             time_rules,
-            language_module_prompt(),
-            safety_module_prompt(allow_mild_adult_humor=behavior.allow_mild_adult_humor),
+            compact_language_prompt() if compact else language_module_prompt(),
+            (compact_safety_prompt if compact else safety_module_prompt)(
+                allow_mild_adult_humor=behavior.allow_mild_adult_humor
+            ),
         ]),
-        ("format", [output_format_prompt()]),
+        ("format", [compact_output_format_prompt() if compact else output_format_prompt()]),
         ("about_user", [_user_basics(user_profile), _address_rule(user_profile), *grouped.get("about_user", [])]),
         ("friend_vibe", [
             matching_understanding_prompt(matching_understanding) if matching_understanding else "",

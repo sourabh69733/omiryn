@@ -25,4 +25,6 @@ class PromptBehaviorVersion:
     # Gives Omi what it can do now and how chats are kept, and says when the person is new to it.
     introduces_itself: bool = False
     knows_itself: bool = False
+    # Shorter wordings of the fixed blocks (modules/compact.py), to cut what every reply costs.
+    compact: bool = False
     engine_version: str = "context_v2"
