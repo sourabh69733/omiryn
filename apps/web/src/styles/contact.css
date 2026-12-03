@@ -172,3 +172,129 @@
     width: 100%;
   }
 }
+
+/* What it is about: one tap on a chip instead of a dropdown. */
+.contact-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.legacy-react-shell .contact-chips button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 14.5px;
+  font-weight: 500;
+}
+
+.legacy-react-shell .contact-chips button:hover {
+  color: var(--ink);
+  background: var(--paper-2);
+}
+
+.legacy-react-shell .contact-chips button.is-on {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--on-ink);
+}
+
+/* A screenshot for "Something broke": a quiet picker, then a small preview with a remove button. */
+.contact-screenshot {
+  display: grid;
+  gap: 6px;
+}
+
+.contact-screenshot small {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.contact-screenshot small.contact-shot-problem {
+  color: var(--danger);
+}
+
+.contact-shot-pick {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: start;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  color: var(--ink-2);
+  font-size: 14.5px;
+  cursor: pointer;
+}
+
+.contact-shot-pick:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.contact-shot-pick:focus-within {
+  outline: 3px solid var(--ember-soft);
+  outline-offset: 2px;
+}
+
+.contact-shot-pick svg {
+  width: 18px;
+  height: 18px;
+}
+
+.contact-shot-pick input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.contact-shot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.contact-shot img {
+  width: 56px;
+  height: 56px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.contact-shot span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 14px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.legacy-react-shell .contact-shot button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.legacy-react-shell .contact-shot button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
