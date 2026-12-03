@@ -12,6 +12,8 @@ export type PersonMessage = {
   reactions?: { mine: string | null; theirs: string | null } | null;
   /** A pending picture's local preview and the file to retry with. */
   localImage?: { url: string; file: Blob } | null;
+  /** The message this one replies to: its id, a short line, and whose it was. */
+  reply_to?: { id: number; text: string; mine: boolean } | null;
 };
 
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];

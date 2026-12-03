@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { EmojiClickData, EmojiStyle, Theme } from "emoji-picker-react";
-import { AlertTriangle, Archive, ArchiveRestore, Ban, Check, ImagePlus, Lock, Menu, MoreHorizontal, Smile, SmilePlus, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Archive, ArchiveRestore, Ban, Check, ImagePlus, Lock, Menu, MoreHorizontal, Reply, Smile, SmilePlus, Sparkles, X } from "lucide-react";
 import { apiFetch } from "../../../lib/api";
 import { ReportDialog } from "../ReportDialog";
 import { StateView } from "../StateView";
@@ -94,6 +94,10 @@ export function PersonChatPage({ pairId, card, cardsLoaded, userAvatar, isMobile
   const [menuOpen, setMenuOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [reactFor, setReactFor] = useState<number | null>(null);
+  // Phones have no hover: a tap on a bubble shows its Reply and React buttons under it.
+  const [actionsFor, setActionsFor] = useState<number | null>(null);
+  // The message being replied to, shown above the box until sent or cancelled.
+  const [replyTo, setReplyTo] = useState<{ id: number; text: string; mine: boolean } | null>(null);
   const [theirTyping, setTheirTyping] = useState(false);
   const [viewing, setViewing] = useState("");
   const [showWhy, setShowWhy] = useState(false);
@@ -230,16 +234,17 @@ export function PersonChatPage({ pairId, card, cardsLoaded, userAvatar, isMobile
 
   // Menus and pickers close on a click elsewhere or Escape.
   useEffect(() => {
-    if (!menuOpen && !emojiOpen && reactFor === null && !viewing) return;
+    if (!menuOpen && !emojiOpen && reactFor === null && actionsFor === null && !viewing) return;
     const close = (event: MouseEvent | KeyboardEvent) => {
       if (event instanceof KeyboardEvent) {
         if (event.key !== "Escape") return;
-      } else if (event.target instanceof Element && event.target.closest(".pc-menu, .emoji-picker-anchor, .pc-react, .pc-viewer img")) {
+      } else if (event.target instanceof Element && event.target.closest(".pc-menu, .emoji-picker-anchor, .pc-react, .pc-viewer img, .message-row.shows-actions .message")) {
         return;
       }
       setMenuOpen(false);
       setEmojiOpen(false);
       setReactFor(null);
+      setActionsFor(null);
       setViewing("");
     };
     document.addEventListener("mousedown", close);
@@ -248,7 +253,7 @@ export function PersonChatPage({ pairId, card, cardsLoaded, userAvatar, isMobile
       document.removeEventListener("mousedown", close);
       document.removeEventListener("keydown", close);
     };
-  }, [menuOpen, emojiOpen, reactFor, viewing]);
+  }, [menuOpen, emojiOpen, reactFor, actionsFor, viewing]);
 
   // The confirmation goes by itself, like the one on the Matches page.
   useEffect(() => {
@@ -272,10 +277,10 @@ export function PersonChatPage({ pairId, card, cardsLoaded, userAvatar, isMobile
     setHasMore(Boolean(data.has_more));
   }
 
-  async function send(text: string, clientId: string, picture?: Blob) {
+  async function send(text: string, clientId: string, picture?: Blob, replyId?: number) {
     const response = picture
       ? await readyToSend(picture).then((body) => apiFetch(`/api/me/matches/${pairId}/images?client_id=${encodeURIComponent(clientId)}&caption=${encodeURIComponent(text)}`, { method: "POST", headers: { "Content-Type": body.type || "application/octet-stream" }, body })).catch(() => null)
-      : await apiFetch(`/api/me/matches/${pairId}/messages`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, client_id: clientId }) }).catch(() => null);
+      : await apiFetch(`/api/me/matches/${pairId}/messages`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, client_id: clientId, ...(replyId ? { reply_to: replyId } : {}) }) }).catch(() => null);
     if (response?.ok) {
       const data = await response.json();
       setMessages((current) => mergeMessages(current, [data.message]));
@@ -307,17 +312,30 @@ export function PersonChatPage({ pairId, card, cardsLoaded, userAvatar, isMobile
     setEmojiOpen(false);
     stickRef.current = true;
     sayTyping(false);
-    setMessages((current) => [...current, { id: -Date.now(), mine: true, text: picked ? text.slice(0, CAPTION_MAX_LENGTH) : text, created_at: new Date().toISOString(), client_id: clientId, pending: true, localImage: picked }]);
-    void send(picked ? text.slice(0, CAPTION_MAX_LENGTH) : text, clientId, picked?.file);
+    // A reply goes with words only; a picture is sent on its own, as before.
+    const quote = picked ? null : replyTo;
+    setMessages((current) => [...current, { id: -Date.now(), mine: true, text: picked ? text.slice(0, CAPTION_MAX_LENGTH) : text, created_at: new Date().toISOString(), client_id: clientId, pending: true, localImage: picked, reply_to: quote }]);
+    void send(picked ? text.slice(0, CAPTION_MAX_LENGTH) : text, clientId, picked?.file, quote?.id);
     setPicked(null);
+    setReplyTo(null);
     inputRef.current?.focus();
+  }
+
+  // A quote opens the message it quotes, if it is loaded, and marks it for a moment.
+  function jumpTo(id: number) {
+    const row = document.getElementById(`pc-message-${id}`);
+    if (!row) return;
+    stickRef.current = false;
+    row.scrollIntoView({ block: "center", behavior: "smooth" });
+    row.classList.add("evidence-highlight");
+    window.setTimeout(() => row.classList.remove("evidence-highlight"), 1600);
   }
 
   function retry(message: PersonMessage) {
     if (!message.client_id) return;
     setError("");
     setMessages((current) => current.map((item) => (item.client_id === message.client_id ? { ...item, failed: false } : item)));
-    void send(message.text, message.client_id, message.localImage?.file);
+    void send(message.text, message.client_id, message.localImage?.file, message.reply_to?.id);
   }
 
   function pick(file: Blob | null | undefined) {
@@ -491,9 +509,22 @@ export function PersonChatPage({ pairId, card, cardsLoaded, userAvatar, isMobile
               return (
                 <div key={message.id}>
                   {startsDay(messages, index) ? <div className="chat-day-separator" role="separator"><span>{dayLabel(message.created_at)}</span></div> : null}
-                  <div className={`message-row ${side} ${cluster} ${message.pending ? "is-pending" : ""} ${hasReaction ? "has-reaction" : ""} ${reactFor === message.id ? "is-reacting" : ""}`}>
+                  <div id={`pc-message-${message.id}`} className={`message-row ${side} ${cluster} ${actionsFor === message.id ? "shows-actions" : ""} ${message.pending ? "is-pending" : ""} ${hasReaction ? "has-reaction" : ""} ${reactFor === message.id ? "is-reacting" : ""}`}>
                     {!message.mine ? showAvatar ? <span className="chat-avatar agent pc-bubble-avatar" aria-hidden="true">{initialOf(name)}</span> : <span className="chat-avatar-spacer" aria-hidden="true" /> : null}
-                    <div className={`message ${side} ${picture ? "pc-has-picture" : ""} ${bigEmoji ? "pc-big-emoji" : ""}`}>
+                    <div
+                      className={`message ${side} ${picture ? "pc-has-picture" : ""} ${bigEmoji ? "pc-big-emoji" : ""}`}
+                      onClick={(event) => {
+                        if (!canReact || !window.matchMedia("(hover: none)").matches) return;
+                        if ((event.target as HTMLElement).closest("button, a, img")) return;
+                        setActionsFor(actionsFor === message.id ? null : message.id);
+                      }}
+                    >
+                      {message.reply_to ? (
+                        <button type="button" className="message-quote" onClick={() => jumpTo(message.reply_to!.id)}>
+                          <strong>{message.reply_to.mine ? "You" : name}</strong>
+                          <span>{message.reply_to.text}</span>
+                        </button>
+                      ) : null}
                       {picture ? <Picture pairId={pairId} image={message.image} localUrl={message.localImage?.url} onOpen={setViewing} /> : null}
                       {message.text ? <div className={`message-content ${side}`}>{message.text}</div> : null}
                       {hasReaction ? (
@@ -504,6 +535,7 @@ export function PersonChatPage({ pairId, card, cardsLoaded, userAvatar, isMobile
                       ) : null}
                       {canReact ? (
                         <span className="pc-react">
+                          <button type="button" className="pc-react-button" aria-label="Reply" onClick={() => { setReplyTo({ id: message.id, text: message.text || (picture ? "Photo" : ""), mine: message.mine }); setReactFor(null); setActionsFor(null); inputRef.current?.focus(); }}><Reply aria-hidden="true" /></button>
                           <button type="button" className="pc-react-button" aria-label="React" aria-expanded={reactFor === message.id} onClick={() => setReactFor(reactFor === message.id ? null : message.id)}><SmilePlus aria-hidden="true" /></button>
                           {reactFor === message.id ? (
                             <span className="pc-react-row" role="group" aria-label="React">
@@ -534,6 +566,13 @@ export function PersonChatPage({ pairId, card, cardsLoaded, userAvatar, isMobile
                 <img src={picked.url} alt="The picture you are about to send" />
                 <span>{picked.file.type === "image/gif" ? "GIF" : "Picture"} ready. Add a line if you like.</span>
                 <button type="button" onClick={() => setPicked(null)} aria-label="Remove the picture"><X aria-hidden="true" /></button>
+              </div>
+            ) : null}
+            {replyTo ? (
+              <div className="reply-preview pc-reply-preview" role="status">
+                <Reply aria-hidden="true" />
+                <div><strong>Replying to {replyTo.mine ? "yourself" : name}</strong><span>{replyTo.text}</span></div>
+                <button type="button" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><X aria-hidden="true" /></button>
               </div>
             ) : null}
             <form className="composer pc-composer" onSubmit={submit}>

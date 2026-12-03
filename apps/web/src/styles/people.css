@@ -355,13 +355,16 @@ button.pc-viewer-close {
 .pc-react {
   position: absolute;
   top: 50%;
-  right: -36px;
+  right: -64px;
+  display: flex;
+  gap: 2px;
   transform: translateY(-50%);
 }
 
 .message.user .pc-react {
   right: auto;
-  left: -36px;
+  left: -64px;
+  flex-direction: row-reverse;
 }
 
 .agentic-chat button.pc-react-button {
@@ -397,10 +400,37 @@ button.pc-viewer-close {
   color: var(--ink);
 }
 
-/* No hover on a phone: the button stays faintly visible. */
+/* No hover on a phone: beside a wide bubble the buttons would fall off the screen, so they stay
+   hidden until the bubble is tapped, then sit just under it. */
 @media (hover: none) {
-  .agentic-chat button.pc-react-button {
-    opacity: 0.45;
+  .pc-react {
+    display: none;
+  }
+
+  .message-row.shows-actions {
+    margin-bottom: 40px;
+  }
+
+  .message-row.shows-actions .pc-react {
+    top: calc(100% + 6px);
+    right: auto;
+    left: 0;
+    display: flex;
+    transform: none;
+  }
+
+  .message-row.shows-actions .message.user .pc-react {
+    right: 0;
+    left: auto;
+  }
+
+  .agentic-chat .message-row.shows-actions button.pc-react-button {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    background: var(--card);
+    box-shadow: var(--shadow-sm);
+    opacity: 1;
   }
 }
 
@@ -452,4 +482,9 @@ button.pc-viewer-close {
 /* Above the message box or the closed bar, never over it. */
 .pc-screen .mt-toast {
   bottom: 84px;
+}
+
+/* Replying in a person chat: the same preview as with Omi, above this chat's box. */
+.pc-reply-preview {
+  margin-inline: max(16px, calc((100% - 760px) / 2));
 }
