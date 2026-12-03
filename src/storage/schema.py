@@ -417,6 +417,23 @@ Index(
     app_events.c.created_at,
 )
 
+# One screenshot a person added to a message to the team (a bug report): a cleaned image, encrypted
+# under the sender. Deleted with their account.
+feedback_attachments = Table(
+    "feedback_attachments",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("feedback_id", String, nullable=False),
+    Column("user_id", String, nullable=False),
+    Column("content_type", String, nullable=False),
+    Column("width", Integer, nullable=True),
+    Column("height", Integer, nullable=True),
+    Column("size_bytes", Integer, nullable=False),
+    Column("data", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+)
+Index("ix_feedback_attachments_feedback", feedback_attachments.c.feedback_id)
+
 feedback_submissions = Table(
     "feedback_submissions",
     metadata,

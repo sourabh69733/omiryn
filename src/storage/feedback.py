@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import base64
 from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import select
 
 from .database import ENGINE
-from .schema import feedback_submissions
-from .utils import _isoformat_utc
+from .schema import feedback_attachments, feedback_submissions
+from agent.shared.clock import utc_now
+
+from .utils import _isoformat_utc, _protect_text, _unprotect_text
 
 
 def save_feedback_submission(submission: dict[str, Any]) -> dict[str, Any]:
@@ -27,6 +30,40 @@ def save_feedback_submission(submission: dict[str, Any]) -> dict[str, Any]:
             select(feedback_submissions).where(feedback_submissions.c.id == payload["id"])
         ).mappings().first()
     return _feedback_submission_from_row(row)
+
+
+def attach_feedback_screenshot(feedback_id: str, user_id: str, image: dict[str, Any]) -> str | None:
+    """Keep one cleaned screenshot with the sender's own message. None when the message is not
+    theirs or already has one."""
+    with ENGINE.begin() as connection:
+        row = connection.execute(
+            select(feedback_submissions.c.metadata_json).where(feedback_submissions.c.id == feedback_id, feedback_submissions.c.user_id == str(user_id))
+        ).first()
+        if row is None:
+            return None
+        if connection.execute(select(feedback_attachments.c.id).where(feedback_attachments.c.feedback_id == feedback_id)).first():
+            return None
+        attachment_id = str(uuid4())
+        connection.execute(
+            feedback_attachments.insert().values(
+                id=attachment_id, feedback_id=feedback_id, user_id=str(user_id), content_type=image["content_type"],
+                width=image.get("width"), height=image.get("height"), size_bytes=len(image["data"]),
+                data=_protect_text(str(user_id), base64.b64encode(image["data"]).decode("ascii")), created_at=utc_now(),
+            )
+        )
+        # The admin Requests page shows a "Screenshot" button from this flag; the image stays here.
+        meta = dict(row[0] or {})
+        meta["screenshot"] = True
+        connection.execute(feedback_submissions.update().where(feedback_submissions.c.id == feedback_id).values(metadata_json=meta))
+    return attachment_id
+
+
+def get_feedback_screenshot(feedback_id: str) -> dict[str, Any] | None:
+    with ENGINE.begin() as connection:
+        row = connection.execute(select(feedback_attachments).where(feedback_attachments.c.feedback_id == feedback_id)).mappings().first()
+    if row is None:
+        return None
+    return {"content_type": row["content_type"], "data": base64.b64decode(_unprotect_text(row["user_id"], row["data"]))}
 
 
 def list_user_feedback_submissions(user_id: str) -> list[dict[str, Any]]:
