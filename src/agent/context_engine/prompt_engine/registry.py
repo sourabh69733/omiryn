@@ -14,6 +14,7 @@ from agent.context_engine.prompt_engine.versions.v4_3 import V4_3_PROMPT_VERSION
 from agent.context_engine.prompt_engine.versions.v4_4 import V4_4_PROMPT_VERSION
 from agent.context_engine.prompt_engine.versions.v4_5 import V4_5_PROMPT_VERSION
 from agent.context_engine.prompt_engine.versions.v4_6 import V4_6_PROMPT_VERSION
+from agent.context_engine.prompt_engine.versions.v4_7 import V4_7_PROMPT_VERSION
 
 DEFAULT_PROMPT_VERSION_ID = "v4-6"
 
@@ -37,6 +38,8 @@ _PROMPT_VERSIONS = {
     V4_5_PROMPT_VERSION.name: V4_5_PROMPT_VERSION,
     V4_6_PROMPT_VERSION.version_id: V4_6_PROMPT_VERSION,
     V4_6_PROMPT_VERSION.name: V4_6_PROMPT_VERSION,
+    V4_7_PROMPT_VERSION.version_id: V4_7_PROMPT_VERSION,
+    V4_7_PROMPT_VERSION.name: V4_7_PROMPT_VERSION,
 }
 
 
