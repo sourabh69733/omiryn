@@ -54,6 +54,8 @@ CAPTION_CHARS = 500
 class ChatMessage(BaseModel):
     text: str = Field(min_length=1, max_length=MATCH_MESSAGE_CHARS)
     client_id: str | None = Field(default=None, max_length=64)
+    # The id of the message in this chat that this one replies to.
+    reply_to: int | None = Field(default=None, ge=1)
 
 
 class ChatRead(BaseModel):
@@ -94,6 +96,8 @@ def _view(message: dict[str, Any], user_id: str) -> dict[str, Any]:
         "id": message["id"], "mine": mine, "text": message["text"], "created_at": message["created_at"], "client_id": message["client_id"] if mine else None,
         # The picture's id and size; the bytes come from the media call. Never who, beyond mine or theirs.
         "image": message.get("image"),
+        # The quoted message: its id, a short line, and whether it was mine. Never who beyond that.
+        "reply_to": {"id": quote["id"], "text": quote["text"], "mine": quote["sender_id"] == user_id} if (quote := message.get("reply_to")) else None,
         "reactions": {"mine": reactions.get(user_id), "theirs": next((emoji for who, emoji in reactions.items() if who != user_id), None)},
     }
 
@@ -163,7 +167,7 @@ async def send_match_message(pair_id: str, payload: ChatMessage, user: CurrentUs
     if not payload.text.strip():
         raise HTTPException(status_code=400, detail="Write something first.")
     _slow_down(user_id, "quota.match_message", MESSAGES_PER_MINUTE, pair_id, "messages")
-    message = add_match_message(pair_id, user_id, payload.text, client_id=payload.client_id)
+    message = add_match_message(pair_id, user_id, payload.text, client_id=payload.client_id, reply_to=payload.reply_to)
     if message is None:
         raise HTTPException(status_code=404, detail="No such chat.")
     # Writing is reading: the sender has seen everything up to their own message.

@@ -89,6 +89,22 @@ class PairChatTest(unittest.IsolatedAsyncioTestCase):
         set_match_pair_plan(self.pair["id"], dict(TOLD), status="introduced", introduced_at=DAY)
         return self.pair["id"]
 
+    def test_a_reply_quotes_one_message_of_the_same_chat(self) -> None:
+        pair_id = self.pair["id"]
+        self._introduce()
+        with _As("ua") as client:
+            first = client.post(f"/api/me/matches/{pair_id}/messages", json={"text": "chai on Sunday?"}).json()["message"]
+        with _As("ub") as client:
+            reply = client.post(f"/api/me/matches/{pair_id}/messages", json={"text": "yes, 5 pm", "reply_to": first["id"]}).json()["message"]
+            self.assertEqual(reply["reply_to"], {"id": first["id"], "text": "chai on Sunday?", "mine": False})
+            # An id from no message in this chat is dropped, not an error.
+            plain = client.post(f"/api/me/matches/{pair_id}/messages", json={"text": "or 6", "reply_to": 999999}).json()["message"]
+            self.assertIsNone(plain["reply_to"])
+        with _As("ua") as client:
+            page = client.get(f"/api/me/matches/{pair_id}/messages").json()["messages"]
+            quoted = next(message for message in page if message["id"] == reply["id"])
+            self.assertEqual(quoted["reply_to"], {"id": first["id"], "text": "chai on Sunday?", "mine": True})
+
     def test_archive_is_for_one_person_and_comes_back(self) -> None:
         pair_id = self.pair["id"]
         with _As("ua") as client:
