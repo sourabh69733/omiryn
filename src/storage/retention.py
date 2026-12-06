@@ -2,7 +2,7 @@
 
 Chats, memories, vibe lines and the profile stay until the user deletes them. What goes on its own:
 debug records of how a reply or background run was built, finished background jobs, stale
-temporary chats and, after a year, audit rows. Usage rows (tokens and cost, no text) stay for billing.
+temporary chats, visitor chats of an ended "ask my AI" link and, after a year, audit rows. Usage rows (tokens and cost, no text) stay for billing.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from .agent_jobs import JOB_DONE, JOB_FAILED
 from .conversations import TEMPORARY_CHAT_HOURS, delete_stale_temporary_conversations
 from .database import ENGINE
 from .debug_scrub import scrub_debug_records
+from .share import purge_ended_share_chats
 from .schema import (
     agent_context_snapshots,
     agent_conversations,
@@ -42,6 +43,8 @@ JOB_DAYS = 30
 AUDIT_DAYS = 365
 # Per-minute API timing summaries (route names and numbers only).
 REQUEST_STATS_DAYS = 30
+# Visitor chats and passed-on questions of an "ask my AI" link, counted from when the link ended.
+SHARE_CHAT_DAYS = 30
 
 
 def purge_expired_records() -> dict[str, int]:
@@ -85,9 +88,10 @@ def purge_expired_records() -> dict[str, int]:
             .distinct()
         ).scalars().all()
     deleted["temporary_chats"] = sum(delete_stale_temporary_conversations(owner) for owner in stale_owners)
+    deleted["share_chats"] = purge_ended_share_chats(now - timedelta(days=SHARE_CHAT_DAYS))
     # What is left is inside its window; drop chat text from rows old enough to need none.
     deleted["scrubbed"] = sum(scrub_debug_records(apply=True).values())
     return deleted
 
 
-__all__ = ["AUDIT_DAYS", "BACKGROUND_DEBUG_DAYS", "DEBUG_DAYS", "JOB_DAYS", "REQUEST_STATS_DAYS", "purge_expired_records"]
+__all__ = ["AUDIT_DAYS", "BACKGROUND_DEBUG_DAYS", "DEBUG_DAYS", "JOB_DAYS", "REQUEST_STATS_DAYS", "SHARE_CHAT_DAYS", "purge_expired_records"]

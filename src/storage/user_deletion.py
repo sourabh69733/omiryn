@@ -44,6 +44,10 @@ from .schema import (
     memory_processing_states,
     profile_facts,
     public_leads,
+    share_card_lines,
+    share_links,
+    share_questions,
+    share_sessions,
     user_profiles,
     whatsapp_chunks,
     whatsapp_imports,
@@ -100,6 +104,10 @@ def delete_user_private_data(user_id: str, email: str | None = None) -> dict[str
             agent_user_settings,
             channel_links,
             channel_link_codes,
+            share_questions,
+            share_sessions,
+            share_links,
+            share_card_lines,
             agent_user_cards,
             agent_user_style,
             agent_match_notes,
@@ -169,6 +177,11 @@ _OMI_TABLES = (
     agent_self_notes,
     agent_open_questions,
     agent_jobs,
+    # The card is made from what Omi learned, and links answer from the card.
+    share_questions,
+    share_sessions,
+    share_links,
+    share_card_lines,
 )
 
 
