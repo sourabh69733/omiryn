@@ -1,4 +1,4 @@
-"""Owner routes for "ask my AI" links: the card a guest agent may answer from.
+"""Owner routes for "ask my AI" links: the card a guest agent may answer from, and the links.
 
 Everything here is for the signed-in owner. The whole feature sits behind SHARE_LINKS_ENABLED,
 which is off unless set to true; while it is off these routes do not exist (404).
@@ -25,13 +25,23 @@ from agent.guest.card import (
 )
 from agent.guest.never import NeverCheckFailed, refusal_text
 from security.auth import CurrentUser, require_user
-from storage import list_card_lines
+from storage import (
+    approved_card_lines,
+    create_share_link,
+    list_card_lines,
+    list_share_links,
+    revoke_all_share_links,
+    revoke_share_link,
+)
 
 from ..usage_limits import CARD_DRAFT_LIMIT, CARD_LINE_LIMIT, enforce_user_action_limit
 
 logger = logging.getLogger(__name__)
 
 Context = Literal["work", "personal"]
+# Links an owner may have running at once.
+MAX_LIVE_LINKS = 10
+MAX_LABEL_CHARS = 60
 
 
 def share_links_enabled() -> bool:
@@ -54,6 +64,12 @@ class DraftRequest(BaseModel):
 class NewLine(BaseModel):
     context: Context
     text: str = Field(min_length=1, max_length=MAX_LINE_CHARS)
+
+
+class NewLink(BaseModel):
+    context: Context
+    # The owner's own name for the link ("Topmate bio"); visitors never see it.
+    label: str = Field(min_length=1, max_length=MAX_LABEL_CHARS)
 
 
 class LineChange(BaseModel):
@@ -126,6 +142,43 @@ async def change_line_route(line_id: str, payload: LineChange, user: CurrentUser
     if line is None:
         raise HTTPException(status_code=404, detail="Line not found.")
     return {"line": line}
+
+
+@router.get("/api/me/links")
+async def get_links(user: CurrentUser = Depends(require_user)) -> dict[str, object]:
+    """The owner's links, newest first. A running link carries its path so it can be copied again."""
+    return {"links": [_link_payload(link) for link in list_share_links(_owner(user).id)], "max_live": MAX_LIVE_LINKS}
+
+
+@router.post("/api/me/links", status_code=201)
+async def create_link(payload: NewLink, user: CurrentUser = Depends(require_user)) -> dict[str, object]:
+    """A new link for one context. It runs 7 days or until its question cap, or until stopped."""
+    owner = _owner(user)
+    if not approved_card_lines(owner.id, payload.context):
+        raise HTTPException(status_code=409, detail="Approve at least one card line first.")
+    if sum(1 for link in list_share_links(owner.id) if link["token"]) >= MAX_LIVE_LINKS:
+        raise HTTPException(status_code=409, detail=f"You can have {MAX_LIVE_LINKS} links running. Stop one first.")
+    link, token = create_share_link(owner.id, payload.context, " ".join(payload.label.split()))
+    return {"link": _link_payload({**link, "token": token})}
+
+
+@router.delete("/api/me/links/{link_id}")
+async def stop_link(link_id: str, user: CurrentUser = Depends(require_user)) -> dict[str, object]:
+    """Stop one link now."""
+    if not revoke_share_link(_owner(user).id, link_id):
+        raise HTTPException(status_code=404, detail="Link not found.")
+    return {"stopped": 1}
+
+
+@router.delete("/api/me/links")
+async def stop_all_links(user: CurrentUser = Depends(require_user)) -> dict[str, object]:
+    """Stop every link the owner has."""
+    return {"stopped": revoke_all_share_links(_owner(user).id)}
+
+
+def _link_payload(link: dict[str, object]) -> dict[str, object]:
+    shown = {key: value for key, value in link.items() if key not in {"user_id", "token"}}
+    return {**shown, "path": f"/s/{link['token']}" if link.get("token") else None}
 
 
 def _owner(user: CurrentUser | None) -> CurrentUser:
