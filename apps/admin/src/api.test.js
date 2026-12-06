@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildApiUrl, createAdminFetch } from "./api.js";
+import { buildApiUrl, createAdminFetch, restoreAccessToken } from "./api.js";
 
 test("builds backend URLs without duplicate slashes", () => {
   assert.equal(buildApiUrl("https://api.omiryn.com/", "/api/admin/overview"),
@@ -67,4 +67,29 @@ test("does not invoke onUnauthorized for a 403 response", async () => {
 
   await adminFetch("/api/admin/overview");
   assert.equal(unauthorizedCalls, 0);
+});
+
+test("restoring the sign-in returns the saved token", async () => {
+  let cleared = false;
+  const token = await restoreAccessToken(
+    async () => ({ data: { session: { access_token: "saved" } }, error: null }),
+    async () => { cleared = true; },
+  );
+  assert.equal(token, "saved");
+  assert.equal(cleared, false);
+});
+
+test("a sign-in that cannot be renewed in time is cleared, not waited on", async () => {
+  let cleared = false;
+  const token = await restoreAccessToken(() => new Promise(() => {}), async () => { cleared = true; }, 20);
+  assert.equal(token, null);
+  assert.equal(cleared, true);
+});
+
+test("a failed renewal is cleared too", async () => {
+  for (const getSession of [async () => ({ data: { session: null }, error: new Error("refresh failed") }), async () => { throw new TypeError("Failed to fetch"); }]) {
+    let cleared = false;
+    assert.equal(await restoreAccessToken(getSession, async () => { cleared = true; }, 1000), null);
+    assert.equal(cleared, true);
+  }
 });

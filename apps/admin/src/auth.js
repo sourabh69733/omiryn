@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 
-import { buildApiUrl, createAdminFetch } from "./api.js";
+import { buildApiUrl, createAdminFetch, restoreAccessToken } from "./api.js";
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
 let authClientPromise = null;
@@ -29,13 +29,22 @@ async function getAuthClient() {
   return authClientPromise;
 }
 
+// Supabase saves the sign-in in localStorage as "sb-<project>-auth-token". Removing it directly,
+// not through signOut(), because signOut waits on the same lock a stuck renewal is holding.
+function clearSavedSession() {
+  try {
+    Object.keys(localStorage)
+      .filter((key) => /^sb-.+-auth-token/.test(key))
+      .forEach((key) => localStorage.removeItem(key));
+  } catch {
+    // Storage blocked: nothing saved to clear.
+  }
+}
+
 async function getAccessToken() {
   const authClient = await getAuthClient();
   if (!authClient) return null;
-
-  const { data, error } = await authClient.auth.getSession();
-  if (error) throw new Error("Could not restore your sign-in session.");
-  return data.session?.access_token || null;
+  return restoreAccessToken(() => authClient.auth.getSession(), clearSavedSession);
 }
 
 export async function ensureAdminSession() {

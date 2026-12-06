@@ -34,3 +34,25 @@ export function createAdminFetch({
     return response;
   };
 }
+
+export const SESSION_RESTORE_TIMEOUT_MS = 8000;
+
+/**
+ * The saved sign-in's access token, or null when there is none or it cannot be renewed in time.
+ * A stale saved sign-in can leave Supabase retrying its renewal for a long time; rather than
+ * hang on "Checking your session", give up, clear it, and let the page show the sign-in button.
+ */
+export async function restoreAccessToken(getSession, clearSession, timeoutMs = SESSION_RESTORE_TIMEOUT_MS) {
+  let timer;
+  const timedOut = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ stale: true }), timeoutMs);
+  });
+  try {
+    const result = await Promise.race([getSession().catch(() => ({ stale: true })), timedOut]);
+    if (!result.stale && !result.error) return result.data?.session?.access_token || null;
+    await clearSession();
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
