@@ -52,6 +52,8 @@ from agent.observability.usage import (
     REPLY_FACT_CHECK,
     REPLY_PROMISE_CHECK,
     SEARCH_QUERIES,
+    SHARE_CARD_CHECK,
+    SHARE_CARD_DRAFT,
     UPLOAD_MERGE,
     UPLOAD_PART,
     VIBE_BACKFILL,
@@ -66,7 +68,7 @@ from agent.providers.shared.messages import _conversation_and_context_text, _mes
 from agent.providers.shared.mock import _mock_deep_profile_facts, _mock_llm_data_point_reviews, _mock_llm_data_points, _mock_profile
 from .normalization import _deep_fact_extraction_text, _normalize_deep_profile_facts
 from agent.providers.gateway.router import provider_chat
-from agent.providers.shared.usage_events import _record_usage_event
+from agent.providers.shared.usage_events import _record_usage_event, usage_booked_to
 
 logger = logging.getLogger(__name__)
 
@@ -538,6 +540,79 @@ async def write_vibe_intro(
         response_format={"type": "json_object"},
     )
     return _parse_json_object(content)
+
+
+async def draft_card_lines(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 40,
+) -> dict[str, Any]:
+    """Lines for an owner's "ask my AI" card, drafted from filtered sources (agent.guest.card):
+    {"lines": [{"text", "from": [source ids]}]}. Booked to the owner; there is no chat."""
+    from agent.guest.prompts import CARD_DRAFT_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=SHARE_CARD_DRAFT, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            payload = json.loads(text)
+            sources = payload.get("sources", [])[: int(payload.get("max_lines") or 0)]
+            return {"lines": [{"text": source["text"], "from": [source["id"]]} for source in sources]}
+        content = await provider_chat(
+            provider=provider,
+            system_prompt=CARD_DRAFT_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": text}],
+            temperature=0.2,
+            conversation_id=None,
+            request_kind=SHARE_CARD_DRAFT,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            response_format={"type": "json_object"},
+        )
+    return _parse_json_object(content)
+
+
+async def check_card_lines(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 20,
+) -> dict[str, Any]:
+    """Which never topics each card line touches (agent.guest.never):
+    {"flags": [{"id", "topics": [topic ids]}]}, listing only lines that touch one. A provider
+    error is raised, never read as "nothing found": the caller approves nothing then."""
+    from agent.guest.prompts import CARD_CHECK_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    if provider == "mock":
+        return {"flags": []}
+    models = [model] if model else fact_check_models(provider)
+    with usage_booked_to(user_id):
+        for index, name in enumerate(models):
+            try:
+                content = await provider_chat(
+                    provider=provider,
+                    system_prompt=CARD_CHECK_SYSTEM_PROMPT,
+                    messages=[{"role": "user", "content": text}],
+                    temperature=0,
+                    conversation_id=None,
+                    request_kind=SHARE_CARD_CHECK,
+                    model=name,
+                    timeout_seconds=timeout_seconds,
+                    response_format={"type": "json_object"},
+                )
+            except AgentProviderError:
+                if index == len(models) - 1:
+                    raise
+                continue
+            return _parse_json_object(content)
+    raise AgentProviderError("No model is set for the card line check.")
 
 
 async def analyze_vibe_verification(
