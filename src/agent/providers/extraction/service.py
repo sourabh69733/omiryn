@@ -43,6 +43,8 @@ from agent.observability.usage import (
     REPLY_REQUEST_CHECK,
     CARD_REBUILD,
     CHAT_READ,
+    GUEST_CHECK,
+    GUEST_REPLY,
     PERSON_CARD,
     MATCH_CHOOSE,
     MATCH_JUDGE,
@@ -613,6 +615,87 @@ async def check_card_lines(
                 continue
             return _parse_json_object(content)
     raise AgentProviderError("No model is set for the card line check.")
+
+
+async def answer_from_card(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 20,
+) -> dict[str, Any]:
+    """A visitor's question answered from an owner's approved card lines and nothing else
+    (agent.guest.reply): {"known", "answer", "used_lines": [line ids]}. Booked to the owner."""
+    from agent.guest.prompts import GUEST_ANSWER_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=GUEST_REPLY, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            payload = json.loads(text)
+            asked = {word.strip("?.,!").casefold() for word in str(payload.get("question") or "").split() if len(word.strip("?.,!")) > 3}
+            hits = [line for line in payload.get("card", []) if asked & {word.strip(".,").casefold() for word in line["text"].split()}]
+            if not hits:
+                return {"known": False, "answer": "", "used_lines": []}
+            return {"known": True, "answer": f"{payload.get('name')}: {hits[0]['text']}", "used_lines": [hits[0]["id"]]}
+        content = await provider_chat(
+            provider=provider,
+            system_prompt=GUEST_ANSWER_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": text}],
+            temperature=0.2,
+            conversation_id=None,
+            request_kind=GUEST_REPLY,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            max_tokens=300,
+            response_format={"type": "json_object"},
+        )
+    return _parse_json_object(content)
+
+
+async def check_card_answer(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 15,
+) -> dict[str, Any]:
+    """Where a drafted answer to a visitor says more than the card, or touches a never topic
+    (agent.guest.reply): {"unsupported": [quotes], "never": [topic ids]}. A provider error is
+    raised, never read as "nothing found": the visitor gets the fallback then."""
+    from agent.guest.prompts import GUEST_CHECK_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=GUEST_CHECK, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            return {"unsupported": [], "never": []}
+        models = [model] if model else fact_check_models(provider)
+        for index, name in enumerate(models):
+            try:
+                content = await provider_chat(
+                    provider=provider,
+                    system_prompt=GUEST_CHECK_SYSTEM_PROMPT,
+                    messages=[{"role": "user", "content": text}],
+                    temperature=0,
+                    conversation_id=None,
+                    request_kind=GUEST_CHECK,
+                    model=name,
+                    timeout_seconds=timeout_seconds,
+                    response_format={"type": "json_object"},
+                )
+            except AgentProviderError:
+                if index == len(models) - 1:
+                    raise
+                continue
+            return _parse_json_object(content)
+    raise AgentProviderError("No model is set for the guest answer check.")
 
 
 async def analyze_vibe_verification(
