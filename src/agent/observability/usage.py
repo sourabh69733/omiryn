@@ -28,6 +28,9 @@ MATCH_REASONS = "match_reasons"
 MATCH_JUDGE = "match_judge"
 MATCH_CHOOSE = "match_choose"
 MATCH_NOTES = "match_notes"
+# "Ask my AI" links: drafting the owner's card and checking its lines.
+SHARE_CARD_DRAFT = "share_card_draft"
+SHARE_CARD_CHECK = "share_card_check"
 
 PROFILE_SIGNAL_EXTRACT = "profile_signal_extract"
 PROFILE_SIGNAL_BACKFILL = "profile_signal_backfill"

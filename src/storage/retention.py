@@ -17,7 +17,7 @@ from .agent_jobs import JOB_DONE, JOB_FAILED
 from .conversations import TEMPORARY_CHAT_HOURS, delete_stale_temporary_conversations
 from .database import ENGINE
 from .debug_scrub import scrub_debug_records
-from .share import purge_ended_share_chats
+from .share import drop_card_lines_with_dead_sources, purge_ended_share_chats
 from .schema import (
     agent_context_snapshots,
     agent_conversations,
@@ -89,6 +89,8 @@ def purge_expired_records() -> dict[str, int]:
         ).scalars().all()
     deleted["temporary_chats"] = sum(delete_stale_temporary_conversations(owner) for owner in stale_owners)
     deleted["share_chats"] = purge_ended_share_chats(now - timedelta(days=SHARE_CHAT_DAYS))
+    # Card lines written from a memory the owner has since deleted or replaced.
+    deleted["share_card_lines"] = drop_card_lines_with_dead_sources()
     # What is left is inside its window; drop chat text from rows old enough to need none.
     deleted["scrubbed"] = sum(scrub_debug_records(apply=True).values())
     return deleted

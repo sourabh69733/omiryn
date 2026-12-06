@@ -17,7 +17,7 @@ from sqlalchemy import func, or_, select
 from agent.shared.clock import utc_now
 
 from .database import ENGINE
-from .schema import public_events, share_card_lines, share_links, share_questions, share_sessions
+from .schema import agent_memories, public_events, share_card_lines, share_links, share_questions, share_sessions
 from .utils import (
     _isoformat_utc,
     _protect_messages,
@@ -57,7 +57,8 @@ def add_card_line(
     source_id: str | None = None,
     status: str = LINE_DRAFT,
 ) -> dict[str, Any]:
-    """A new line on the owner's card. It is a draft unless the caller says the owner approved it."""
+    """A new line on the owner's card. It is a draft unless the caller says the owner approved it.
+    `source_id` names what it was written from; several ids are joined with commas."""
     owner_id = _require_user_id(user_id, "share card line")
     _check(context, SHARE_CONTEXTS, "context")
     _check(source_kind, LINE_SOURCES, "source kind")
@@ -88,13 +89,15 @@ def add_card_line(
     return _line(owner_id, row)
 
 
-def list_card_lines(user_id: str, context: str | None = None) -> list[dict[str, Any]]:
-    """Draft and approved lines for the owner's own editor, oldest first. Removed lines are left out."""
+def list_card_lines(
+    user_id: str, context: str | None = None, *, include_removed: bool = False
+) -> list[dict[str, Any]]:
+    """Draft and approved lines for the owner's own editor, oldest first. Removed lines are left
+    out unless asked for (so Omi does not draft them again)."""
     owner_id = _require_user_id(user_id, "share card line")
-    where = [
-        share_card_lines.c.user_id == owner_id,
-        share_card_lines.c.status.in_([LINE_DRAFT, LINE_APPROVED]),
-    ]
+    where = [share_card_lines.c.user_id == owner_id]
+    if not include_removed:
+        where.append(share_card_lines.c.status.in_([LINE_DRAFT, LINE_APPROVED]))
     if context is not None:
         _check(context, SHARE_CONTEXTS, "context")
         where.append(share_card_lines.c.context == context)
@@ -102,17 +105,54 @@ def list_card_lines(user_id: str, context: str | None = None) -> list[dict[str, 
 
 
 def approved_card_lines(user_id: str, context: str) -> list[dict[str, Any]]:
-    """What the guest agent may know: approved lines of one context. Nothing else is ever read."""
+    """What the guest agent may know: approved lines of one context. No other text is ever read.
+    A line written from a memory the owner has since deleted, replaced or marked sensitive is
+    left out at once, whichever way that memory went."""
     owner_id = _require_user_id(user_id, "share card line")
     _check(context, SHARE_CONTEXTS, "context")
-    return _lines(
-        owner_id,
-        [
-            share_card_lines.c.user_id == owner_id,
-            share_card_lines.c.context == context,
-            share_card_lines.c.status == LINE_APPROVED,
-        ],
-    )
+    with ENGINE.begin() as connection:
+        rows = connection.execute(
+            select(share_card_lines)
+            .where(
+                share_card_lines.c.user_id == owner_id,
+                share_card_lines.c.context == context,
+                share_card_lines.c.status == LINE_APPROVED,
+            )
+            .order_by(share_card_lines.c.created_at, share_card_lines.c.id)
+        ).mappings().all()
+        dead = _dead_memory_line_ids(connection, rows)
+    return [_line(owner_id, row) for row in rows if row["id"] not in dead]
+
+
+def drop_card_lines_with_dead_sources(
+    user_id: str | None = None, *, live_vibe_areas: set[str] | None = None
+) -> int:
+    """Delete card lines whose source is gone, text and all: a memory that was deleted, replaced,
+    taken back or marked sensitive. For one owner, or for everyone (the daily cleanup). With
+    `live_vibe_areas`, also lines written from a vibe area the owner no longer has."""
+    where = [share_card_lines.c.source_kind.in_(["memory", "vibe"]), share_card_lines.c.source_id.is_not(None)]
+    if user_id is not None:
+        where.append(share_card_lines.c.user_id == _require_user_id(user_id, "share card line"))
+    with ENGINE.begin() as connection:
+        rows = connection.execute(
+            select(
+                share_card_lines.c.id,
+                share_card_lines.c.user_id,
+                share_card_lines.c.source_kind,
+                share_card_lines.c.source_id,
+            ).where(*where)
+        ).mappings().all()
+        dead = _dead_memory_line_ids(connection, rows)
+        if live_vibe_areas is not None:
+            dead |= {
+                row["id"]
+                for row in rows
+                if row["source_kind"] == "vibe" and not set(_source_ids(row["source_id"])) <= live_vibe_areas
+            }
+        if not dead:
+            return 0
+        result = connection.execute(share_card_lines.delete().where(share_card_lines.c.id.in_(dead)))
+    return int(result.rowcount or 0)
 
 
 def update_card_line(
@@ -473,6 +513,36 @@ def purge_ended_share_chats(cutoff: datetime) -> int:
     return int(deleted)
 
 
+def _source_ids(value: Any) -> list[str]:
+    return [part for part in str(value or "").split(",") if part]
+
+
+def _dead_memory_line_ids(connection: Any, rows: Any) -> set[str]:
+    """Lines written from a memory that is no longer an active, standard-sensitivity memory of
+    the same owner. Reads memory ids and status only, never their text."""
+    cited: dict[str, set[str]] = {}
+    for row in rows:
+        if row["source_kind"] == "memory":
+            cited.setdefault(row["user_id"], set()).update(_source_ids(row["source_id"]))
+    live: set[tuple[str, str]] = set()
+    for owner_id, memory_ids in cited.items():
+        found = connection.execute(
+            select(agent_memories.c.id).where(
+                agent_memories.c.user_id == owner_id,
+                agent_memories.c.id.in_(memory_ids),
+                agent_memories.c.status == "active",
+                or_(agent_memories.c.sensitivity == "standard", agent_memories.c.sensitivity.is_(None)),
+            )
+        ).scalars()
+        live.update((owner_id, memory_id) for memory_id in found)
+    return {
+        row["id"]
+        for row in rows
+        if row["source_kind"] == "memory"
+        and any((row["user_id"], memory_id) not in live for memory_id in _source_ids(row["source_id"]))
+    }
+
+
 def _check(value: str, allowed: tuple[str, ...], name: str) -> None:
     if value not in allowed:
         raise ValueError(f"Unknown share {name}: {value!r}")
@@ -610,6 +680,7 @@ __all__ = [
     "approved_card_lines",
     "create_share_link",
     "dismiss_share_question",
+    "drop_card_lines_with_dead_sources",
     "find_share_link",
     "get_share_session",
     "list_card_lines",
