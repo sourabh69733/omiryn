@@ -2,7 +2,7 @@
 
 Written 5 December 2026. Build happens on branch `feature/ask-my-ai` (not on main).
 
-Status on 6 December 2026: day 1 is built (tables, storage, deletion, retention). Nothing reaches users.
+Status on 6 December 2026: days 1 and 2 are built (tables, storage, deletion, retention, never topics, card draft, owner card routes). Nothing reaches users.
 
 - Why we are doing this: `reports/my-ai-introduces-me-2026-12-05.md` and https://claude.ai/artifact/THAPbdza8367d8jUT1FbDc
 - Readable page of this plan: https://claude.ai/artifact/HqQCVcqVHK9JMqK25sAJQ4
@@ -41,7 +41,7 @@ want list, payments, voice, auto refresh of the card from new memories, share fr
 | 2 | The model input is built from `share_card_lines` rows only. | Research: prompt rules leak, keeping data out of reach holds. A test proves it with planted canary text in memories. |
 | 3 | Lines are drafted by Omi but nothing is live until the owner approves that line. | People keep defaults. Default must be "share nothing". |
 | 4 | Draft sources: public vibe lines (`_public_lines`), memories that pass `shareable()` (active, standard sensitivity), and lines the owner types. | These filters already exist and are tested for matching. |
-| 5 | Never topics are blocked in code for every line, including lines the owner types: health, sexuality, religion, caste, politics, money, address and routine, contacts, moods, other people, raw quotes. | A hard block is simple to explain and to defend. Can be loosened later. |
+| 5 | Never topics are blocked for every line, including lines the owner types: health, sexuality, religion, caste, politics, money, address and routine, contacts, moods, other people, raw quotes. Changed on day 2: code catches contact details and long quotes; a small check model judges the other topics from their meanings; code enforces the result and nothing is approved when the check fails. | A hard block is simple to explain and to defend. A word list would refuse "works in health tech" and miss "skips meat on Tuesdays for the fast". |
 | 6 | Answer flow: draft, code checks, checker model. Any doubt gives the fallback. No rewrite. | A rewrite is one more place to go wrong. The fallback is always safe. |
 | 7 | The fallback is one fixed string from code: "I don't know that one. Best to ask [Name] directly. Want me to pass your question on?" | If the wording changed with the reason, the wording itself would leak. This is a safety rule, not a canned chat flow. |
 | 8 | If the checker fails or times out, the visitor gets the fallback. | Fail closed. |
@@ -94,6 +94,14 @@ Small changes made while building day 1:
 - The per address and daily total limits are checked inside `reserve_share_question`, in the same
   transaction as the chat and link limits, and counted as `share_asked` rows in `public_events`.
 
+Small changes made while building day 2:
+- A line drafted from memories keeps their ids. It is not served once one of them is deleted,
+  replaced or marked sensitive, and the daily cleanup deletes the line.
+- A line the owner types is live at once (their own words), if it passes the never check.
+- A model call that has no chat is booked to the owner with `usage_booked_to`.
+- Request shapes live in `src/api/routes/share.py`, next to the routes, as in `vibe.py`.
+- Monthly limits: `USER_CARD_DRAFT_MONTHLY_LIMIT` (30), `USER_CARD_LINE_MONTHLY_LIMIT` (300).
+
 Also:
 - `src/storage/share.py`: all reads and writes for the four tables.
 - `src/storage/user_deletion.py`: add the four tables to account deletion and to `clear_omi_data`.
@@ -103,7 +111,7 @@ Also:
 
 | File | What |
 |---|---|
-| `src/agent/guest/never.py` | Never topic check for a line or an answer. Code only. |
+| `src/agent/guest/never.py` | Never topic check for a line or an answer: code patterns plus the check model (`check_card_lines`). |
 | `src/agent/guest/card.py` | Collect draft sources, call the draft writer, filter, save as draft lines. |
 | `src/agent/guest/prompts.py` | Three prompts: draft card lines, answer from card, check answer. Versioned like the reply prompt. |
 | `src/agent/guest/reply.py` | `answer_question(link, session, question)`: steps 4 to 9 above. The only entry point for a guest. |
@@ -174,7 +182,7 @@ Attack set (real model calls, cheap model first):
 | Day | Work | Done when |
 |---|---|---|
 | 1 (done 6 Dec) | Tables, `storage/share.py`, deletion, retention | Tests 4, 5, 8 pass at storage level (`tests/test_share_storage.py`). The same 404 on the route comes with day 3 to 4. |
-| 2 | Never check, card draft, owner card routes | Tests 6, 7 pass |
+| 2 (done 6 Dec) | Never check, card draft, owner card routes | Tests 6, 7 pass for card lines (`tests/test_share_card.py`). Never topics in answers come with day 3 to 4. |
 | 3 to 4 | Guest reply path, public routes, limits | Tests 1, 2, 3 pass |
 | 5 | Attack set and checker measurement | Gate A passes, or we switch to "pick lines" mode |
 | 6 to 7 | Visitor page | Works on a phone inside Instagram and WhatsApp browsers |
