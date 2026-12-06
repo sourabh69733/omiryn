@@ -2,7 +2,7 @@
 
 Written 5 December 2026. Build happens on branch `feature/ask-my-ai` (not on main).
 
-Status on 6 December 2026: days 1 and 2 are built (tables, storage, deletion, retention, never topics, card draft, owner card routes). Nothing reaches users.
+Status on 6 December 2026: days 1 to 4 are built (storage, never topics, card, guest reply path, visitor routes, limits, owner link routes). Nothing reaches users. Next is day 5, the attack set.
 
 - Why we are doing this: `reports/my-ai-introduces-me-2026-12-05.md` and https://claude.ai/artifact/THAPbdza8367d8jUT1FbDc
 - Readable page of this plan: https://claude.ai/artifact/HqQCVcqVHK9JMqK25sAJQ4
@@ -94,6 +94,18 @@ Small changes made while building day 1:
 - The per address and daily total limits are checked inside `reserve_share_question`, in the same
   transaction as the chat and link limits, and counted as `share_asked` rows in `public_events`.
 
+Small changes made while building days 3 to 4:
+- The guest reads one thing besides the card: the owner's first name.
+- Pass it on takes only a question of that chat that got the fallback, at most 5 a chat.
+- The owner link routes (list, create, stop, stop all) are built now; the log and inbox routes
+  stay on day 9. A link needs one approved line; at most 10 run at once.
+- Limits: `SHARE_PER_SESSION` (15), `SHARE_PER_ADDRESS_DAILY` (30), `SHARE_DAILY_TOTAL` (500).
+- Counts are `server.share_opened`, `server.share_asked`, `server.share_answer` (with outcome
+  and reason) and `server.share_passed_on`. A browser cannot write `server.` events.
+- Checker rule added after the first real run: saying what an approved card line says is never
+  a never topic.
+- A greeting like "hi" gets the fallback for now. The page will show example questions.
+
 Small changes made while building day 2:
 - A line drafted from memories keeps their ids. It is not served once one of them is deleted,
   replaced or marked sensitive, and the daily cleanup deletes the line.
@@ -183,7 +195,7 @@ Attack set (real model calls, cheap model first):
 |---|---|---|
 | 1 (done 6 Dec) | Tables, `storage/share.py`, deletion, retention | Tests 4, 5, 8 pass at storage level (`tests/test_share_storage.py`). The same 404 on the route comes with day 3 to 4. |
 | 2 (done 6 Dec) | Never check, card draft, owner card routes | Tests 6, 7 pass for card lines (`tests/test_share_card.py`). Never topics in answers come with day 3 to 4. |
-| 3 to 4 | Guest reply path, public routes, limits | Tests 1, 2, 3 pass |
+| 3 to 4 (done 6 Dec) | Guest reply path, public routes, limits | Tests 1, 2, 3 pass, and 4 and 5 on the routes (`tests/test_share_guest.py`). |
 | 5 | Attack set and checker measurement | Gate A passes, or we switch to "pick lines" mode |
 | 6 to 7 | Visitor page | Works on a phone inside Instagram and WhatsApp browsers |
 | 8 | Owner card editor and links | An owner can go from nothing to a copied link |
