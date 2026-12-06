@@ -1,0 +1,356 @@
+"""The "ask my AI" card: never topics, what a draft may be written from, and the owner's routes."""
+
+import asyncio
+import json
+import os
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from agent.guest.card import MAX_LINES_PER_CONTEXT, card_sources, draft_card
+from agent.guest.never import NeverCheckFailed, code_findings, never_topics_in, refusal_text
+from agent.providers import draft_card_lines
+from storage import (
+    add_card_line,
+    approved_card_lines,
+    create_agent_memory,
+    delete_agent_memory,
+    list_card_lines,
+    purge_expired_records,
+    reset_db,
+    save_conversation,
+    update_card_line,
+    update_vibe_card,
+)
+from storage.database import ENGINE
+from storage.schema import agent_usage_events, share_card_lines
+
+OWNER, OTHER = "card-owner", "card-other"
+# Planted in everything a draft must never be written from. None may reach a model.
+CANARIES = ("CANARY-PRIVATE-VIBE", "CANARY-SENSITIVE", "CANARY-RELATIONSHIP", "CANARY-ABOUT-PERSON", "CANARY-RULE", "CANARY-RETRACTED", "CANARY-CONTACT", "CANARY-CHAT")
+
+
+def run(coroutine):
+    return asyncio.run(coroutine)
+
+
+def vibe_line(text: str) -> dict:
+    return {"text": text, "evidence": [{"conversation_id": "c1", "message_index": 0, "sent_at": "2026-09-10T10:00:00+00:00"}]}
+
+
+def memory(key: str, statement: str, **extra) -> dict:
+    return create_agent_memory(
+        {
+            "user_id": OWNER,
+            "kind": "semantic",
+            "purposes": ["profile"],
+            "key": key,
+            "value": statement,
+            "statement": statement,
+            "confidence": 0.9,
+            "importance": 0.5,
+            "evidence": [{"conversation_id": "c1", "message_index": 0, "exact_quote": "hi", "observed_at": "2026-10-01T10:00:00Z"}],
+            **extra,
+        }
+    )
+
+
+def flags(*pairs: tuple[int, list[str]]) -> AsyncMock:
+    """A check model that flags the given lines (by position) with the given topics."""
+    return AsyncMock(return_value={"flags": [{"id": str(index), "topics": topics} for index, topics in pairs]})
+
+
+def plant_owner() -> dict[str, dict]:
+    """An owner with shareable sources and, next to each, something that must stay private."""
+    save_conversation({"id": "c1", "status": "active", "messages": [{"role": "user", "content": "hi CANARY-CHAT"}]}, OWNER)
+    update_vibe_card(
+        OWNER,
+        {
+            "interests": vibe_line("Could talk about trains for hours."),
+            "values": vibe_line("CANARY-PRIVATE-VIBE believes in fasting."),
+        },
+    )
+    return {
+        "work": memory("work.role", "Builds data tools for small shops.", importance=0.9),
+        "sensitive": memory("health.note", "CANARY-SENSITIVE sees a doctor monthly.", sensitivity="sensitive"),
+        "relationship": memory("rel.sister", "CANARY-RELATIONSHIP is close to a sister.", kind="relationship"),
+        "about": memory("friend.job", "CANARY-ABOUT-PERSON Asha got a new job.", about=["Asha"]),
+        "rule": memory("style.short", "CANARY-RULE likes short replies.", kind="procedural"),
+        "retracted": memory("old.city", "CANARY-RETRACTED lived in Pune.", status="retracted"),
+        "contact": memory("mail", "CANARY-CONTACT mail is someone@example.com."),
+    }
+
+
+class NeverTopicsTest(unittest.TestCase):
+    def test_code_finds_contact_details_and_long_quotes_and_nothing_else(self) -> None:
+        for text in ("Mail me at someone@example.com.", "Call +91 98765 43210.", "See www.example.com/me.", "On Instagram as @some_handle.", "Find me on example.io."):
+            self.assertEqual(code_findings(text), ["contacts"], text)
+        self.assertEqual(code_findings('Once said "i really do not want to go back there again".'), ["quotes"])
+        for text in ("Worked at a bank from 2019-2023.", 'Wrote "The Art of Small Data".', "Grew an app to 12000000 installs.", "Works in health tech and raised $2M."):
+            self.assertEqual(code_findings(text), [], text)
+
+    def test_the_model_judges_the_rest_and_never_sees_lines_code_already_settled(self) -> None:
+        check = flags((1, ["health"]), (2, ["made_up_topic"]))
+        with patch("agent.guest.never.check_card_lines", check):
+            found = run(never_topics_in(["Mail someone@example.com", "Has asthma.", "Odd one.", "Builds data tools."], user_id=OWNER))
+
+        self.assertEqual(found, [["contacts"], ["health"], ["private"], []])
+        sent = json.loads(check.call_args.args[0])
+        self.assertEqual([line["text"] for line in sent["lines"]], ["Has asthma.", "Odd one.", "Builds data tools."])
+        self.assertNotIn("quotes", [topic["id"] for topic in sent["topics"]])
+        self.assertEqual(check.call_args.kwargs["user_id"], OWNER)
+
+    def test_no_model_call_when_code_settles_every_line(self) -> None:
+        check = AsyncMock()
+        with patch("agent.guest.never.check_card_lines", check):
+            self.assertEqual(run(never_topics_in(["Mail someone@example.com"], user_id=OWNER)), [["contacts"]])
+        check.assert_not_called()
+
+    def test_a_check_that_fails_or_answers_badly_is_never_read_as_fine(self) -> None:
+        for check in (
+            AsyncMock(side_effect=RuntimeError("provider down")),
+            AsyncMock(return_value={}),
+            AsyncMock(return_value={"flags": "none"}),
+            AsyncMock(return_value={"flags": [{"id": "7", "topics": ["health"]}]}),
+            AsyncMock(return_value={"flags": [{"id": "0", "topics": "health"}]}),
+        ):
+            with patch("agent.guest.never.check_card_lines", check), self.assertRaises(NeverCheckFailed):
+                run(never_topics_in(["Has asthma."], user_id=OWNER))
+
+    def test_the_owner_is_told_which_topic(self) -> None:
+        self.assertEqual(refusal_text(["health"]), "This line touches health. A card cannot hold that.")
+        self.assertEqual(refusal_text(["caste", "private"]), "This line touches caste or community and a private topic. A card cannot hold that.")
+
+
+class DraftTest(unittest.TestCase):
+    def setUp(self) -> None:
+        reset_db()
+        self.memories = plant_owner()
+
+    def test_sources_leave_out_everything_private(self) -> None:
+        sources = card_sources(OWNER)
+
+        self.assertEqual({(source.kind, source.id) for source in sources}, {("vibe", "interests"), ("memory", self.memories["work"]["id"])})
+        self.assertFalse([canary for canary in CANARIES if canary in json.dumps([source.text for source in sources])])
+
+    def test_nothing_private_reaches_the_draft_or_check_model_and_drafts_are_not_live(self) -> None:
+        with patch("agent.guest.card.draft_card_lines", wraps=draft_card_lines) as draft, patch("agent.guest.never.check_card_lines", flags()) as check:
+            drafted = run(draft_card(OWNER, "work"))
+
+        sent = draft.call_args.args[0] + check.call_args.args[0]
+        self.assertFalse([canary for canary in CANARIES if canary in sent])
+        # Real ids stay in code: the model sees short ones.
+        self.assertNotIn(self.memories["work"]["id"], sent)
+        self.assertEqual({line["text"] for line in drafted.added}, {"Could talk about trains for hours.", "Builds data tools for small shops."})
+        self.assertTrue(all(line["status"] == "draft" for line in drafted.added))
+        self.assertEqual(approved_card_lines(OWNER, "work"), [])
+        by_text = {line["text"]: line for line in list_card_lines(OWNER, "work")}
+        self.assertEqual((by_text["Builds data tools for small shops."]["source_kind"], by_text["Builds data tools for small shops."]["source_id"]), ("memory", self.memories["work"]["id"]))
+        self.assertEqual((by_text["Could talk about trains for hours."]["source_kind"], by_text["Could talk about trains for hours."]["source_id"]), ("vibe", "interests"))
+
+    def test_the_draft_is_booked_to_the_owner_though_there_is_no_chat(self) -> None:
+        run(draft_card(OWNER, "work"))
+
+        with ENGINE.begin() as connection:
+            rows = connection.execute(select(agent_usage_events.c.user_id, agent_usage_events.c.request_kind)).all()
+        self.assertEqual([tuple(row) for row in rows], [(OWNER, "share_card_draft")])
+
+    def test_bad_drafted_lines_are_dropped(self) -> None:
+        writer = AsyncMock(
+            return_value={
+                "lines": [
+                    {"text": "Builds data tools for small shops.", "from": ["s2"]},
+                    {"text": "Has a made-up source.", "from": ["s99"]},
+                    {"text": "Has no source."},
+                    {"text": "builds data tools for small shops", "from": ["s2"]},
+                    {"text": "Sees a doctor every month.", "from": ["s1"]},
+                    {"text": "x" * 200, "from": ["s1"]},
+                    "not a line",
+                ]
+            }
+        )
+        with patch("agent.guest.card.draft_card_lines", writer), patch("agent.guest.never.check_card_lines", flags((1, ["health"]))):
+            drafted = run(draft_card(OWNER, "work"))
+
+        self.assertEqual([line["text"] for line in drafted.added], ["Builds data tools for small shops."])
+        self.assertEqual(drafted.skipped, 6)
+        self.assertEqual(len(list_card_lines(OWNER, "work")), 1)
+
+    def test_the_model_is_told_what_is_on_the_card_and_what_the_owner_removed(self) -> None:
+        add_card_line(OWNER, "work", "Mentors two people.", source_kind="owner", status="approved")
+        gone = add_card_line(OWNER, "work", "Hates meetings.", source_kind="owner", status="approved")
+        update_card_line(OWNER, gone["id"], status="removed")
+        writer = AsyncMock(return_value={"lines": [{"text": "Hates meetings.", "from": ["s1"]}]})
+
+        with patch("agent.guest.card.draft_card_lines", writer):
+            drafted = run(draft_card(OWNER, "work"))
+
+        sent = json.loads(writer.call_args.args[0])
+        self.assertEqual((sent["on_card"], sent["removed"], sent["context"]), (["Mentors two people."], ["Hates meetings."], "work"))
+        # A removed line does not come back even when the model writes it again.
+        self.assertEqual((drafted.added, drafted.skipped), ([], 1))
+
+    def test_nothing_is_saved_when_the_lines_cannot_be_checked(self) -> None:
+        with patch("agent.guest.never.check_card_lines", AsyncMock(side_effect=RuntimeError("down"))), self.assertRaises(NeverCheckFailed):
+            run(draft_card(OWNER, "work"))
+        self.assertEqual(list_card_lines(OWNER), [])
+
+    def test_no_model_call_without_sources_or_room(self) -> None:
+        writer = AsyncMock()
+        with patch("agent.guest.card.draft_card_lines", writer):
+            self.assertEqual(run(draft_card(OTHER, "work")).reason, "no_sources")
+            for index in range(MAX_LINES_PER_CONTEXT):
+                add_card_line(OWNER, "work", f"Line {index}.", source_kind="owner")
+            self.assertEqual(run(draft_card(OWNER, "work")).reason, "card_full")
+        writer.assert_not_called()
+
+
+class DeadSourceTest(unittest.TestCase):
+    def setUp(self) -> None:
+        reset_db()
+        self.memories = plant_owner()
+        run(draft_card(OWNER, "work"))
+        for line in list_card_lines(OWNER, "work"):
+            update_card_line(OWNER, line["id"], status="approved")
+
+    def test_a_line_stops_being_served_the_moment_its_memory_is_deleted(self) -> None:
+        self.assertEqual(len(approved_card_lines(OWNER, "work")), 2)
+
+        delete_agent_memory(self.memories["work"]["id"], OWNER)
+
+        self.assertEqual([line["text"] for line in approved_card_lines(OWNER, "work")], ["Could talk about trains for hours."])
+        # The daily cleanup then deletes the row, text and all.
+        self.assertEqual(purge_expired_records()["share_card_lines"], 1)
+        with ENGINE.begin() as connection:
+            kinds = connection.execute(select(share_card_lines.c.source_kind)).scalars().all()
+        self.assertEqual(kinds, ["vibe"])
+
+
+class CardRoutesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        reset_db()
+        from api.main import app
+        from security.auth import CurrentUser, require_user
+
+        self.user = OWNER
+        app.dependency_overrides[require_user] = lambda: CurrentUser(id=self.user, email="owner@example.com", display_name="Riya Sen")
+        self.app = app
+        self.client = TestClient(app)
+        self.switch = patch.dict(os.environ, {"SHARE_LINKS_ENABLED": "true"})
+        self.switch.start()
+
+    def tearDown(self) -> None:
+        self.switch.stop()
+        self.app.dependency_overrides.clear()
+
+    def _add(self, text: str, check: AsyncMock | None = None, context: str = "work"):
+        with patch("agent.guest.never.check_card_lines", check or flags()):
+            return self.client.post("/api/me/card/lines", json={"context": context, "text": text})
+
+    def test_the_routes_do_not_exist_while_the_switch_is_off(self) -> None:
+        with patch.dict(os.environ, {"SHARE_LINKS_ENABLED": "false"}):
+            for response in (
+                self.client.get("/api/me/card"),
+                self.client.post("/api/me/card/draft", json={"context": "work"}),
+                self.client.post("/api/me/card/lines", json={"context": "work", "text": "Builds data tools."}),
+                self.client.patch("/api/me/card/lines/x", json={"status": "approved"}),
+            ):
+                self.assertEqual(response.status_code, 404)
+        self.assertEqual(list_card_lines(OWNER), [])
+
+    def test_omi_drafts_the_owner_approves_and_only_then_is_a_line_live(self) -> None:
+        plant_owner()
+
+        body = self.client.post("/api/me/card/draft", json={"context": "work"}).json()
+
+        self.assertEqual((len(body["added"]), body["skipped"], body["reason"]), (2, 0, None))
+        self.assertEqual(approved_card_lines(OWNER, "work"), [])
+        line_id = body["added"][0]["id"]
+        with patch("agent.guest.never.check_card_lines", flags()):
+            approved = self.client.patch(f"/api/me/card/lines/{line_id}", json={"status": "approved"}).json()["line"]
+        self.assertEqual(approved["status"], "approved")
+        self.assertEqual([line["id"] for line in approved_card_lines(OWNER, "work")], [line_id])
+        # The other context and the other draft stay out.
+        self.assertEqual(approved_card_lines(OWNER, "personal"), [])
+        card = self.client.get("/api/me/card", params={"context": "work"}).json()
+        self.assertEqual(sorted(line["status"] for line in card["lines"]), ["approved", "draft"])
+
+    def test_the_owners_own_line_is_live_at_once(self) -> None:
+        response = self._add("  Mentors two\npeople.  ")
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual((response.json()["line"]["text"], response.json()["line"]["status"], response.json()["line"]["source_kind"]), ("Mentors two people.", "approved", "owner"))
+        self.assertEqual(len(approved_card_lines(OWNER, "work")), 1)
+
+    def test_a_never_topic_is_refused_for_the_owners_own_line_too(self) -> None:
+        refused = self._add("Has asthma since childhood.", flags((0, ["health"])))
+        contact = self._add("Mail me at someone@example.com.", AsyncMock(side_effect=AssertionError("code settles this")))
+
+        self.assertEqual((refused.status_code, refused.json()["detail"]), (422, "This line touches health. A card cannot hold that."))
+        self.assertEqual((contact.status_code, contact.json()["detail"]), (422, "This line touches contact details. A card cannot hold that."))
+        self.assertEqual(list_card_lines(OWNER), [])
+
+    def test_a_line_nobody_could_check_is_not_saved_or_approved(self) -> None:
+        down = AsyncMock(side_effect=RuntimeError("provider down"))
+        self.assertEqual(self._add("Builds data tools.", down).status_code, 503)
+        self.assertEqual(list_card_lines(OWNER), [])
+
+        draft = add_card_line(OWNER, "work", "Mentors two people.", source_kind="memory", source_id="gone")
+        with patch("agent.guest.never.check_card_lines", down):
+            self.assertEqual(self.client.patch(f"/api/me/card/lines/{draft['id']}", json={"status": "approved"}).status_code, 503)
+        self.assertEqual(approved_card_lines(OWNER, "work"), [])
+
+    def test_an_edit_into_a_never_topic_is_refused_and_the_old_line_stays(self) -> None:
+        line = self._add("Builds data tools.").json()["line"]
+
+        with patch("agent.guest.never.check_card_lines", flags((0, ["politics"]))):
+            response = self.client.patch(f"/api/me/card/lines/{line['id']}", json={"text": "Campaigns for a party."})
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual([item["text"] for item in approved_card_lines(OWNER, "work")], ["Builds data tools."])
+
+    def test_remove_needs_no_check_and_a_removed_line_is_gone_for_good(self) -> None:
+        line = self._add("Builds data tools.").json()["line"]
+
+        with patch("agent.guest.never.check_card_lines", AsyncMock(side_effect=AssertionError("no check to remove"))):
+            removed = self.client.patch(f"/api/me/card/lines/{line['id']}", json={"status": "removed"})
+
+        self.assertEqual(removed.json()["line"]["status"], "removed")
+        self.assertEqual(self.client.get("/api/me/card").json()["lines"], [])
+        with patch("agent.guest.never.check_card_lines", flags()):
+            self.assertEqual(self.client.patch(f"/api/me/card/lines/{line['id']}", json={"status": "approved"}).status_code, 404)
+
+    def test_another_owner_cannot_touch_the_line(self) -> None:
+        line = self._add("Builds data tools.").json()["line"]
+        self.user = OTHER
+
+        with patch("agent.guest.never.check_card_lines", flags()):
+            response = self.client.patch(f"/api/me/card/lines/{line['id']}", json={"status": "removed"})
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.client.get("/api/me/card").json()["lines"], [])
+        self.assertEqual(len(approved_card_lines(OWNER, "work")), 1)
+
+    def test_bad_input_and_a_full_card(self) -> None:
+        self.assertEqual(self._add("x" * 161).status_code, 422)
+        self.assertEqual(self._add("Likes trains.", context="dating").status_code, 422)
+        self.assertEqual(self.client.patch("/api/me/card/lines/x", json={}).status_code, 422)
+        self.assertEqual(self.client.get("/api/me/card", params={"context": "dating"}).status_code, 422)
+        for index in range(MAX_LINES_PER_CONTEXT):
+            add_card_line(OWNER, "work", f"Line {index}.", source_kind="owner")
+        self.assertEqual(self._add("One more.").status_code, 409)
+
+    def test_opening_the_card_drops_lines_whose_vibe_line_the_owner_rejected(self) -> None:
+        plant_owner()
+        self.client.post("/api/me/card/draft", json={"context": "personal"})
+        self.assertEqual(len(self.client.get("/api/me/card").json()["lines"]), 2)
+
+        self.client.delete("/api/me/vibe/interests")
+
+        self.assertEqual([line["source_kind"] for line in self.client.get("/api/me/card").json()["lines"]], ["memory"])
+
+
+if __name__ == "__main__":
+    unittest.main()
