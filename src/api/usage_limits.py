@@ -47,6 +47,22 @@ WHATSAPP_IMPORT_LIMIT = UserActionLimit(
     label="WhatsApp imports",
 )
 
+# "Ask my AI" card: each of these is a model call the owner starts.
+CARD_DRAFT_LIMIT = UserActionLimit(
+    action="share_card_draft",
+    event_name="quota.share_card_draft",
+    monthly_env="USER_CARD_DRAFT_MONTHLY_LIMIT",
+    monthly_default=30,
+    label="card drafts",
+)
+CARD_LINE_LIMIT = UserActionLimit(
+    action="share_card_line",
+    event_name="quota.share_card_line",
+    monthly_env="USER_CARD_LINE_MONTHLY_LIMIT",
+    monthly_default=300,
+    label="card line changes",
+)
+
 # The short abuse-control window is fixed; product-level monthly quotas remain configurable.
 _BURST_WINDOW = timedelta(seconds=60)
 # Messages that join a reply already under way cost no model call and no monthly quota, so a burst

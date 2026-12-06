@@ -17,6 +17,7 @@ from . import (
     profile,
     public,
     realtime,
+    share,
     telegram,
     try_read,
     whatsapp,
@@ -43,6 +44,7 @@ router.include_router(matches.router)
 router.include_router(match_chat.router)
 router.include_router(chat_read.router)
 router.include_router(try_read.router)
+router.include_router(share.router)
 router.include_router(telegram.router)
 router.include_router(whatsapp.router)
 
