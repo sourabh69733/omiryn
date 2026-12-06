@@ -1132,3 +1132,87 @@ agent_message_feedback = Table(
     Column("metadata_json", JSON, nullable=False),
     Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
 )
+
+# "Ask my AI" links (feature name: share). A guest agent answers a visitor from these tables only.
+
+# The owner's card: short lines about themselves. Only approved lines ever reach the guest agent.
+share_card_lines = Table(
+    "share_card_lines",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("user_id", String, nullable=False),
+    # work or personal
+    Column("context", String, nullable=False),
+    Column("text", Text, nullable=False),
+    # vibe, memory, owner or answer (an answer the owner gave to a passed-on question)
+    Column("source_kind", String, nullable=False),
+    Column("source_id", String, nullable=True),
+    # draft, approved or removed
+    Column("status", String, nullable=False),
+    Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Column("updated_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Column("approved_at", DateTime(timezone=True), nullable=True),
+)
+Index(
+    "ix_share_card_lines_owner",
+    share_card_lines.c.user_id,
+    share_card_lines.c.context,
+    share_card_lines.c.status,
+)
+
+# A link the owner hands out. Only a hash of the token is used for lookup; the encrypted copy
+# lets the owner copy the link again.
+share_links = Table(
+    "share_links",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("user_id", String, nullable=False),
+    Column("token_hash", String, nullable=False),
+    Column("token_enc", Text, nullable=False),
+    Column("context", String, nullable=False),
+    Column("label", Text, nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Column("max_questions", Integer, nullable=False),
+    Column("question_count", Integer, nullable=False, server_default="0"),
+    Column("revoked_at", DateTime(timezone=True), nullable=True),
+    Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+)
+Index("ux_share_links_token", share_links.c.token_hash, unique=True)
+Index("ix_share_links_owner", share_links.c.user_id)
+
+# One visitor's chat on one link. The visitor has no account; the mark is a keyed hash used
+# for limits, never an address.
+share_sessions = Table(
+    "share_sessions",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("link_id", String, nullable=False),
+    Column("user_id", String, nullable=False),
+    Column("visitor_mark", String, nullable=False),
+    Column("adult_ok", Boolean, nullable=False),
+    Column("messages_json", JSON, nullable=False),
+    Column("question_count", Integer, nullable=False, server_default="0"),
+    Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Column("updated_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+)
+Index("ix_share_sessions_link", share_sessions.c.link_id)
+Index("ix_share_sessions_owner", share_sessions.c.user_id)
+
+# Questions a visitor asked to pass on to the owner, and the owner's answer.
+share_questions = Table(
+    "share_questions",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("link_id", String, nullable=False),
+    Column("session_id", String, nullable=False),
+    Column("user_id", String, nullable=False),
+    Column("question", Text, nullable=False),
+    Column("visitor_name", Text, nullable=True),
+    # open, answered or dismissed
+    Column("status", String, nullable=False),
+    Column("answer", Text, nullable=True),
+    Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Column("answered_at", DateTime(timezone=True), nullable=True),
+)
+Index("ix_share_questions_owner", share_questions.c.user_id, share_questions.c.status)
+Index("ix_share_questions_session", share_questions.c.session_id)

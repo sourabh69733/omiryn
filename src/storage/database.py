@@ -41,6 +41,10 @@ PRIVATE_USER_OWNED_TABLE_NAMES = (
     "channel_links",
     "channel_link_codes",
     "match_pool_members",
+    "share_card_lines",
+    "share_links",
+    "share_sessions",
+    "share_questions",
 )
 
 

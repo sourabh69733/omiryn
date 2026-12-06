@@ -1,0 +1,626 @@
+"""Storage for "ask my AI" links: the owner's card, the links, visitor chats and passed-on questions.
+
+The guest agent reads `approved_card_lines` and nothing else. Every text here is encrypted with
+the owner's key. A visitor has no account: only a keyed mark is kept, for limits.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy import func, or_, select
+
+from agent.shared.clock import utc_now
+
+from .database import ENGINE
+from .schema import public_events, share_card_lines, share_links, share_questions, share_sessions
+from .utils import (
+    _isoformat_utc,
+    _protect_messages,
+    _protect_text,
+    _require_user_id,
+    _unprotect_messages,
+    _unprotect_text,
+)
+
+SHARE_CONTEXTS = ("work", "personal")
+
+LINE_DRAFT, LINE_APPROVED, LINE_REMOVED = "draft", "approved", "removed"
+LINE_STATUSES = (LINE_DRAFT, LINE_APPROVED, LINE_REMOVED)
+# Where a line came from: a public vibe line, a memory, typed by the owner, or the owner's
+# answer to a passed-on question.
+LINE_SOURCES = ("vibe", "memory", "owner", "answer")
+
+LINK_ACTIVE, LINK_EXPIRED, LINK_REVOKED, LINK_FULL = "active", "expired", "revoked", "full"
+
+QUESTION_OPEN, QUESTION_ANSWERED, QUESTION_DISMISSED = "open", "answered", "dismissed"
+
+SHARE_LINK_DAYS = 7
+SHARE_LINK_MAX_QUESTIONS = 100
+# Counted in public_events, with no text: one row per question a visitor asked.
+SHARE_ASKED_EVENT = "share_asked"
+
+
+# The card
+
+
+def add_card_line(
+    user_id: str,
+    context: str,
+    text: str,
+    *,
+    source_kind: str,
+    source_id: str | None = None,
+    status: str = LINE_DRAFT,
+) -> dict[str, Any]:
+    """A new line on the owner's card. It is a draft unless the caller says the owner approved it."""
+    owner_id = _require_user_id(user_id, "share card line")
+    _check(context, SHARE_CONTEXTS, "context")
+    _check(source_kind, LINE_SOURCES, "source kind")
+    _check(status, (LINE_DRAFT, LINE_APPROVED), "status")
+    clean = text.strip()
+    if not clean:
+        raise ValueError("A card line needs text.")
+    now = utc_now()
+    line_id = str(uuid4())
+    with ENGINE.begin() as connection:
+        connection.execute(
+            share_card_lines.insert().values(
+                id=line_id,
+                user_id=owner_id,
+                context=context,
+                text=_protect_text(owner_id, clean),
+                source_kind=source_kind,
+                source_id=source_id,
+                status=status,
+                created_at=now,
+                updated_at=now,
+                approved_at=now if status == LINE_APPROVED else None,
+            )
+        )
+        row = connection.execute(
+            select(share_card_lines).where(share_card_lines.c.id == line_id)
+        ).mappings().first()
+    return _line(owner_id, row)
+
+
+def list_card_lines(user_id: str, context: str | None = None) -> list[dict[str, Any]]:
+    """Draft and approved lines for the owner's own editor, oldest first. Removed lines are left out."""
+    owner_id = _require_user_id(user_id, "share card line")
+    where = [
+        share_card_lines.c.user_id == owner_id,
+        share_card_lines.c.status.in_([LINE_DRAFT, LINE_APPROVED]),
+    ]
+    if context is not None:
+        _check(context, SHARE_CONTEXTS, "context")
+        where.append(share_card_lines.c.context == context)
+    return _lines(owner_id, where)
+
+
+def approved_card_lines(user_id: str, context: str) -> list[dict[str, Any]]:
+    """What the guest agent may know: approved lines of one context. Nothing else is ever read."""
+    owner_id = _require_user_id(user_id, "share card line")
+    _check(context, SHARE_CONTEXTS, "context")
+    return _lines(
+        owner_id,
+        [
+            share_card_lines.c.user_id == owner_id,
+            share_card_lines.c.context == context,
+            share_card_lines.c.status == LINE_APPROVED,
+        ],
+    )
+
+
+def update_card_line(
+    user_id: str, line_id: str, *, text: str | None = None, status: str | None = None
+) -> dict[str, Any] | None:
+    """Edit, approve or remove one of the owner's lines. None when it is not theirs or is gone."""
+    owner_id = _require_user_id(user_id, "share card line")
+    values: dict[str, Any] = {"updated_at": utc_now()}
+    if text is not None:
+        clean = text.strip()
+        if not clean:
+            raise ValueError("A card line needs text.")
+        values["text"] = _protect_text(owner_id, clean)
+    if status is not None:
+        _check(status, LINE_STATUSES, "status")
+        values["status"] = status
+        values["approved_at"] = values["updated_at"] if status == LINE_APPROVED else None
+    with ENGINE.begin() as connection:
+        result = connection.execute(
+            share_card_lines.update()
+            .where(
+                share_card_lines.c.id == line_id,
+                share_card_lines.c.user_id == owner_id,
+                share_card_lines.c.status != LINE_REMOVED,
+            )
+            .values(**values)
+        )
+        if not result.rowcount:
+            return None
+        row = connection.execute(
+            select(share_card_lines).where(share_card_lines.c.id == line_id)
+        ).mappings().first()
+    return _line(owner_id, row)
+
+
+# Links
+
+
+def create_share_link(
+    user_id: str,
+    context: str,
+    label: str,
+    *,
+    days: int = SHARE_LINK_DAYS,
+    max_questions: int = SHARE_LINK_MAX_QUESTIONS,
+) -> tuple[dict[str, Any], str]:
+    """A new link and its token. The token is returned here and kept only hashed and encrypted."""
+    owner_id = _require_user_id(user_id, "share link")
+    _check(context, SHARE_CONTEXTS, "context")
+    if days < 1 or max_questions < 1:
+        raise ValueError("A link needs at least one day and one question.")
+    token = secrets.token_urlsafe(24)
+    now = utc_now()
+    link_id = str(uuid4())
+    with ENGINE.begin() as connection:
+        connection.execute(
+            share_links.insert().values(
+                id=link_id,
+                user_id=owner_id,
+                token_hash=_token_hash(token),
+                token_enc=_protect_text(owner_id, token),
+                context=context,
+                label=_protect_text(owner_id, label.strip()),
+                expires_at=now + timedelta(days=days),
+                max_questions=max_questions,
+                question_count=0,
+                created_at=now,
+            )
+        )
+        row = connection.execute(select(share_links).where(share_links.c.id == link_id)).mappings().first()
+    return _link(row, now), token
+
+
+def find_share_link(token: str) -> dict[str, Any] | None:
+    """The link behind a token. None for an unknown, expired or revoked one: the caller cannot
+    tell these apart, so a visitor cannot either."""
+    if not token:
+        return None
+    now = utc_now()
+    with ENGINE.begin() as connection:
+        row = connection.execute(
+            select(share_links).where(share_links.c.token_hash == _token_hash(token))
+        ).mappings().first()
+    if row is None:
+        return None
+    link = _link(row, now)
+    return link if link["state"] in (LINK_ACTIVE, LINK_FULL) else None
+
+
+def list_share_links(user_id: str) -> list[dict[str, Any]]:
+    """The owner's links, newest first. A live link carries its token so it can be copied again."""
+    owner_id = _require_user_id(user_id, "share link")
+    now = utc_now()
+    with ENGINE.begin() as connection:
+        rows = connection.execute(
+            select(share_links)
+            .where(share_links.c.user_id == owner_id)
+            .order_by(share_links.c.created_at.desc(), share_links.c.id)
+        ).mappings().all()
+    links = []
+    for row in rows:
+        link = _link(row, now)
+        link["token"] = (
+            _unprotect_text(owner_id, row["token_enc"]) if link["state"] in (LINK_ACTIVE, LINK_FULL) else None
+        )
+        links.append(link)
+    return links
+
+
+def revoke_share_link(user_id: str, link_id: str) -> bool:
+    """Stop one link now. False when it is not the owner's or was already stopped."""
+    return bool(_revoke(_require_user_id(user_id, "share link"), share_links.c.id == link_id))
+
+
+def revoke_all_share_links(user_id: str) -> int:
+    """Stop every link the owner has. Returns how many were still running."""
+    return _revoke(_require_user_id(user_id, "share link"))
+
+
+# Visitor chats
+
+
+def start_share_session(link: dict[str, Any], visitor_mark: str, *, adult_ok: bool) -> dict[str, Any]:
+    """A new chat for one visitor on one link. The id is random and is the visitor's only handle."""
+    owner_id = _require_user_id(link["user_id"], "share session")
+    now = utc_now()
+    session_id = str(uuid4())
+    with ENGINE.begin() as connection:
+        connection.execute(
+            share_sessions.insert().values(
+                id=session_id,
+                link_id=link["id"],
+                user_id=owner_id,
+                visitor_mark=visitor_mark,
+                adult_ok=bool(adult_ok),
+                messages_json=_protect_messages(owner_id, []),
+                question_count=0,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        row = connection.execute(
+            select(share_sessions).where(share_sessions.c.id == session_id)
+        ).mappings().first()
+    return _session(row)
+
+
+def get_share_session(session_id: str, link_id: str) -> dict[str, Any] | None:
+    """A visitor's chat, only when it belongs to this link."""
+    if not session_id:
+        return None
+    with ENGINE.begin() as connection:
+        row = connection.execute(
+            select(share_sessions).where(
+                share_sessions.c.id == session_id, share_sessions.c.link_id == link_id
+            )
+        ).mappings().first()
+    return _session(row) if row else None
+
+
+def reserve_share_question(
+    link_id: str,
+    session_id: str,
+    *,
+    since: datetime,
+    total_limit: int,
+    address_limit: int,
+    session_limit: int,
+) -> str | None:
+    """Count one more question, unless a limit is used up. Returns None when it was counted, or
+    which limit said no: "total" (all links since `since`), "address" (this visitor since
+    `since`), "session" (this chat) or "link" (the link's cap, or it just ended). Checked and
+    written in one transaction, so a refused question costs nobody a count."""
+    now = utc_now()
+    with ENGINE.begin() as connection:
+        session = connection.execute(
+            select(share_sessions.c.visitor_mark, share_sessions.c.question_count).where(
+                share_sessions.c.id == session_id, share_sessions.c.link_id == link_id
+            )
+        ).first()
+        if session is None:
+            return "session"
+        visitor_mark, asked = session
+
+        def asked_since(*where: Any) -> int:
+            query = select(func.count()).select_from(public_events).where(
+                public_events.c.event_name == SHARE_ASKED_EVENT, public_events.c.created_at >= since, *where
+            )
+            return int(connection.execute(query).scalar() or 0)
+
+        if asked_since() >= total_limit:
+            return "total"
+        if asked_since(public_events.c.session_id == visitor_mark) >= address_limit:
+            return "address"
+        if int(asked or 0) >= session_limit:
+            return "session"
+        counted = connection.execute(
+            share_links.update()
+            .where(
+                share_links.c.id == link_id,
+                share_links.c.revoked_at.is_(None),
+                share_links.c.expires_at > now,
+                share_links.c.question_count < share_links.c.max_questions,
+            )
+            .values(question_count=share_links.c.question_count + 1)
+        )
+        if not counted.rowcount:
+            return "link"
+        connection.execute(
+            share_sessions.update()
+            .where(share_sessions.c.id == session_id)
+            .values(question_count=share_sessions.c.question_count + 1, updated_at=now)
+        )
+        connection.execute(
+            public_events.insert().values(
+                id=str(uuid4()),
+                session_id=visitor_mark[:120],
+                event_name=SHARE_ASKED_EVENT,
+                path="/s",
+                referrer=None,
+                metadata_json={"link_id": link_id},
+            )
+        )
+    return None
+
+
+def add_share_turn(session_id: str, link_id: str, turn: dict[str, Any]) -> bool:
+    """Keep one question and what the visitor was told, for the owner's log."""
+    now = utc_now()
+    with ENGINE.begin() as connection:
+        row = connection.execute(
+            select(share_sessions.c.user_id, share_sessions.c.messages_json).where(
+                share_sessions.c.id == session_id, share_sessions.c.link_id == link_id
+            )
+        ).first()
+        if row is None:
+            return False
+        owner_id, stored = row
+        turns = list(_unprotect_messages(owner_id, stored) or [])
+        turns.append({**turn, "at": _isoformat_utc(now)})
+        connection.execute(
+            share_sessions.update()
+            .where(share_sessions.c.id == session_id)
+            .values(messages_json=_protect_messages(owner_id, turns), updated_at=now)
+        )
+    return True
+
+
+def list_share_sessions(user_id: str, link_id: str) -> list[dict[str, Any]]:
+    """The owner's log for one link: every visitor chat with its questions and answers, newest first."""
+    owner_id = _require_user_id(user_id, "share session")
+    with ENGINE.begin() as connection:
+        rows = connection.execute(
+            select(share_sessions)
+            .where(share_sessions.c.user_id == owner_id, share_sessions.c.link_id == link_id)
+            .order_by(share_sessions.c.updated_at.desc(), share_sessions.c.id)
+        ).mappings().all()
+    return [
+        {**_session(row), "turns": list(_unprotect_messages(owner_id, row["messages_json"]) or [])}
+        for row in rows
+    ]
+
+
+# Passed-on questions
+
+
+def add_share_question(
+    link: dict[str, Any], session_id: str, question: str, visitor_name: str | None = None
+) -> dict[str, Any]:
+    """A question the visitor asked to pass on to the owner."""
+    owner_id = _require_user_id(link["user_id"], "share question")
+    question_id = str(uuid4())
+    name = (visitor_name or "").strip()
+    with ENGINE.begin() as connection:
+        connection.execute(
+            share_questions.insert().values(
+                id=question_id,
+                link_id=link["id"],
+                session_id=session_id,
+                user_id=owner_id,
+                question=_protect_text(owner_id, question.strip()),
+                visitor_name=_protect_text(owner_id, name) if name else None,
+                status=QUESTION_OPEN,
+                created_at=utc_now(),
+            )
+        )
+        row = connection.execute(
+            select(share_questions).where(share_questions.c.id == question_id)
+        ).mappings().first()
+    return _question(row)
+
+
+def list_share_questions(user_id: str, status: str | None = None) -> list[dict[str, Any]]:
+    """The owner's inbox, newest first."""
+    owner_id = _require_user_id(user_id, "share question")
+    where = [share_questions.c.user_id == owner_id]
+    if status is not None:
+        where.append(share_questions.c.status == status)
+    with ENGINE.begin() as connection:
+        rows = connection.execute(
+            select(share_questions).where(*where).order_by(share_questions.c.created_at.desc(), share_questions.c.id)
+        ).mappings().all()
+    return [_question(row) for row in rows]
+
+
+def answer_share_question(user_id: str, question_id: str, answer: str) -> dict[str, Any] | None:
+    """The owner answers an open question. None when it is not theirs or is no longer open."""
+    owner_id = _require_user_id(user_id, "share question")
+    clean = answer.strip()
+    if not clean:
+        raise ValueError("An answer needs text.")
+    return _close_question(
+        owner_id,
+        question_id,
+        status=QUESTION_ANSWERED,
+        answer=_protect_text(owner_id, clean),
+        answered_at=utc_now(),
+    )
+
+
+def dismiss_share_question(user_id: str, question_id: str) -> bool:
+    """The owner drops an open question without answering."""
+    owner_id = _require_user_id(user_id, "share question")
+    return _close_question(owner_id, question_id, status=QUESTION_DISMISSED) is not None
+
+
+def share_replies_for_session(session_id: str, link_id: str) -> list[dict[str, Any]]:
+    """What the visitor may read back: their own passed-on questions the owner has answered."""
+    with ENGINE.begin() as connection:
+        rows = connection.execute(
+            select(share_questions)
+            .where(
+                share_questions.c.session_id == session_id,
+                share_questions.c.link_id == link_id,
+                share_questions.c.status == QUESTION_ANSWERED,
+            )
+            .order_by(share_questions.c.answered_at, share_questions.c.id)
+        ).mappings().all()
+    return [
+        {"id": question["id"], "question": question["question"], "answer": question["answer"], "answered_at": question["answered_at"]}
+        for question in map(_question, rows)
+    ]
+
+
+# Retention
+
+
+def purge_ended_share_chats(cutoff: datetime) -> int:
+    """Delete visitor chats and passed-on questions of links that ended before `cutoff`. The link
+    row itself stays: it holds no visitor data."""
+    with ENGINE.begin() as connection:
+        ended = select(share_links.c.id).where(
+            or_(share_links.c.expires_at < cutoff, share_links.c.revoked_at < cutoff)
+        )
+        deleted = 0
+        for table in (share_questions, share_sessions):
+            deleted += connection.execute(table.delete().where(table.c.link_id.in_(ended))).rowcount or 0
+    return int(deleted)
+
+
+def _check(value: str, allowed: tuple[str, ...], name: str) -> None:
+    if value not in allowed:
+        raise ValueError(f"Unknown share {name}: {value!r}")
+
+
+def _lines(owner_id: str, where: list[Any]) -> list[dict[str, Any]]:
+    with ENGINE.begin() as connection:
+        rows = connection.execute(
+            select(share_card_lines).where(*where).order_by(share_card_lines.c.created_at, share_card_lines.c.id)
+        ).mappings().all()
+    return [_line(owner_id, row) for row in rows]
+
+
+def _line(owner_id: str, row: Any) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "context": row["context"],
+        "text": _unprotect_text(owner_id, row["text"]),
+        "source_kind": row["source_kind"],
+        "source_id": row["source_id"],
+        "status": row["status"],
+        "created_at": _isoformat_utc(row["created_at"]),
+        "approved_at": _isoformat_utc(row["approved_at"]),
+    }
+
+
+def _link(row: Any, now: datetime) -> dict[str, Any]:
+    if row["revoked_at"] is not None:
+        state = LINK_REVOKED
+    elif _aware(row["expires_at"]) <= now:
+        state = LINK_EXPIRED
+    elif int(row["question_count"] or 0) >= int(row["max_questions"]):
+        state = LINK_FULL
+    else:
+        state = LINK_ACTIVE
+    return {
+        "id": row["id"],
+        "user_id": row["user_id"],
+        "context": row["context"],
+        "label": _unprotect_text(row["user_id"], row["label"]),
+        "state": state,
+        "expires_at": _isoformat_utc(row["expires_at"]),
+        "max_questions": int(row["max_questions"]),
+        "question_count": int(row["question_count"] or 0),
+        "revoked_at": _isoformat_utc(row["revoked_at"]),
+        "created_at": _isoformat_utc(row["created_at"]),
+    }
+
+
+def _revoke(owner_id: str, *where: Any) -> int:
+    with ENGINE.begin() as connection:
+        result = connection.execute(
+            share_links.update()
+            .where(share_links.c.user_id == owner_id, share_links.c.revoked_at.is_(None), *where)
+            .values(revoked_at=utc_now())
+        )
+    return int(result.rowcount or 0)
+
+
+def _session(row: Any) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "link_id": row["link_id"],
+        "user_id": row["user_id"],
+        "adult_ok": bool(row["adult_ok"]),
+        "question_count": int(row["question_count"] or 0),
+        "created_at": _isoformat_utc(row["created_at"]),
+        "updated_at": _isoformat_utc(row["updated_at"]),
+    }
+
+
+def _question(row: Any) -> dict[str, Any]:
+    owner_id = row["user_id"]
+    return {
+        "id": row["id"],
+        "link_id": row["link_id"],
+        "session_id": row["session_id"],
+        "question": _unprotect_text(owner_id, row["question"]),
+        "visitor_name": _unprotect_text(owner_id, row["visitor_name"]) if row["visitor_name"] else None,
+        "status": row["status"],
+        "answer": _unprotect_text(owner_id, row["answer"]) if row["answer"] else None,
+        "created_at": _isoformat_utc(row["created_at"]),
+        "answered_at": _isoformat_utc(row["answered_at"]),
+    }
+
+
+def _close_question(owner_id: str, question_id: str, **values: Any) -> dict[str, Any] | None:
+    with ENGINE.begin() as connection:
+        result = connection.execute(
+            share_questions.update()
+            .where(
+                share_questions.c.id == question_id,
+                share_questions.c.user_id == owner_id,
+                share_questions.c.status == QUESTION_OPEN,
+            )
+            .values(**values)
+        )
+        if not result.rowcount:
+            return None
+        row = connection.execute(
+            select(share_questions).where(share_questions.c.id == question_id)
+        ).mappings().first()
+    return _question(row)
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _aware(value: datetime) -> datetime:
+    # SQLite hands back naive datetimes; they were written in UTC.
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+__all__ = [
+    "LINE_APPROVED",
+    "LINE_DRAFT",
+    "LINE_REMOVED",
+    "LINE_SOURCES",
+    "LINK_ACTIVE",
+    "LINK_EXPIRED",
+    "LINK_FULL",
+    "LINK_REVOKED",
+    "QUESTION_ANSWERED",
+    "QUESTION_DISMISSED",
+    "QUESTION_OPEN",
+    "SHARE_ASKED_EVENT",
+    "SHARE_CONTEXTS",
+    "SHARE_LINK_DAYS",
+    "SHARE_LINK_MAX_QUESTIONS",
+    "add_card_line",
+    "add_share_question",
+    "add_share_turn",
+    "answer_share_question",
+    "approved_card_lines",
+    "create_share_link",
+    "dismiss_share_question",
+    "find_share_link",
+    "get_share_session",
+    "list_card_lines",
+    "list_share_links",
+    "list_share_questions",
+    "list_share_sessions",
+    "purge_ended_share_chats",
+    "reserve_share_question",
+    "revoke_all_share_links",
+    "revoke_share_link",
+    "share_replies_for_session",
+    "start_share_session",
+    "update_card_line",
+]

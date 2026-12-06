@@ -10,6 +10,7 @@ from .agent_runtime import *
 from .users import *
 from .user_settings import *
 from .channel_links import *
+from .share import *
 from .channel_bursts import *
 from .presence import *
 from .realtime_events import *
