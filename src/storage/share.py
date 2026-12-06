@@ -41,8 +41,9 @@ QUESTION_OPEN, QUESTION_ANSWERED, QUESTION_DISMISSED = "open", "answered", "dism
 
 SHARE_LINK_DAYS = 7
 SHARE_LINK_MAX_QUESTIONS = 100
-# Counted in public_events, with no text: one row per question a visitor asked.
-SHARE_ASKED_EVENT = "share_asked"
+# Counted in public_events, with no text: one row per question a visitor asked. The "server."
+# prefix means a browser cannot write such a row itself and use up the limits.
+SHARE_ASKED_EVENT = "server.share_asked"
 
 
 # The card
@@ -401,6 +402,19 @@ def add_share_turn(session_id: str, link_id: str, turn: dict[str, Any]) -> bool:
     return True
 
 
+def share_session_turns(session_id: str, link_id: str) -> list[dict[str, Any]]:
+    """The questions and answers of one visitor chat, oldest first, for the server's own use:
+    the guest agent's short history and checking a passed-on question. Empty when the chat is
+    not this link's."""
+    with ENGINE.begin() as connection:
+        row = connection.execute(
+            select(share_sessions.c.user_id, share_sessions.c.messages_json).where(
+                share_sessions.c.id == session_id, share_sessions.c.link_id == link_id
+            )
+        ).first()
+    return list(_unprotect_messages(row[0], row[1]) or []) if row else []
+
+
 def list_share_sessions(user_id: str, link_id: str) -> list[dict[str, Any]]:
     """The owner's log for one link: every visitor chat with its questions and answers, newest first."""
     owner_id = _require_user_id(user_id, "share session")
@@ -443,6 +457,17 @@ def add_share_question(
             select(share_questions).where(share_questions.c.id == question_id)
         ).mappings().first()
     return _question(row)
+
+
+def share_session_questions(session_id: str, link_id: str) -> list[dict[str, Any]]:
+    """Every question this visitor chat has passed on, whatever became of it."""
+    with ENGINE.begin() as connection:
+        rows = connection.execute(
+            select(share_questions)
+            .where(share_questions.c.session_id == session_id, share_questions.c.link_id == link_id)
+            .order_by(share_questions.c.created_at, share_questions.c.id)
+        ).mappings().all()
+    return [_question(row) for row in rows]
 
 
 def list_share_questions(user_id: str, status: str | None = None) -> list[dict[str, Any]]:
@@ -692,6 +717,8 @@ __all__ = [
     "revoke_all_share_links",
     "revoke_share_link",
     "share_replies_for_session",
+    "share_session_questions",
+    "share_session_turns",
     "start_share_session",
     "update_card_line",
 ]

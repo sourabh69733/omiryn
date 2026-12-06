@@ -182,7 +182,7 @@ class LimitsTest(unittest.TestCase):
         self.assertEqual(get_share_session(self.session["id"], self.link["id"])["question_count"], 1)
         with ENGINE.begin() as connection:
             event = connection.execute(select(public_events)).mappings().one()
-        self.assertEqual((event["event_name"], event["session_id"]), ("share_asked", "mark-a"))
+        self.assertEqual((event["event_name"], event["session_id"]), ("server.share_asked", "mark-a"))
         self.assertEqual(event["metadata_json"], {"link_id": self.link["id"]})
 
     def test_the_chat_limit(self) -> None:
