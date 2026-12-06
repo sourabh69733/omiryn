@@ -1,6 +1,8 @@
 # Ask my AI: build plan for the thin test version
 
-Written 5 December 2026. Status: plan only, nothing built.
+Written 5 December 2026. Build happens on branch `feature/ask-my-ai` (not on main).
+
+Status on 6 December 2026: day 1 is built (tables, storage, deletion, retention). Nothing reaches users.
 
 - Why we are doing this: `reports/my-ai-introduces-me-2026-12-05.md` and https://claude.ai/artifact/THAPbdza8367d8jUT1FbDc
 - Readable page of this plan: https://claude.ai/artifact/HqQCVcqVHK9JMqK25sAJQ4
@@ -84,6 +86,14 @@ no column migration is needed.
 | `share_sessions` | id, link_id, user_id, visitor_mark, adult_ok, messages_json, question_count, created_at, updated_at | One per visitor per link. messages encrypted. |
 | `share_questions` | id, link_id, session_id, user_id, question, visitor_name, status, answer, created_at, answered_at | The pass it on inbox. status: open, answered, dismissed. |
 
+Small changes made while building day 1:
+- `share_links` also has `question_count`, so the link cap is one safe update, not a sum.
+- `share_card_lines` also has `updated_at`.
+- A visitor chat is found by its own random id, not by the visitor mark. Two people behind one
+  address never share a chat. The mark is used for limits only.
+- The per address and daily total limits are checked inside `reserve_share_question`, in the same
+  transaction as the chat and link limits, and counted as `share_asked` rows in `public_events`.
+
 Also:
 - `src/storage/share.py`: all reads and writes for the four tables.
 - `src/storage/user_deletion.py`: add the four tables to account deletion and to `clear_omi_data`.
@@ -163,7 +173,7 @@ Attack set (real model calls, cheap model first):
 
 | Day | Work | Done when |
 |---|---|---|
-| 1 | Tables, `storage/share.py`, deletion, retention | Tests 4, 5, 8 pass |
+| 1 (done 6 Dec) | Tables, `storage/share.py`, deletion, retention | Tests 4, 5, 8 pass at storage level (`tests/test_share_storage.py`). The same 404 on the route comes with day 3 to 4. |
 | 2 | Never check, card draft, owner card routes | Tests 6, 7 pass |
 | 3 to 4 | Guest reply path, public routes, limits | Tests 1, 2, 3 pass |
 | 5 | Attack set and checker measurement | Gate A passes, or we switch to "pick lines" mode |
