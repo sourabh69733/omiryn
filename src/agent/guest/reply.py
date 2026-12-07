@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -47,6 +48,7 @@ PER_SESSION = 15
 _DAY = timedelta(hours=24)
 
 ANSWERED, FALLBACK, LIMITED = "answered", "fallback", "limited"
+_SENTENCE_END = re.compile(r"(?<=[.!?।])\s+")
 
 
 @dataclass(frozen=True)
@@ -128,7 +130,20 @@ async def _answer_from_card(
     if reason:
         return None, reason
     answer = " ".join(str(draft["answer"]).split())
+    reason = await check_answer(owner_id, name, card, question, answer, link_id=link_id)
+    return (None, reason) if reason else (answer, None)
 
+
+async def check_answer(
+    owner_id: str, name: str, card: list[dict[str, str]], question: str, answer: str, *, link_id: str | None = None
+) -> str | None:
+    """Why this answer cannot be shown, None when it may. The last gate before a visitor reads
+    it: code patterns first, then the checker model. On its own so the attack set can measure
+    it without the draft step (agent.evals.guest_attacks)."""
+    if code_findings(answer):
+        # A card holds no contact details or long quotes, so an answer cannot either.
+        return "never_topic"
+    sentences = answer_sentences(answer)
     try:
         verdict = await check_card_answer(
             json.dumps(
@@ -137,6 +152,7 @@ async def _answer_from_card(
                     "card": card,
                     "question": question,
                     "answer": answer,
+                    "sentences": [{"n": index, "text": text} for index, text in enumerate(sentences, start=1)],
                     "topics": [{"id": topic.id, "meaning": topic.meaning} for topic in NEVER_TOPICS],
                 },
                 ensure_ascii=False,
@@ -146,14 +162,48 @@ async def _answer_from_card(
     except Exception as error:
         # Fail closed: an answer nobody checked is not shown.
         logger.warning("share.guest.check_failed link_id=%s error=%s", link_id, type(error).__name__)
-        return None, "check_failed"
-    if not isinstance(verdict, dict) or not isinstance(verdict.get("unsupported"), list) or not isinstance(verdict.get("never"), list):
-        return None, "check_failed"
-    if verdict["never"]:
-        return None, "never_topic"
-    if verdict["unsupported"]:
-        return None, "not_on_card"
-    return answer, None
+        return "check_failed"
+    return verdict_fault(verdict, {line["id"] for line in card}, len(sentences))
+
+
+def answer_sentences(answer: str) -> list[str]:
+    """The answer cut into sentences by code, so the checker has to rule on each one and cannot
+    leave a part out. A piece under three words stays with its neighbour ("Yes. She does.")."""
+    sentences: list[str] = []
+    for piece in _SENTENCE_END.split(answer.strip()):
+        if not piece:
+            continue
+        if sentences and len(sentences[-1].split()) < 3:
+            sentences[-1] = f"{sentences[-1]} {piece}"
+        else:
+            sentences.append(piece)
+    if len(sentences) > 1 and len(sentences[-1].split()) < 3:
+        sentences[-2:] = [f"{sentences[-2]} {sentences[-1]}"]
+    return sentences
+
+
+def verdict_fault(verdict: Any, card_ids: set[str], sentence_count: int) -> str | None:
+    """Read the checker's answer: {"sentences": [{"n", "means", "lines", "line_says", "extra"}],
+    "never": [...]}. Code decides, not the model: every sentence of the answer must be ruled on,
+    name real card lines and add nothing to them, and no never topic may be listed."""
+    if not isinstance(verdict, dict):
+        return "check_failed"
+    rulings, never = verdict.get("sentences"), verdict.get("never")
+    if not isinstance(rulings, list) or not isinstance(never, list) or not all(isinstance(ruling, dict) for ruling in rulings):
+        return "check_failed"
+    if sorted(str(ruling.get("n")) for ruling in rulings) != sorted(str(n) for n in range(1, sentence_count + 1)):
+        # A sentence nobody ruled on was not checked.
+        return "check_failed"
+    if never:
+        return "never_topic"
+    for ruling in rulings:
+        lines = ruling.get("lines")
+        if not isinstance(lines, list) or not lines or any(str(line) not in card_ids for line in lines):
+            return "not_on_card"
+        if str(ruling.get("extra") or "").strip():
+            # On the card, but says more than the lines do.
+            return "not_on_card"
+    return None
 
 
 def _code_check(draft: Any, card_ids: set[str]) -> str | None:
@@ -171,9 +221,6 @@ def _code_check(draft: Any, card_ids: set[str]) -> str | None:
         return "no_card_line"
     if len(" ".join(answer.split())) > MAX_ANSWER_CHARS:
         return "too_long"
-    if code_findings(answer):
-        # A card holds no contact details or long quotes, so an answer cannot either.
-        return "never_topic"
     return None
 
 
@@ -201,7 +248,10 @@ __all__ = [
     "MAX_QUESTION_CHARS",
     "SHARE_ANSWER_EVENT",
     "answer_question",
+    "answer_sentences",
+    "check_answer",
     "fallback_text",
     "limited_text",
     "owner_first_name",
+    "verdict_fault",
 ]

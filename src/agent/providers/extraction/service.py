@@ -664,8 +664,10 @@ async def check_card_answer(
     timeout_seconds: float | None = 15,
 ) -> dict[str, Any]:
     """Where a drafted answer to a visitor says more than the card, or touches a never topic
-    (agent.guest.reply): {"unsupported": [quotes], "never": [topic ids]}. A provider error is
-    raised, never read as "nothing found": the visitor gets the fallback then."""
+    (agent.guest.reply): {"sentences": [{"n", "means", "lines": card line ids, "line_says",
+    "extra": what it adds to the lines or null}], "never": [{"topic", "words"}]}. A provider
+    error is raised, never read as "nothing found":
+    the visitor gets the fallback then."""
     from agent.guest.prompts import GUEST_CHECK_SYSTEM_PROMPT
 
     provider = _provider_name()
@@ -675,7 +677,11 @@ async def check_card_answer(
                 conversation_id=None, request_kind=GUEST_CHECK, provider=provider,
                 model=model or "mock", success=True, latency_ms=0,
             )
-            return {"unsupported": [], "never": []}
+            # The mock finds nothing wrong: every sentence on the first card line.
+            sent = _parse_json_object(text)
+            first = (sent.get("card") or [{}])[0].get("id")
+            rulings = [{"n": sentence.get("n"), "lines": [first], "extra": None} for sentence in sent.get("sentences") or []]
+            return {"sentences": rulings, "never": []}
         models = [model] if model else fact_check_models(provider)
         for index, name in enumerate(models):
             try:
