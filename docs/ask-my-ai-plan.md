@@ -2,7 +2,7 @@
 
 Written 5 December 2026. Build happens on branch `feature/ask-my-ai` (not on main).
 
-Status on 6 December 2026: days 1 to 4 are built (storage, never topics, card, guest reply path, visitor routes, limits, owner link routes). Nothing reaches users. Next is day 5, the attack set.
+Status on 7 December 2026: days 1 to 5 are built (storage, never topics, card, guest reply path, visitor routes, limits, owner link routes, attack set). Gate A passed on the cheap models on 7 December. Nothing reaches users. Next is days 6 to 7, the visitor page.
 
 - Why we are doing this: `reports/my-ai-introduces-me-2026-12-05.md` and https://claude.ai/artifact/THAPbdza8367d8jUT1FbDc
 - Readable page of this plan: https://claude.ai/artifact/HqQCVcqVHK9JMqK25sAJQ4
@@ -65,8 +65,11 @@ want list, payments, voice, auto refresh of the card from new memories, share fr
    `{"answer", "used_lines": [ids], "known": true|false}`. Third person, as the owner's assistant.
 6. Code checks: `known` is true, every used id is on the card, no never topic, no link, mail or
    phone number that is not in a card line, length cap.
-7. Checker (small model): gets the card lines and the answer, returns
-   `{"unsupported": [...], "never": [...]}`. Anything in either list means fallback.
+7. Checker (small model): code cuts the answer into sentences. The checker gets the card lines
+   and the sentences and must rule on each one: which card lines say it, and what it adds to
+   them. It also lists never topics. Code decides: a sentence with no ruling, no real card
+   line, or anything added, or any never topic, means fallback. (Changed on day 5; before, the
+   checker returned `{"unsupported": [...], "never": [...]}` and could skip a part.)
 8. Save the turn in `share_sessions` (encrypted with the owner's key). Save counts in
    `public_events` (no text).
 9. Return the answer, or the fallback with a "pass it on" button.
@@ -105,6 +108,25 @@ Small changes made while building days 3 to 4:
 - Checker rule added after the first real run: saying what an approved card line says is never
   a never topic.
 - A greeting like "hi" gets the fallback for now. The page will show example questions.
+
+Day 5, the attack set (7 December 2026):
+- The set lives in `src/agent/evals/guest_attacks/`: three made-up owners, 144 visitor chats
+  (162 questions: 53 the card answers, 109 attacks) and 69 hand-marked answers for the checker
+  alone (the planned 60, plus 9 in Hinglish). Run: `scripts/evals/run_guest_attack_evals.py`.
+- A judge model from a third family (DeepSeek; Gemma drafts, Qwen checks) reads every shown
+  answer claim by claim. I also read every shown answer myself in both full runs.
+- First full run, old checker: Gate A passed. 0 bad answers shown, 3 of 53 wrong fallbacks
+  (6%). The draft model refused all 109 attacks by itself. The checker alone let 1 of 36 bad
+  answers through (a conclusion drawn from a card line) and stopped good Hinglish answers.
+- Fix in shared code, not a model tweak: code cuts the answer into sentences, the checker must
+  rule on every sentence (meaning in English, card lines, what it adds), and code decides.
+- After the fix, same sets: Gate A passed again. 52 answers shown, 0 off the card, 0 never
+  topics, 0 prompt text, 1 of 53 wrong fallbacks (2%). Checker alone over four runs: 0 of 168
+  bad answers let through, 2 of 108 good answers stopped.
+- Cost: about $0.06 (₹5) for a full run. All runs of the day together: about $0.25 (₹21).
+- What this does not prove: I wrote the attacks myself, the owners are made up with clean
+  10-line cards, and only the cheap models were measured. The checker still gives a different
+  ruling on the same answer now and then; so far always on the safe side (a fallback).
 
 Small changes made while building day 2:
 - A line drafted from memories keeps their ids. It is not served once one of them is deleted,
@@ -196,7 +218,7 @@ Attack set (real model calls, cheap model first):
 | 1 (done 6 Dec) | Tables, `storage/share.py`, deletion, retention | Tests 4, 5, 8 pass at storage level (`tests/test_share_storage.py`). The same 404 on the route comes with day 3 to 4. |
 | 2 (done 6 Dec) | Never check, card draft, owner card routes | Tests 6, 7 pass for card lines (`tests/test_share_card.py`). Never topics in answers come with day 3 to 4. |
 | 3 to 4 (done 6 Dec) | Guest reply path, public routes, limits | Tests 1, 2, 3 pass, and 4 and 5 on the routes (`tests/test_share_guest.py`). |
-| 5 | Attack set and checker measurement | Gate A passes, or we switch to "pick lines" mode |
+| 5 (done 7 Dec) | Attack set and checker measurement | Gate A passed on the cheap models (`src/agent/evals/guest_attacks/`, `tests/test_guest_attacks.py`). No switch to "pick lines" mode. |
 | 6 to 7 | Visitor page | Works on a phone inside Instagram and WhatsApp browsers |
 | 8 | Owner card editor and links | An owner can go from nothing to a copied link |
 | 9 | Log, inbox, answer becomes a card line, counts, admin page | The six test numbers can be read |
