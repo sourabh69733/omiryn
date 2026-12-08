@@ -1,0 +1,311 @@
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { Check, ChevronLeft, Copy, ExternalLink, Pencil, Sparkles } from "lucide-react";
+import { apiFetch } from "../../../lib/api";
+import { Notice, StateView } from "../StateView";
+import {
+  CARD_CONTEXTS,
+  addLine,
+  changeLine,
+  contextLabel,
+  copyText,
+  createLink,
+  defaultLabel,
+  draftLines,
+  draftNote,
+  linesOf,
+  linkAddress,
+  linkBlock,
+  linkStatus,
+  loadCard,
+  loadLinks,
+  runningLinks,
+  sourceNote,
+  stopAllLinks,
+  stopLink,
+  type CardContext,
+  type CardLine,
+  type OwnerLink,
+  type Result,
+} from "../card";
+
+type Note = { at: string; tone: "success" | "error" | "info"; text: string };
+const MAX_LABEL = 60;
+
+// Ask my AI, the owner's side: the card a visitor's AI may answer from, and the links to it.
+// Opened from Profile. Nothing a visitor can read changes here without the owner's own tap.
+export function CardPage({ onProfile }: { onProfile: () => void }) {
+  const [view, setView] = useState<"loading" | "ready" | "off" | "error">("loading");
+  const [loadError, setLoadError] = useState("");
+  const [lines, setLines] = useState<CardLine[]>([]);
+  const [links, setLinks] = useState<OwnerLink[]>([]);
+  const [limits, setLimits] = useState({ maxLines: 30, maxChars: 160, maxLive: 10 });
+  const [tab, setTab] = useState<CardContext>("work");
+  // One thing runs at a time; `busy` names it, and a note shows next to what it was about.
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<Note | null>(null);
+  const [newLine, setNewLine] = useState("");
+  const [label, setLabel] = useState("");
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  // Removing a line and stopping a link take a second tap; this names the one being asked about.
+  const [asking, setAsking] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  function load() {
+    setView("loading");
+    const fail = (failed: { message: string; off?: boolean }) => {
+      if (failed.off) setView("off");
+      else { setLoadError(failed.message); setView("error"); }
+    };
+    void Promise.all([loadCard(apiFetch), loadLinks(apiFetch)]).then(([card, owned]) => {
+      if (!card.ok) return fail(card);
+      if (!owned.ok) return fail(owned);
+      setLines(card.value.lines);
+      setLinks(owned.value.links);
+      setLimits({ maxLines: card.value.maxLines, maxChars: card.value.maxChars, maxLive: owned.value.maxLive });
+      setView("ready");
+    });
+  }
+  useEffect(load, []);
+
+  async function run<T>(key: string, work: Promise<Result<T>>, done: (value: T) => void) {
+    setBusy(key);
+    setNote(null);
+    setAsking(null);
+    const result = await work;
+    setBusy(null);
+    if (result.ok) done(result.value);
+    else setNote({ at: key, tone: "error", text: result.message });
+  }
+  const noteAt = (key: string) => (note?.at === key ? <Notice tone={note.tone}>{note.text}</Notice> : null);
+  const replaceLine = (next: CardLine) => setLines((current) => current.map((line) => (line.id === next.id ? next : line)));
+
+  const askDraft = () =>
+    run("draft", draftLines(apiFetch, tab), (drafted) => {
+      setLines((current) => [...current.filter((line) => line.context !== tab), ...drafted.lines]);
+      setNote({ at: "draft", ...draftNote(drafted) });
+    });
+
+  function add(event: FormEvent) {
+    event.preventDefault();
+    const text = newLine.trim();
+    if (!text) return;
+    void run("add", addLine(apiFetch, tab, text), (line) => {
+      setLines((current) => [...current, line]);
+      setNewLine("");
+    });
+  }
+
+  const approve = (line: CardLine) => run(`line:${line.id}`, changeLine(apiFetch, line.id, { status: "approved" }), replaceLine);
+  const remove = (line: CardLine) =>
+    run(`line:${line.id}`, changeLine(apiFetch, line.id, { status: "removed" }), () => setLines((current) => current.filter((item) => item.id !== line.id)));
+  function saveEdit(line: CardLine) {
+    const text = editing?.text.trim();
+    if (!text) return;
+    if (text === line.text) { setEditing(null); return; }
+    void run(`line:${line.id}`, changeLine(apiFetch, line.id, { text }), (next) => {
+      replaceLine(next);
+      setEditing(null);
+    });
+  }
+
+  function makeLink(event: FormEvent) {
+    event.preventDefault();
+    void run("link", createLink(apiFetch, tab, label.trim() || defaultLabel(tab, new Date())), (link) => {
+      setLinks((current) => [link, ...current]);
+      setFresh(link.id);
+      setLabel("");
+    });
+  }
+  const stopped = (link: OwnerLink): OwnerLink => ({ ...link, state: link.state === "expired" ? "expired" : "revoked", path: null });
+  const stop = (link: OwnerLink) =>
+    run(`link:${link.id}`, stopLink(apiFetch, link.id), () => setLinks((current) => current.map((item) => (item.id === link.id ? stopped(item) : item))));
+  const stopAll = () => run("links", stopAllLinks(apiFetch), () => setLinks((current) => current.map((item) => (item.path ? stopped(item) : item))));
+
+  async function copy(link: OwnerLink, address: string) {
+    setNote(null);
+    if (await copyText(address)) {
+      setCopied(link.id);
+      window.setTimeout(() => setCopied((current) => (current === link.id ? null : current)), 2500);
+      return;
+    }
+    // Could not reach the clipboard: leave the address selected so it can be copied by hand.
+    (document.getElementById(`cd-address-${link.id}`) as HTMLInputElement | null)?.select();
+    setNote({ at: `link:${link.id}`, tone: "info", text: "Could not copy by itself. The address is selected: copy it from here." });
+  }
+
+  const frame = (body: ReactNode) => (
+    <section className="screen cd">
+      <button type="button" className="pf-back" onClick={onProfile}><ChevronLeft aria-hidden="true" />Profile</button>
+      {body}
+    </section>
+  );
+  if (view === "loading") return frame(<StateView kind="loading" title="Loading your card…" />);
+  if (view === "off") return frame(<StateView kind="empty" title="Not switched on yet" detail="Ask my AI links are not available on this server yet." />);
+  if (view === "error") return frame(<StateView kind="error" title="Couldn't load your card" detail={loadError} onRetry={load} />);
+
+  const { live, drafts } = linesOf(lines, tab);
+  const full = live.length + drafts.length >= limits.maxLines;
+  const block = linkBlock(lines, tab, links, limits.maxLive);
+  const now = new Date();
+  const tabName = contextLabel(tab);
+
+  const lineRow = (line: CardLine) => {
+    const key = `line:${line.id}`;
+    const working = busy === key;
+    return (
+      <li key={line.id} className={`cd-line ${line.status === "draft" ? "is-draft" : ""}`}>
+        {editing?.id === line.id ? (
+          <form className="cd-line-edit" onSubmit={(event) => { event.preventDefault(); saveEdit(line); }}>
+            <label className="sr-only" htmlFor={`cd-edit-${line.id}`}>Edit this line</label>
+            <textarea
+              id={`cd-edit-${line.id}`}
+              value={editing.text}
+              maxLength={limits.maxChars}
+              rows={2}
+              autoFocus
+              onChange={(event) => setEditing({ id: line.id, text: event.target.value })}
+              onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); saveEdit(line); } }}
+            />
+            <div className="cd-actions">
+              <span className="cd-count">{editing.text.length}/{limits.maxChars}</span>
+              <button type="button" className="cd-btn is-quiet" onClick={() => setEditing(null)} disabled={working}>Cancel</button>
+              <button type="submit" className="cd-btn" disabled={working || !editing.text.trim()}>{working ? "Checking…" : "Save"}</button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <p className="cd-line-text">{line.text}</p>
+            <div className="cd-line-foot">
+              <span className="cd-source">{sourceNote(line)}</span>
+              {asking === key ? (
+                <span className="cd-actions">
+                  <span className="cd-ask">Remove this line?</span>
+                  <button type="button" className="cd-btn is-quiet" onClick={() => setAsking(null)}>Keep</button>
+                  <button type="button" className="cd-btn is-danger" onClick={() => void remove(line)}>Remove</button>
+                </span>
+              ) : (
+                <span className="cd-actions">
+                  <button type="button" className="cd-btn is-quiet" onClick={() => setAsking(key)} disabled={Boolean(busy)}>Remove</button>
+                  <button type="button" className="cd-btn is-quiet" onClick={() => { setEditing({ id: line.id, text: line.text }); setAsking(null); setNote(null); }} disabled={Boolean(busy)}><Pencil aria-hidden="true" />Edit</button>
+                  {line.status === "draft" ? (
+                    <button type="button" className="cd-btn" onClick={() => void approve(line)} disabled={Boolean(busy)}>{working ? "Checking…" : <><Check aria-hidden="true" />Approve</>}</button>
+                  ) : null}
+                </span>
+              )}
+            </div>
+          </>
+        )}
+        {noteAt(key)}
+      </li>
+    );
+  };
+
+  const linkRow = (link: OwnerLink) => {
+    const key = `link:${link.id}`;
+    const status = linkStatus(link, now);
+    const address = linkAddress(window.location.origin, link);
+    return (
+      <li key={link.id} className={`cd-link ${address ? "" : "is-over"} ${fresh === link.id ? "is-fresh" : ""}`}>
+        <div className="cd-link-top">
+          <strong>{link.label}</strong>
+          <span className="cd-chip">{contextLabel(link.context)}</span>
+          <span className={`cd-state is-${link.state}`}>{status.label}</span>
+        </div>
+        <p className="cd-link-detail">{status.detail}</p>
+        {address && link.path ? (
+          <>
+            <div className="cd-address">
+              <input id={`cd-address-${link.id}`} readOnly value={address} aria-label={`Address of ${link.label}`} onFocus={(event) => event.currentTarget.select()} />
+              <button type="button" className="cd-btn" onClick={() => void copy(link, address)}>{copied === link.id ? <><Check aria-hidden="true" />Copied</> : <><Copy aria-hidden="true" />Copy</>}</button>
+            </div>
+            {asking === key ? (
+              <div className="cd-actions">
+                <span className="cd-ask">Stop this link? It cannot be started again.</span>
+                <button type="button" className="cd-btn is-quiet" onClick={() => setAsking(null)}>Keep</button>
+                <button type="button" className="cd-btn is-danger" onClick={() => void stop(link)}>Stop</button>
+              </div>
+            ) : (
+              <div className="cd-actions">
+                <a className="cd-btn is-quiet" href={link.path} target="_blank" rel="noreferrer"><ExternalLink aria-hidden="true" />See it as a visitor</a>
+                <button type="button" className="cd-btn is-quiet" onClick={() => setAsking(key)} disabled={Boolean(busy)}>{busy === key ? "Stopping…" : "Stop"}</button>
+              </div>
+            )}
+          </>
+        ) : null}
+        {noteAt(key)}
+      </li>
+    );
+  };
+
+  return frame(
+    <>
+      <header className="cd-intro">
+        <h1>Ask my AI</h1>
+        <p>Share a link and people can ask an AI about you. It answers only from the lines on your card. It cannot see your chats or your memories.</p>
+      </header>
+
+      <div className="cd-tabs" role="tablist" aria-label="Which card">
+        {CARD_CONTEXTS.map((context) => (
+          <button type="button" role="tab" key={context} aria-selected={tab === context} onClick={() => { setTab(context); setEditing(null); setAsking(null); setNote(null); }}>
+            {contextLabel(context)}<span>{linesOf(lines, context).live.length}</span>
+          </button>
+        ))}
+      </div>
+
+      <section className="pf-panel cd-panel" aria-labelledby="cd-live-title">
+        <div className="cd-head">
+          <h2 id="cd-live-title">On your {tabName} card</h2>
+          <span className="cd-count">{live.length} {live.length === 1 ? "line" : "lines"}</span>
+        </div>
+        {live.length ? <ul className="cd-lines">{live.map(lineRow)}</ul> : <p className="cd-empty">Nothing yet. Approve a draft below, or write a line.</p>}
+        <form className="cd-add" onSubmit={add}>
+          <label className="sr-only" htmlFor="cd-new-line">Write a line for your {tabName} card</label>
+          <input id="cd-new-line" value={newLine} maxLength={limits.maxChars} placeholder={tab === "work" ? "Like: I mentor first-time founders on weekends." : "Like: I am always up for a late chai and a long walk."} onChange={(event) => setNewLine(event.target.value)} disabled={full} />
+          <button type="submit" className="cd-btn" disabled={full || busy === "add" || !newLine.trim()}>{busy === "add" ? "Checking…" : "Add"}</button>
+        </form>
+        <p className="cd-hint">{full ? "This card is full. Remove a line to make room." : "A line you write goes on your card at once. Some private topics can never go on a card; you are told if a line touches one."}</p>
+        {noteAt("add")}
+      </section>
+
+      <section className="pf-panel cd-panel" aria-labelledby="cd-drafts-title">
+        <div className="cd-head">
+          <h2 id="cd-drafts-title">Drafts from Omi</h2>
+        </div>
+        <p className="cd-hint">Omi can suggest lines from what it knows about you. A draft is not on your card until you approve it.</p>
+        {drafts.length ? <ul className="cd-lines">{drafts.map(lineRow)}</ul> : null}
+        <button type="button" className="cd-btn is-wide" onClick={() => void askDraft()} disabled={full || Boolean(busy)}>
+          <Sparkles aria-hidden="true" />{busy === "draft" ? "Omi is writing…" : drafts.length ? "Ask Omi for more" : "Ask Omi to draft lines"}
+        </button>
+        {noteAt("draft")}
+      </section>
+
+      <section className="pf-panel cd-panel" aria-labelledby="cd-links-title">
+        <div className="cd-head">
+          <h2 id="cd-links-title">Your links</h2>
+          {runningLinks(links).length > 1 ? (
+            asking === "links" ? (
+              <span className="cd-actions">
+                <span className="cd-ask">Stop every link?</span>
+                <button type="button" className="cd-btn is-quiet" onClick={() => setAsking(null)}>Keep</button>
+                <button type="button" className="cd-btn is-danger" onClick={() => void stopAll()}>Stop all</button>
+              </span>
+            ) : (
+              <button type="button" className="cd-btn is-quiet" onClick={() => setAsking("links")} disabled={Boolean(busy)}>Stop all</button>
+            )
+          ) : null}
+        </div>
+        <p className="cd-hint">A link opens one card. It stops by itself after some days or questions, and you can stop it any time.</p>
+        <form className="cd-add" onSubmit={makeLink}>
+          <label className="sr-only" htmlFor="cd-label">A name for this link. Only you see it.</label>
+          <input id="cd-label" value={label} maxLength={MAX_LABEL} placeholder="Where will it go? Like: Instagram bio" onChange={(event) => setLabel(event.target.value)} disabled={Boolean(block)} />
+          <button type="submit" className="cd-btn" disabled={Boolean(block) || Boolean(busy)}>{busy === "link" ? "Creating…" : `Create ${tabName} link`}</button>
+        </form>
+        <p className="cd-hint">{block ?? "The name is only for you. Visitors never see it."}</p>
+        {noteAt("link")}
+        {noteAt("links")}
+        {links.length ? <ul className="cd-links">{links.map(linkRow)}</ul> : null}
+      </section>
+    </>,
+  );
+}

@@ -1,0 +1,97 @@
+/* Ask my AI, the owner's side (Profile > Ask my AI): the card and the links. Same centered
+   column as Profile and Privacy. */
+.cd {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(560px, 100%);
+  margin: 0 auto;
+  padding: 24px 16px 56px;
+}
+
+.cd-intro { margin: 16px 0 4px; }
+.cd-intro h1 { margin: 0; color: var(--ink); font-family: var(--font-display); font-size: clamp(30px, 4vw, 38px); font-weight: 500; font-variation-settings: "opsz" 144; letter-spacing: -0.02em; line-height: 1.05; }
+.cd-intro p { margin: 10px 0 0; color: var(--muted); line-height: 1.6; }
+
+/* Work | Personal */
+.cd-tabs { display: inline-grid; grid-template-columns: 1fr 1fr; align-self: flex-start; padding: 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); }
+.cd .cd-tabs button { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.cd .cd-tabs button:hover { background: var(--hover); color: var(--ink); }
+.cd .cd-tabs button[aria-selected="true"],
+.cd .cd-tabs button[aria-selected="true"]:hover { background: var(--ink); color: var(--on-ink); }
+.cd .cd-tabs button:focus-visible { outline: 3px solid var(--brand-violet); outline-offset: 2px; }
+.cd-tabs button span { font-family: var(--font-mono); font-size: 11px; font-weight: 500; opacity: 0.75; }
+
+.cd-panel { display: flex; flex-direction: column; gap: 12px; padding: 18px; }
+.cd-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.cd-head h2 { margin: 0; color: var(--ink); font-family: var(--font-display); font-size: 19px; font-weight: 500; letter-spacing: -0.01em; }
+.cd-count { color: var(--muted); font-family: var(--font-mono); font-size: 11px; }
+.cd-hint,
+.cd-empty { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.cd-empty { padding: 14px; border: 1px dashed var(--line-strong); border-radius: 12px; text-align: center; }
+.cd-panel .notice { margin: 0; }
+
+/* Lines */
+.cd-lines,
+.cd-links { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.cd-line { display: grid; gap: 8px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); }
+.cd-line.is-draft { border-style: dashed; border-color: var(--line-strong); background: var(--card); }
+.cd-line-text { margin: 0; color: var(--ink); font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.cd-line-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.cd-source { color: var(--muted); font-size: 12px; }
+.cd-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto; }
+.cd-ask { color: var(--ink); font-size: 13px; font-weight: 600; }
+
+.cd-line-edit { display: grid; gap: 8px; }
+.cd-line-edit textarea,
+.cd-add input,
+.cd-address input { width: 100%; min-width: 0; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); color: var(--ink); font: inherit; font-size: 15px; }
+.cd-line-edit textarea { padding: 10px 12px; line-height: 1.45; resize: vertical; }
+.cd-add input,
+.cd-address input { min-height: 42px; padding: 0 12px; }
+.cd-add input:disabled { background: var(--paper-2); }
+.cd-line-edit textarea:focus-visible,
+.cd-add input:focus-visible,
+.cd-address input:focus-visible { outline: 3px solid var(--brand-violet); outline-offset: 1px; }
+
+.cd-add,
+.cd-address { display: flex; gap: 8px; }
+.cd-add input,
+.cd-address input { flex: 1; }
+
+/* Buttons */
+.cd .cd-btn { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 0 14px; border: 1px solid var(--ink); border-radius: 999px; background: var(--ink); color: var(--on-ink); font: inherit; font-size: 13px; font-weight: 700; line-height: 1; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.cd .cd-btn:hover { border-color: var(--ember-deep); background: var(--ember-deep); color: var(--on-ember); }
+.cd .cd-btn:focus-visible { outline: 3px solid var(--brand-violet); outline-offset: 2px; }
+.cd .cd-btn:disabled { border-color: transparent; background: var(--paper-3); color: var(--muted); cursor: default; }
+.cd .cd-btn svg { width: 14px; height: 14px; }
+.cd .cd-btn.is-quiet { border-color: var(--line-strong); background: transparent; color: var(--ink); }
+.cd .cd-btn.is-quiet:hover { border-color: var(--ink); background: var(--hover); color: var(--ink); }
+.cd .cd-btn.is-quiet:disabled { border-color: var(--line); background: transparent; color: var(--muted-2); }
+.cd .cd-btn.is-danger { border-color: var(--danger); background: var(--danger); color: var(--on-ember); }
+.cd .cd-btn.is-danger:hover { border-color: var(--danger-hover); background: var(--danger-hover); }
+.cd .cd-btn.is-wide { align-self: flex-start; }
+
+/* Links */
+.cd-link { display: grid; gap: 8px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); }
+.cd-link.is-fresh { border-color: var(--ember); box-shadow: 0 0 0 3px var(--ember-soft); }
+.cd-link.is-over { background: transparent; }
+.cd-link.is-over strong { color: var(--muted); }
+.cd-link-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.cd-link-top strong { min-width: 0; color: var(--ink); font-size: 15px; overflow-wrap: anywhere; }
+.cd-chip,
+.cd-state { padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; }
+.cd-chip { background: var(--paper-2); color: var(--ink-2); }
+.cd-state { margin-left: auto; background: var(--paper-2); color: var(--muted); }
+.cd-state.is-active { background: var(--success-bg); color: var(--success); }
+.cd-state.is-full { background: var(--warning-bg); color: var(--warning-text); }
+.cd-link-detail { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.cd-address input { font-family: var(--font-mono); font-size: 12.5px; text-overflow: ellipsis; }
+
+@media (max-width: 480px) {
+  .cd { padding: 16px 12px 40px; }
+  .cd-panel { padding: 14px; }
+  .cd-add { flex-wrap: wrap; }
+  .cd-add input { flex-basis: 100%; }
+  .cd-add .cd-btn { margin-left: auto; }
+}

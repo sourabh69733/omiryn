@@ -19,6 +19,7 @@ import "./styles/matches.css";
 import "./styles/people.css";
 import "./styles/read.css";
 import "./styles/share.css";
+import "./styles/card.css";
 import "./styles/readability.css";
 
 createRoot(document.getElementById("root") as HTMLElement).render(
