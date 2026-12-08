@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { clearSavedWriting } from "../ui/app/outbox";
+import { apiUrl } from "./apiUrl";
 
 type AuthConfig = {
   auth_provider?: string;
@@ -14,12 +15,6 @@ type AuthConfig = {
 };
 
 let authClientPromise: Promise<SupabaseClient | null> | null = null;
-const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
-
-function apiUrl(input: string) {
-  if (!apiBaseUrl || !input.startsWith("/")) return input;
-  return `${apiBaseUrl}${input}`;
-}
 
 export function apiWebSocketUrl(input: string) {
   const url = new URL(apiUrl(input), window.location.href);
