@@ -4,7 +4,9 @@ import { apiFetch, ensureAuthenticatedSession, signInWithGoogle } from "../lib/a
 import { trackSignInFailed, trackSignInReturn, trackSignInScreen, trackSignInStarted } from "../lib/signInTracking";
 import { MainApp } from "./app/MainApp";
 import { AgentOrb } from "./app/AgentOrb";
+import { SharePage } from "./app/pages/SharePage";
 import { TryReadPage } from "./app/pages/TryReadPage";
+import { isSharePath, shareTokenFromPath } from "./app/share";
 import { isTryPath, TRY_PATH } from "./app/tryRead";
 import { OmirynLogo } from "./brand/OmirynLogo";
 import { QuickSetup } from "./onboarding/QuickSetup";
@@ -29,6 +31,14 @@ function AppLoader() {
 }
 
 export function App() {
+  // An "ask my AI" link (/s/<token>) is for visitors. It never waits for sign-in and never
+  // starts it, also when the person is signed in to Omiryn in this browser.
+  const [sharePath] = useState(() => (isSharePath(window.location.pathname) ? window.location.pathname : null));
+  if (sharePath !== null) return <SharePage token={shareTokenFromPath(sharePath)} />;
+  return <AccountApp />;
+}
+
+function AccountApp() {
   const [authState, setAuthState] = useState<AuthState>("checking");
   const [profileState, setProfileState] = useState<ProfileState>("checking");
   const [authError, setAuthError] = useState<string | null>(null);
