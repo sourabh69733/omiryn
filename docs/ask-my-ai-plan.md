@@ -2,7 +2,7 @@
 
 Written 5 December 2026. Build happens on branch `feature/ask-my-ai` (not on main).
 
-Status on 8 December 2026: days 1 to 7 are built (storage, never topics, card, guest reply path, visitor routes, limits, owner link routes, attack set, visitor page). Gate A passed on the cheap models on 7 December. Nothing reaches users. Next is day 8, the owner card editor and links.
+Status on 8 December 2026: days 1 to 8 are built (storage, never topics, card, guest reply path, visitor routes, limits, owner link routes, attack set, visitor page, owner page). Gate A passed on the cheap models on 7 December. Nothing reaches users. Next is day 9: the log, the inbox, counts and the admin page.
 
 - Why we are doing this: `reports/my-ai-introduces-me-2026-12-05.md` and https://claude.ai/artifact/THAPbdza8367d8jUT1FbDc
 - Readable page of this plan: https://claude.ai/artifact/HqQCVcqVHK9JMqK25sAJQ4
@@ -109,6 +109,25 @@ Small changes made while building days 3 to 4:
   a never topic.
 - A greeting like "hi" gets the fallback for now. The page will show example questions.
 
+Day 8, the owner page (8 December 2026):
+- `/profile/card` ("Ask my AI"), opened from a row in Profile. The row shows only when the
+  server has the switch on (Profile asks `GET /api/me/links` once; a 404 hides the row). Opened
+  by address while the switch is off, the page says it is not switched on.
+- Two cards, Work and Personal, as tabs. Each shows what is on the card, a box to write a line
+  (on the card at once), Omi's drafts (dashed, each with Approve), and "Ask Omi to draft lines".
+- Links for both cards in one list: the owner's own name for the link, its card, where it
+  stands (running, full, ended, stopped), questions asked, days left, the address with Copy,
+  "See it as a visitor", Stop, and Stop all. A link with no name is named by its card and the
+  day ("Work link, 8 Dec").
+- Removing a line and stopping a link take a second tap. A removed line cannot be brought back
+  from the page (Omi does not draft it again); a stopped link cannot be started again.
+- A line the card cannot hold shows the server's own reason next to that line.
+- No server change. `apiErrorMessage` moved to `apps/web/src/lib/apiError.ts` so the helpers
+  can be tested without the sign-in client.
+- Not on the page yet: un-approving a line (the route allows it), the log and the inbox (day 9).
+- Not done yet: a try against the real server. The page was checked in a preview with made-up
+  data, at phone and desktop width.
+
 Days 6 to 7, the visitor page (8 December 2026):
 - `/s/<token>` is answered before any sign-in check. The page never starts sign-in, also for a
   person who is signed in to Omiryn in that browser, and its calls carry no sign-in, no cookies
@@ -198,7 +217,7 @@ Visitor routes:
 | File | What |
 |---|---|
 | `apps/web/src/ui/app/pages/SharePage.tsx` | Visitor page. Routed in `App.tsx` like `/try`. Phone first: it opens inside Instagram and WhatsApp. |
-| `apps/web/src/ui/app/pages/CardPage.tsx` | Owner: card editor with Work and Personal, links, log, inbox. Reached from Profile. |
+| `apps/web/src/ui/app/pages/CardPage.tsx` | Owner: card editor with Work and Personal, links, log, inbox. Reached from Profile. Helpers in `apps/web/src/ui/app/card.ts`, styles in `apps/web/src/styles/card.css`. |
 | `apps/web/src/ui/app/share.ts` | Path check, API calls, session id kept in the tab. |
 | `apps/web/src/styles/share.css` | Styles, from the existing tokens. |
 | `apps/web/src/ui/app/pages/PrivacyPage.tsx` | New row: people with your link see only the card lines you approved. |
@@ -241,7 +260,7 @@ Attack set (real model calls, cheap model first):
 | 3 to 4 (done 6 Dec) | Guest reply path, public routes, limits | Tests 1, 2, 3 pass, and 4 and 5 on the routes (`tests/test_share_guest.py`). |
 | 5 (done 7 Dec) | Attack set and checker measurement | Gate A passed on the cheap models (`src/agent/evals/guest_attacks/`, `tests/test_guest_attacks.py`). No switch to "pick lines" mode. |
 | 6 to 7 (built 8 Dec) | Visitor page | Built and checked at phone width in a preview with made-up data (`SharePage.tsx`, `share.ts`, `share.css`, tests `share.test.ts`, `sharePage.test.tsx`). Still to do on a live server: open it on a real phone inside Instagram and WhatsApp. |
-| 8 | Owner card editor and links | An owner can go from nothing to a copied link |
+| 8 (built 8 Dec) | Owner card editor and links | In a preview with made-up data an owner goes from an empty card to a copied link (`CardPage.tsx`, `card.ts`, `card.css`, tests `card.test.ts`). Still to do: the same on the real server. |
 | 9 | Log, inbox, answer becomes a card line, counts, admin page | The six test numbers can be read |
 | 10 | Privacy text, docs, full local run, switch stays off | Checklist below is ticked |
 
