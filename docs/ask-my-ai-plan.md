@@ -2,7 +2,7 @@
 
 Written 5 December 2026. Build happens on branch `feature/ask-my-ai` (not on main).
 
-Status on 7 December 2026: days 1 to 5 are built (storage, never topics, card, guest reply path, visitor routes, limits, owner link routes, attack set). Gate A passed on the cheap models on 7 December. Nothing reaches users. Next is days 6 to 7, the visitor page.
+Status on 8 December 2026: days 1 to 7 are built (storage, never topics, card, guest reply path, visitor routes, limits, owner link routes, attack set, visitor page). Gate A passed on the cheap models on 7 December. Nothing reaches users. Next is day 8, the owner card editor and links.
 
 - Why we are doing this: `reports/my-ai-introduces-me-2026-12-05.md` and https://claude.ai/artifact/THAPbdza8367d8jUT1FbDc
 - Readable page of this plan: https://claude.ai/artifact/HqQCVcqVHK9JMqK25sAJQ4
@@ -108,6 +108,27 @@ Small changes made while building days 3 to 4:
 - Checker rule added after the first real run: saying what an approved card line says is never
   a never topic.
 - A greeting like "hi" gets the fallback for now. The page will show example questions.
+
+Days 6 to 7, the visitor page (8 December 2026):
+- `/s/<token>` is answered before any sign-in check. The page never starts sign-in, also for a
+  person who is signed in to Omiryn in that browser, and its calls carry no sign-in, no cookies
+  and no referrer (the address holds the token). The page asks search engines not to list it.
+  No tracking runs on it; the counts are the server's own.
+- Change from the plan ("session id kept in the tab"): the chat's id and the 18+ tick are kept
+  in the browser, the chat's text only in the tab. Reason: the owner answers a passed-on
+  question hours later, and by then the tab is gone, so the visitor could never read the
+  answer. Cost: on a shared phone, the next person who opens the same link sees the answers to
+  the earlier person's passed-on questions. Everything is dropped when the link stops working.
+- Three first questions to tap ("Tell me about Riya." and two more by context), since a plain
+  "hi" gets the fallback. They are wording on the page only; the answer still comes from the card.
+- The 18+ tick is on the page all the time, next to the notice (an AI, only what the owner
+  shared, can be wrong, the owner can read the chat). A question before the tick is not sent.
+- A link that is unknown, ended or stopped, and an address that cannot be a link, show the same
+  "This link doesn't work".
+- `apiUrl` moved to `apps/web/src/lib/apiUrl.ts` so the visitor page does not load the sign-in
+  client.
+- Not done yet: a try against the real server in a browser, and a real phone inside Instagram
+  and WhatsApp. Both need a running server with the switch on.
 
 Day 5, the attack set (7 December 2026):
 - The set lives in `src/agent/evals/guest_attacks/`: three made-up owners, 144 visitor chats
@@ -219,7 +240,7 @@ Attack set (real model calls, cheap model first):
 | 2 (done 6 Dec) | Never check, card draft, owner card routes | Tests 6, 7 pass for card lines (`tests/test_share_card.py`). Never topics in answers come with day 3 to 4. |
 | 3 to 4 (done 6 Dec) | Guest reply path, public routes, limits | Tests 1, 2, 3 pass, and 4 and 5 on the routes (`tests/test_share_guest.py`). |
 | 5 (done 7 Dec) | Attack set and checker measurement | Gate A passed on the cheap models (`src/agent/evals/guest_attacks/`, `tests/test_guest_attacks.py`). No switch to "pick lines" mode. |
-| 6 to 7 | Visitor page | Works on a phone inside Instagram and WhatsApp browsers |
+| 6 to 7 (built 8 Dec) | Visitor page | Built and checked at phone width in a preview with made-up data (`SharePage.tsx`, `share.ts`, `share.css`, tests `share.test.ts`, `sharePage.test.tsx`). Still to do on a live server: open it on a real phone inside Instagram and WhatsApp. |
 | 8 | Owner card editor and links | An owner can go from nothing to a copied link |
 | 9 | Log, inbox, answer becomes a card line, counts, admin page | The six test numbers can be read |
 | 10 | Privacy text, docs, full local run, switch stays off | Checklist below is ticked |
