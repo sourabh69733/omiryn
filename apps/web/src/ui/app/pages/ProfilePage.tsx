@@ -16,10 +16,12 @@ const MAX_CHIPS = 5;
 // The last loaded profile, kept for this tab so Profile opens at once on later visits and refreshes
 // quietly. Cleared on sign-out so the next account never sees it.
 let lastProfile: { data: ProfileResponse; dataRequests: DataRequest[]; intro?: Intro } | null = null;
-if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("omiryn:auth-required", () => { lastProfile = null; });
+// Whether this server has "ask my AI" links switched on; asked once, the row shows only then.
+let lastCardOn = false;
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("omiryn:auth-required", () => { lastProfile = null; lastCardOn = false; });
 
 // Your profile: photos, basics and what Omi has picked up about you, with account actions below.
-export function ProfilePage({ onVibe, onPrivacy, fallbackAvatar, onProfileChange }: { onVibe?: () => void; onPrivacy?: () => void; fallbackAvatar?: string | null; onProfileChange?: (profile: Profile | null) => void }) {
+export function ProfilePage({ onVibe, onPrivacy, onCard, fallbackAvatar, onProfileChange }: { onVibe?: () => void; onPrivacy?: () => void; onCard?: () => void; fallbackAvatar?: string | null; onProfileChange?: (profile: Profile | null) => void }) {
   const [data, setData] = useState<ProfileResponse | null>(lastProfile?.data ?? null);
   const [form, setForm] = useState<Profile>(lastProfile?.data.profile || {});
   const [status, setStatus] = useState("");
@@ -62,6 +64,11 @@ export function ProfilePage({ onVibe, onPrivacy, fallbackAvatar, onProfileChange
       .then((value: Intro) => setIntro(value))
       .catch(() => setIntro({ intro: null, chips: [], ready: false }));
   }, []);
+  const [cardOn, setCardOn] = useState(lastCardOn);
+  useEffect(() => {
+    if (!onCard || lastCardOn) return;
+    apiFetch("/api/me/links").then((response) => { lastCardOn = response.ok; setCardOn(response.ok); }).catch(() => undefined);
+  }, [onCard]);
   // Keep the saved copy's intro current, including after an edit or a rewrite.
   useEffect(() => { if (lastProfile && intro) lastProfile = { ...lastProfile, intro }; }, [intro, data]);
   async function save(event: FormEvent) {
@@ -254,6 +261,7 @@ export function ProfilePage({ onVibe, onPrivacy, fallbackAvatar, onProfileChange
         {form.phone ? <div className="pf-row"><span>Mobile</span><span className="pf-muted">{form.phone}</span></div> : null}
         <ChannelSetting channel="whatsapp" />
         <ChannelSetting channel="telegram" />
+        {onCard && cardOn ? <button type="button" className="pf-row is-action" onClick={onCard}><span>Ask my AI link</span><ChevronRight aria-hidden="true" /></button> : null}
         <button type="button" className="pf-row is-action" onClick={onPrivacy}><span>How Omi uses your data</span><ChevronRight aria-hidden="true" /></button>
         <button type="button" className="pf-row is-action" onClick={() => setPendingDataRequest("export")} disabled={sendingRequest}><span>Export my data</span><ChevronRight aria-hidden="true" /></button>
         <button type="button" className="pf-row is-action" onClick={() => void signOut()}><span>Sign out</span><ChevronRight aria-hidden="true" /></button>
