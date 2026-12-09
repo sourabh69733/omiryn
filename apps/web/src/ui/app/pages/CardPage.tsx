@@ -1,7 +1,9 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
-import { Check, ChevronLeft, Copy, ExternalLink, Pencil, Sparkles } from "lucide-react";
+import { Check, ChevronLeft, Copy, ExternalLink, MessagesSquare, Pencil, Sparkles } from "lucide-react";
 import { apiFetch } from "../../../lib/api";
 import { Notice, StateView } from "../StateView";
+import { CardInbox } from "./CardInbox";
+import { CardLog } from "./CardLog";
 import {
   CARD_CONTEXTS,
   addLine,
@@ -18,12 +20,14 @@ import {
   linkStatus,
   loadCard,
   loadLinks,
+  loadQuestions,
   runningLinks,
   sourceNote,
   stopAllLinks,
   stopLink,
   type CardContext,
   type CardLine,
+  type InboxQuestion,
   type OwnerLink,
   type Result,
 } from "../card";
@@ -31,13 +35,17 @@ import {
 type Note = { at: string; tone: "success" | "error" | "info"; text: string };
 const MAX_LABEL = 60;
 
-// Ask my AI, the owner's side: the card a visitor's AI may answer from, and the links to it.
-// Opened from Profile. Nothing a visitor can read changes here without the owner's own tap.
+// Ask my AI, the owner's side: the card a visitor's AI may answer from, the links to it, what
+// visitors asked, and the questions they passed on. Opened from Profile. Nothing a visitor can
+// read changes here without the owner's own tap.
 export function CardPage({ onProfile }: { onProfile: () => void }) {
   const [view, setView] = useState<"loading" | "ready" | "off" | "error">("loading");
   const [loadError, setLoadError] = useState("");
   const [lines, setLines] = useState<CardLine[]>([]);
   const [links, setLinks] = useState<OwnerLink[]>([]);
+  const [questions, setQuestions] = useState<InboxQuestion[]>([]);
+  // The link whose questions are open.
+  const [logOf, setLogOf] = useState<string | null>(null);
   const [limits, setLimits] = useState({ maxLines: 30, maxChars: 160, maxLive: 10 });
   const [tab, setTab] = useState<CardContext>("work");
   // One thing runs at a time; `busy` names it, and a note shows next to what it was about.
@@ -57,11 +65,13 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
       if (failed.off) setView("off");
       else { setLoadError(failed.message); setView("error"); }
     };
-    void Promise.all([loadCard(apiFetch), loadLinks(apiFetch)]).then(([card, owned]) => {
+    void Promise.all([loadCard(apiFetch), loadLinks(apiFetch), loadQuestions(apiFetch)]).then(([card, owned, passed]) => {
       if (!card.ok) return fail(card);
       if (!owned.ok) return fail(owned);
+      if (!passed.ok) return fail(passed);
       setLines(card.value.lines);
       setLinks(owned.value.links);
+      setQuestions(passed.value);
       setLimits({ maxLines: card.value.maxLines, maxChars: card.value.maxChars, maxLive: owned.value.maxLive });
       setView("ready");
     });
@@ -205,6 +215,12 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
     const key = `link:${link.id}`;
     const status = linkStatus(link, now);
     const address = linkAddress(window.location.origin, link);
+    const showLog = logOf === link.id;
+    const logButton = link.question_count > 0 ? (
+      <button type="button" className="cd-btn is-quiet" aria-expanded={showLog} onClick={() => setLogOf(showLog ? null : link.id)}>
+        <MessagesSquare aria-hidden="true" />{showLog ? "Hide questions" : `Questions (${link.question_count})`}
+      </button>
+    ) : null;
     return (
       <li key={link.id} className={`cd-link ${address ? "" : "is-over"} ${fresh === link.id ? "is-fresh" : ""}`}>
         <div className="cd-link-top">
@@ -228,12 +244,16 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
             ) : (
               <div className="cd-actions">
                 <a className="cd-btn is-quiet" href={link.path} target="_blank" rel="noreferrer"><ExternalLink aria-hidden="true" />See it as a visitor</a>
+                {logButton}
                 <button type="button" className="cd-btn is-quiet" onClick={() => setAsking(key)} disabled={Boolean(busy)}>{busy === key ? "Stopping…" : "Stop"}</button>
               </div>
             )}
           </>
+        ) : logButton ? (
+          <div className="cd-actions">{logButton}</div>
         ) : null}
         {noteAt(key)}
+        {showLog ? <CardLog link={link} /> : null}
       </li>
     );
   };
@@ -244,6 +264,14 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
         <h1>Ask my AI</h1>
         <p>Share a link and people can ask an AI about you. It answers only from the lines on your card. It cannot see your chats or your memories.</p>
       </header>
+
+      <CardInbox
+        questions={questions}
+        onChange={setQuestions}
+        onLine={(line) => setLines((current) => [...current, line])}
+        maxChars={limits.maxChars}
+        fallbackContext={tab}
+      />
 
       <div className="cd-tabs" role="tablist" aria-label="Which card">
         {CARD_CONTEXTS.map((context) => (

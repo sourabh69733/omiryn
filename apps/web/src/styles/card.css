@@ -88,6 +88,24 @@
 .cd-link-detail { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
 .cd-address input { font-family: var(--font-mono); font-size: 12.5px; text-overflow: ellipsis; }
 
+/* Questions passed on to the owner */
+.cd-inbox { border-color: var(--ember); }
+.cd-badge { padding: 3px 9px; border-radius: 999px; background: var(--ember-soft); color: var(--ember-deep); font-size: 11px; font-weight: 700; letter-spacing: 0.02em; }
+.cd-line.is-answered { background: transparent; }
+.cd-source svg { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; color: var(--success); }
+
+/* What visitors asked on one link */
+.cd-log { display: grid; gap: 12px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.cd-chat { display: grid; gap: 8px; min-width: 0; }
+.cd-chat h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink); font-size: 13px; font-weight: 700; }
+.cd-chat h3 span { color: var(--muted); font-family: var(--font-mono); font-size: 11px; font-weight: 500; }
+.cd-chat ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.cd-turn { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.cd-turn.is-flagged { border-color: var(--danger); }
+.cd-turn-q { margin: 0; color: var(--ink); font-size: 14px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.cd-turn-a { margin: 0; padding-left: 10px; border-left: 2px solid var(--line-strong); color: var(--ink-2); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.cd-turn-note { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+
 @media (max-width: 480px) {
   .cd { padding: 16px 12px 40px; }
   .cd-panel { padding: 14px; }
