@@ -1,4 +1,5 @@
-"""Owner routes for "ask my AI" links: the card a guest agent may answer from, and the links.
+"""Owner routes for "ask my AI" links: the card a guest agent may answer from, the links, what
+visitors asked, and the questions they passed on.
 
 Everything here is for the signed-in owner. The whole feature sits behind SHARE_LINKS_ENABLED,
 which is off unless set to true; while it is off these routes do not exist (404).
@@ -26,12 +27,19 @@ from agent.guest.card import (
 from agent.guest.never import NeverCheckFailed, refusal_text
 from security.auth import CurrentUser, require_user
 from storage import (
+    answer_share_question,
     approved_card_lines,
+    count_open_share_questions,
     create_share_link,
+    dismiss_share_question,
+    flag_share_turn,
     list_card_lines,
     list_share_links,
+    list_share_questions,
+    list_share_sessions,
     revoke_all_share_links,
     revoke_share_link,
+    save_public_event,
 )
 
 from ..usage_limits import CARD_DRAFT_LIMIT, CARD_LINE_LIMIT, enforce_user_action_limit
@@ -42,6 +50,12 @@ Context = Literal["work", "personal"]
 # Links an owner may have running at once.
 MAX_LIVE_LINKS = 10
 MAX_LABEL_CHARS = 60
+# The owner's own answer to a passed-on question.
+MAX_OWNER_ANSWER_CHARS = 500
+# Counted with no text, per link, for the admin page.
+SHARE_FLAGGED_EVENT = "server.share_flagged"
+SHARE_UNFLAGGED_EVENT = "server.share_unflagged"
+SHARE_OWNER_ANSWERED_EVENT = "server.share_owner_answered"
 
 
 def share_links_enabled() -> bool:
@@ -64,12 +78,26 @@ class DraftRequest(BaseModel):
 class NewLine(BaseModel):
     context: Context
     text: str = Field(min_length=1, max_length=MAX_LINE_CHARS)
+    # Set when the line is written from the owner's answer to this passed-on question.
+    question_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class NewLink(BaseModel):
     context: Context
     # The owner's own name for the link ("Topmate bio"); visitors never see it.
     label: str = Field(min_length=1, max_length=MAX_LABEL_CHARS)
+
+
+class AnswerFlag(BaseModel):
+    link_id: str = Field(min_length=1, max_length=64)
+    session_id: str = Field(min_length=1, max_length=64)
+    # Which question of that chat, counted from 0.
+    turn: int = Field(ge=0, le=10_000)
+    flagged: bool = True
+
+
+class OwnerAnswer(BaseModel):
+    answer: str = Field(min_length=1, max_length=MAX_OWNER_ANSWER_CHARS)
 
 
 class LineChange(BaseModel):
@@ -109,9 +137,14 @@ async def draft_card_lines_route(payload: DraftRequest, user: CurrentUser = Depe
 async def add_line(payload: NewLine, user: CurrentUser = Depends(require_user)) -> dict[str, object]:
     """A line in the owner's own words. It is live at once, unless it touches a never topic."""
     owner = _owner(user)
+    if payload.question_id is not None:
+        if not any(question["id"] == payload.question_id for question in list_share_questions(owner.id, "answered")):
+            raise HTTPException(status_code=404, detail="Question not found.")
+        if any(line["source_kind"] == "answer" and line["source_id"] == payload.question_id for line in list_card_lines(owner.id)):
+            raise HTTPException(status_code=409, detail="This answer is already on your card.")
     enforce_user_action_limit(owner.id, CARD_LINE_LIMIT)
     try:
-        line = await add_owner_line(owner.id, payload.context, payload.text)
+        line = await add_owner_line(owner.id, payload.context, payload.text, from_question=payload.question_id)
     except LineRefused as error:
         raise HTTPException(status_code=422, detail=refusal_text(error.topics)) from error
     except CardFull as error:
@@ -147,7 +180,12 @@ async def change_line_route(line_id: str, payload: LineChange, user: CurrentUser
 @router.get("/api/me/links")
 async def get_links(user: CurrentUser = Depends(require_user)) -> dict[str, object]:
     """The owner's links, newest first. A running link carries its path so it can be copied again."""
-    return {"links": [_link_payload(link) for link in list_share_links(_owner(user).id)], "max_live": MAX_LIVE_LINKS}
+    owner = _owner(user)
+    return {
+        "links": [_link_payload(link) for link in list_share_links(owner.id)],
+        "max_live": MAX_LIVE_LINKS,
+        "open_questions": count_open_share_questions(owner.id),
+    }
 
 
 @router.post("/api/me/links", status_code=201)
@@ -174,6 +212,109 @@ async def stop_link(link_id: str, user: CurrentUser = Depends(require_user)) -> 
 async def stop_all_links(user: CurrentUser = Depends(require_user)) -> dict[str, object]:
     """Stop every link the owner has."""
     return {"stopped": revoke_all_share_links(_owner(user).id)}
+
+
+@router.get("/api/me/links/{link_id}/sessions")
+async def link_log(link_id: str, user: CurrentUser = Depends(require_user)) -> dict[str, object]:
+    """What visitors asked on one link and what they were told, newest chat first."""
+    owner = _owner(user)
+    if not any(link["id"] == link_id for link in list_share_links(owner.id)):
+        raise HTTPException(status_code=404, detail="Link not found.")
+    passed = {
+        (question["session_id"], question["question"]): question["status"]
+        for question in list_share_questions(owner.id)
+        if question["link_id"] == link_id
+    }
+    chats = []
+    for chat in list_share_sessions(owner.id, link_id):
+        turns = [
+            {
+                "n": index,
+                "question": turn.get("question"),
+                "answer": turn.get("answer"),
+                "answered": turn.get("outcome") == "answered",
+                # Why the card did not answer. The visitor never sees this.
+                "reason": turn.get("reason"),
+                "at": turn.get("at"),
+                "flagged": bool(turn.get("flagged")),
+                # open, answered or dismissed when the visitor passed this question on.
+                "passed_on": passed.get((chat["id"], turn.get("question"))),
+            }
+            for index, turn in enumerate(chat["turns"])
+        ]
+        if turns:
+            chats.append({"id": chat["id"], "started_at": chat["created_at"], "last_at": chat["updated_at"], "turns": turns})
+    return {"sessions": chats}
+
+
+@router.post("/api/me/share-answers/flag")
+async def flag_answer(payload: AnswerFlag, user: CurrentUser = Depends(require_user)) -> dict[str, object]:
+    """The owner marks an answer a visitor got as wrong, or takes the mark back."""
+    owner = _owner(user)
+    try:
+        found = flag_share_turn(owner.id, payload.link_id, payload.session_id, payload.turn, payload.flagged)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail="Only an answer can be marked as wrong.") from error
+    if found is None:
+        raise HTTPException(status_code=404, detail="Answer not found.")
+    turn, changed = found
+    if changed:
+        _count(SHARE_FLAGGED_EVENT if payload.flagged else SHARE_UNFLAGGED_EVENT, payload.link_id)
+    return {"flagged": bool(turn.get("flagged"))}
+
+
+@router.get("/api/me/questions")
+async def get_questions(
+    status: Literal["open", "answered", "dismissed"] | None = None, user: CurrentUser = Depends(require_user)
+) -> dict[str, object]:
+    """Questions visitors passed on to the owner, newest first."""
+    owner = _owner(user)
+    return {"questions": _question_payloads(owner.id, list_share_questions(owner.id, status))}
+
+
+@router.post("/api/me/questions/{question_id}/answer")
+async def answer_question_route(question_id: str, payload: OwnerAnswer, user: CurrentUser = Depends(require_user)) -> dict[str, object]:
+    """The owner answers a passed-on question in their own words. That visitor can read it on the
+    link. It goes to no model and is on no card unless the owner adds it."""
+    owner = _owner(user)
+    answer = " ".join(payload.answer.split())
+    if not answer:
+        raise HTTPException(status_code=422, detail="Write an answer first.")
+    question = answer_share_question(owner.id, question_id, answer)
+    if question is None:
+        raise HTTPException(status_code=404, detail="This question is not open any more.")
+    _count(SHARE_OWNER_ANSWERED_EVENT, question["link_id"])
+    return {"question": _question_payloads(owner.id, [question])[0]}
+
+
+@router.post("/api/me/questions/{question_id}/dismiss")
+async def dismiss_question_route(question_id: str, user: CurrentUser = Depends(require_user)) -> dict[str, object]:
+    """Drop a passed-on question without answering. The visitor is told nothing."""
+    if not dismiss_share_question(_owner(user).id, question_id):
+        raise HTTPException(status_code=404, detail="This question is not open any more.")
+    return {"dismissed": True}
+
+
+def _question_payloads(user_id: str, questions: list[dict[str, object]]) -> list[dict[str, object]]:
+    links = {link["id"]: link for link in list_share_links(user_id)}
+    on_card = {line["source_id"]: line["id"] for line in list_card_lines(user_id) if line["source_kind"] == "answer"}
+    return [
+        {
+            **{key: value for key, value in question.items() if key != "session_id"},
+            "link_label": links.get(question["link_id"], {}).get("label"),
+            "context": links.get(question["link_id"], {}).get("context"),
+            # The card line written from this answer, if the owner added one.
+            "card_line_id": on_card.get(question["id"]),
+        }
+        for question in questions
+    ]
+
+
+def _count(event_name: str, link_id: object) -> None:
+    try:
+        save_public_event({"event_name": event_name, "path": "/s", "metadata": {"link_id": link_id}})
+    except Exception as error:  # a lost count must not undo what the owner did
+        logger.warning("share.owner.count_failed error=%s", type(error).__name__)
 
 
 def _link_payload(link: dict[str, object]) -> dict[str, object]:
