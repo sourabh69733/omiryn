@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   askQuestion,
+  countGetOwn,
   dropChat,
   heldChat,
   holdChat,
@@ -72,6 +73,16 @@ test("a visitor's calls carry no sign-in, no cookies and no referrer", async () 
   }
   assert.deepEqual(JSON.parse(String(sent[1].init.body)), { question: "What does she do?", session: null, adult: true });
   assert.deepEqual(JSON.parse(String(sent[2].init.body)), { session: "s1", question: "What is her salary?", name: "Kabir" });
+});
+
+test("a tap on get your own is counted with no sign-in, and a failure is swallowed", async () => {
+  const { sent, fetcher } = fake(204, {});
+  countGetOwn(TOKEN, fetcher);
+  await Promise.resolve();
+
+  assert.deepEqual([sent[0].url, sent[0].init.method, sent[0].init.keepalive, sent[0].init.credentials, sent[0].init.referrerPolicy], [`/api/public/s/${TOKEN}/get-own`, "POST", true, "omit", "no-referrer"]);
+  assert.equal(sent[0].init.body, undefined);
+  assert.doesNotThrow(() => countGetOwn(TOKEN, async () => { throw new Error("offline"); }));
 });
 
 test("opening a link: what the page shows, and a dead link is told apart from a failure", async () => {

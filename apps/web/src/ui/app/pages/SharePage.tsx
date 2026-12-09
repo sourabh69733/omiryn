@@ -7,6 +7,7 @@ import { ArrowUp, Check, Send } from "lucide-react";
 import { OmirynLogo } from "../../brand/OmirynLogo";
 import {
   askQuestion,
+  countGetOwn,
   dropChat,
   heldChat,
   holdChat,
@@ -211,7 +212,7 @@ export function SharePage({ token }: Props) {
   const left = page.link.maxQuestionChars - draft.length;
 
   return (
-    <Frame>
+    <Frame onGetOwn={() => { if (token) countGetOwn(token); }}>
       <header className="sp-head">
         <span className="sp-badge">AI</span>
         <h1>Ask about <em>{name}</em></h1>
@@ -292,14 +293,14 @@ export function SharePage({ token }: Props) {
   );
 }
 
-function Frame({ children }: { children: ReactNode }) {
+function Frame({ children, onGetOwn }: { children: ReactNode; onGetOwn?: () => void }) {
   return (
     <main className="sp-page">
       <div className="sp-col">
         {children}
         <footer className="sp-foot">
           <OmirynLogo />
-          <p>Want an AI that can answer for you? <a href="/" referrerPolicy="no-referrer">Get your own</a></p>
+          <p>Want an AI that can answer for you? <a href="/" referrerPolicy="no-referrer" onClick={onGetOwn}>Get your own</a></p>
         </footer>
       </div>
     </main>

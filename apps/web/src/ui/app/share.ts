@@ -123,6 +123,12 @@ export async function passOnQuestion(token: string, session: string, question: s
   }
 }
 
+/** Count a tap on "Get your own". The server keeps a count for the link, nothing else. */
+export function countGetOwn(token: string, fetcher: Fetch = fetch): void {
+  // keepalive: the tap leaves this page, and the count should still arrive.
+  void call(fetcher, token, "/get-own", { method: "POST", keepalive: true }).catch(() => undefined);
+}
+
 /** The owner's answers to questions this chat passed on. Empty when there are none or it fails. */
 export async function ownerReplies(token: string, session: string, fetcher: Fetch = fetch): Promise<ShareReply[]> {
   try {
