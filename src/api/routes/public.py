@@ -58,8 +58,10 @@ def _with_request_metadata(metadata: dict[str, object], request: Request) -> dic
     }
 
 
-def _check_public_rate_limit(request: Request, scope: str, limit: int) -> None:
-    client_host = request.client.host if request.client else "unknown"
+def _check_public_rate_limit(request: Request, scope: str, limit: int, *, client: str | None = None) -> None:
+    """`client` names the caller when the route has a better handle than the peer address, which
+    behind a proxy is the proxy for everyone."""
+    client_host = client or (request.client.host if request.client else "unknown")
     key = (scope, client_host)
     now = time.monotonic()
     bucket = _public_rate_buckets[key]

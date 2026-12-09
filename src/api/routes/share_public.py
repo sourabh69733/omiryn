@@ -32,6 +32,7 @@ router = APIRouter()
 
 SHARE_OPENED_EVENT = f"{SERVER_EVENT_PREFIX}share_opened"
 SHARE_PASSED_ON_EVENT = f"{SERVER_EVENT_PREFIX}share_passed_on"
+SHARE_GET_OWN_EVENT = f"{SERVER_EVENT_PREFIX}share_get_own"
 # Requests a minute from one address, across these routes. The question limits are separate.
 REQUESTS_PER_MINUTE = 60
 # Questions one visitor chat may pass on to the owner.
@@ -107,8 +108,16 @@ async def replies(token: str, session: str, request: Request) -> dict[str, objec
     return {"replies": share_replies_for_session(_session(session, link)["id"], link["id"])}
 
 
+@router.post("/api/public/s/{token}/get-own", status_code=204)
+async def get_own(token: str, request: Request) -> None:
+    """The visitor tapped "Get your own". A count only: no text, no address."""
+    _count(SHARE_GET_OWN_EVENT, _link(token, request), request)
+
+
 def _link(token: str, request: Request) -> dict[str, object]:
-    _check_public_rate_limit(request, "share", REQUESTS_PER_MINUTE)
+    # Per visitor, by the same keyed mark the question limits use: behind a proxy the peer
+    # address is the proxy's, and one bucket would be shared by every visitor.
+    _check_public_rate_limit(request, "share", REQUESTS_PER_MINUTE, client=_mark(request))
     link = find_share_link(token) if share_links_enabled() else None
     if link is None:
         raise HTTPException(status_code=404, detail="Not found.")
