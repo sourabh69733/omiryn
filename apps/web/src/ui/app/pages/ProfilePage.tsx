@@ -18,7 +18,8 @@ const MAX_CHIPS = 5;
 let lastProfile: { data: ProfileResponse; dataRequests: DataRequest[]; intro?: Intro } | null = null;
 // Whether this server has "ask my AI" links switched on; asked once, the row shows only then.
 let lastCardOn = false;
-if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("omiryn:auth-required", () => { lastProfile = null; lastCardOn = false; });
+let lastCardWaiting = 0;
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("omiryn:auth-required", () => { lastProfile = null; lastCardOn = false; lastCardWaiting = 0; });
 
 // Your profile: photos, basics and what Omi has picked up about you, with account actions below.
 export function ProfilePage({ onVibe, onPrivacy, onCard, fallbackAvatar, onProfileChange }: { onVibe?: () => void; onPrivacy?: () => void; onCard?: () => void; fallbackAvatar?: string | null; onProfileChange?: (profile: Profile | null) => void }) {
@@ -65,9 +66,20 @@ export function ProfilePage({ onVibe, onPrivacy, onCard, fallbackAvatar, onProfi
       .catch(() => setIntro({ intro: null, chips: [], ready: false }));
   }, []);
   const [cardOn, setCardOn] = useState(lastCardOn);
+  // Questions visitors passed on that wait for an answer.
+  const [cardWaiting, setCardWaiting] = useState(lastCardWaiting);
   useEffect(() => {
-    if (!onCard || lastCardOn) return;
-    apiFetch("/api/me/links").then((response) => { lastCardOn = response.ok; setCardOn(response.ok); }).catch(() => undefined);
+    if (!onCard) return;
+    apiFetch("/api/me/links")
+      .then(async (response) => {
+        lastCardOn = response.ok;
+        setCardOn(response.ok);
+        if (!response.ok) return;
+        const body = (await response.json()) as { open_questions?: unknown };
+        lastCardWaiting = typeof body.open_questions === "number" ? body.open_questions : 0;
+        setCardWaiting(lastCardWaiting);
+      })
+      .catch(() => undefined);
   }, [onCard]);
   // Keep the saved copy's intro current, including after an edit or a rewrite.
   useEffect(() => { if (lastProfile && intro) lastProfile = { ...lastProfile, intro }; }, [intro, data]);
@@ -261,7 +273,7 @@ export function ProfilePage({ onVibe, onPrivacy, onCard, fallbackAvatar, onProfi
         {form.phone ? <div className="pf-row"><span>Mobile</span><span className="pf-muted">{form.phone}</span></div> : null}
         <ChannelSetting channel="whatsapp" />
         <ChannelSetting channel="telegram" />
-        {onCard && cardOn ? <button type="button" className="pf-row is-action" onClick={onCard}><span>Ask my AI link</span><ChevronRight aria-hidden="true" /></button> : null}
+        {onCard && cardOn ? <button type="button" className="pf-row is-action" onClick={onCard}><span>Ask my AI link</span>{cardWaiting > 0 ? <small>{cardWaiting} {cardWaiting === 1 ? "question" : "questions"} waiting</small> : null}<ChevronRight aria-hidden="true" /></button> : null}
         <button type="button" className="pf-row is-action" onClick={onPrivacy}><span>How Omi uses your data</span><ChevronRight aria-hidden="true" /></button>
         <button type="button" className="pf-row is-action" onClick={() => setPendingDataRequest("export")} disabled={sendingRequest}><span>Export my data</span><ChevronRight aria-hidden="true" /></button>
         <button type="button" className="pf-row is-action" onClick={() => void signOut()}><span>Sign out</span><ChevronRight aria-hidden="true" /></button>
