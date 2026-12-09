@@ -1,6 +1,7 @@
 // The owner side of an "ask my AI" link: the card (the only lines a visitor's AI may answer
-// from) and the links. A line Omi drafted is not on the card until the owner approves it; a
-// line the owner writes is on it at once. The server checks every line for never topics.
+// from), the links, what visitors asked, and the questions they passed on. A line Omi drafted
+// is not on the card until the owner approves it; a line the owner writes is on it at once.
+// The server checks every line for never topics.
 import { apiErrorMessage } from "../../lib/apiError";
 
 export type CardContext = "work" | "personal";
@@ -27,8 +28,40 @@ export type OwnerLink = {
   path: string | null;
 };
 
+/** One question of a visitor chat and what the visitor was told. */
+export type LogTurn = {
+  /** Its place in the chat, from 0. */
+  n: number;
+  question: string;
+  answer: string;
+  /** False: the card did not answer and the visitor got the fixed line. */
+  answered: boolean;
+  reason: string | null;
+  at: string | null;
+  /** The owner marked this answer as wrong. */
+  flagged: boolean;
+  passed_on: "open" | "answered" | "dismissed" | null;
+};
+export type LogChat = { id: string; started_at: string | null; last_at: string | null; turns: LogTurn[] };
+
+/** A question a visitor passed on to the owner. */
+export type InboxQuestion = {
+  id: string;
+  link_id: string;
+  link_label: string | null;
+  context: CardContext | null;
+  question: string;
+  visitor_name: string | null;
+  status: "open" | "answered" | "dismissed";
+  answer: string | null;
+  created_at: string | null;
+  /** The card line written from this answer, if the owner added one. */
+  card_line_id: string | null;
+};
+export const MAX_ANSWER = 500;
+
 export type Card = { lines: CardLine[]; maxLines: number; maxChars: number };
-export type Links = { links: OwnerLink[]; maxLive: number };
+export type Links = { links: OwnerLink[]; maxLive: number; openQuestions: number };
 export type Drafted = { added: number; reason: string | null; lines: CardLine[] };
 
 /** `off`: the feature is not switched on for this server. */
@@ -66,9 +99,11 @@ export function linkBlock(lines: CardLine[], context: CardContext, links: OwnerL
   return null;
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 /** The owner's own name for a link when they typed none: "Work link, 8 Dec". */
 export function defaultLabel(context: CardContext, now: Date): string {
-  return `${contextLabel(context)} link, ${now.getDate()} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][now.getMonth()]}`;
+  return `${contextLabel(context)} link, ${now.getDate()} ${MONTHS[now.getMonth()]}`;
 }
 
 export const linkAddress = (origin: string, link: Pick<OwnerLink, "path">) => (link.path ? `${origin.replace(/\/+$/, "")}${link.path}` : null);
@@ -92,6 +127,57 @@ export function linkStatus(link: OwnerLink, now: Date): { label: string; detail:
   return { label: "Running", detail: [asked, endsIn(link.expires_at, now)].filter(Boolean).join(", "), running: true };
 }
 
+// ---- What visitors asked ----
+
+/** "just now", "5 min ago", "3 hours ago", "2 days ago", then the day. */
+export function agoText(iso: string | null, now: Date): string {
+  const then = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(then)) return "";
+  const minutes = Math.floor((now.getTime() - then) / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"} ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} ${days === 1 ? "day" : "days"} ago`;
+  const date = new Date(then);
+  return `${date.getDate()} ${MONTHS[date.getMonth()]}`;
+}
+
+/** Why the card did not answer, said plainly to the owner. The visitor never sees a reason. */
+export function unansweredNote(turn: Pick<LogTurn, "reason">): string {
+  if (["not_known", "no_card_line", "not_on_card", "empty_card"].includes(turn.reason ?? "")) return "Not answered: your card does not cover this.";
+  if (turn.reason === "never_topic") return "Not answered: it touches a topic a card cannot hold.";
+  return "Not answered: the AI was not sure enough.";
+}
+
+export function passedOnNote(turn: Pick<LogTurn, "passed_on">): string | null {
+  if (turn.passed_on === "open") return "Passed on to you. It is waiting above.";
+  if (turn.passed_on === "answered") return "Passed on to you. You answered it.";
+  if (turn.passed_on === "dismissed") return "Passed on to you. You dropped it.";
+  return null;
+}
+
+/** One line about a chat: "3 questions, 2 hours ago". */
+export function chatSummary(chat: LogChat, now: Date): string {
+  const count = `${chat.turns.length} ${chat.turns.length === 1 ? "question" : "questions"}`;
+  return [count, agoText(chat.last_at, now)].filter(Boolean).join(", ");
+}
+
+/** Waiting questions first as they came, then the ones already answered. Dropped ones are not shown. */
+export function inboxOf(questions: InboxQuestion[]) {
+  return { open: questions.filter((question) => question.status === "open"), answered: questions.filter((question) => question.status === "answered") };
+}
+
+/** "Asha asked on Instagram bio" or "A visitor asked on Instagram bio". */
+export function askedBy(question: Pick<InboxQuestion, "visitor_name" | "link_label">): string {
+  const who = question.visitor_name?.trim() || "A visitor";
+  return question.link_label ? `${who} asked on ${question.link_label}` : `${who} asked`;
+}
+
+/** An answer as the start of a card line: one line, cut to what a card line may hold. */
+export const lineFromAnswer = (answer: string, maxChars: number) => answer.split(/\s+/).filter(Boolean).join(" ").slice(0, maxChars).trim();
+
 // ---- Calls. The page passes its signed-in fetch; tests pass a made-up one. ----
 
 export type Call = (input: string, init?: RequestInit) => Promise<Response>;
@@ -114,7 +200,7 @@ export const loadCard = (call: Call) =>
   send<Card>(call, "/api/me/card", undefined, "Could not load your card.", (body) => ({ lines: list<CardLine>(body.lines), maxLines: count(body.max_lines, 30), maxChars: count(body.max_chars, 160) }));
 
 export const loadLinks = (call: Call) =>
-  send<Links>(call, "/api/me/links", undefined, "Could not load your links.", (body) => ({ links: list<OwnerLink>(body.links), maxLive: count(body.max_live, 10) }));
+  send<Links>(call, "/api/me/links", undefined, "Could not load your links.", (body) => ({ links: list<OwnerLink>(body.links), maxLive: count(body.max_live, 10), openQuestions: count(body.open_questions, 0) }));
 
 /** Omi drafts lines for one card. `lines` is that card afterwards. */
 export const draftLines = (call: Call, context: CardContext) =>
@@ -124,8 +210,9 @@ export const draftLines = (call: Call, context: CardContext) =>
     lines: list<CardLine>(body.lines),
   }));
 
-export const addLine = (call: Call, context: CardContext, text: string) =>
-  send<CardLine>(call, "/api/me/card/lines", json("POST", { context, text }), "Could not add this line.", (body) => body.line as CardLine);
+/** `questionId`: the line is written from the owner's answer to that passed-on question. */
+export const addLine = (call: Call, context: CardContext, text: string, questionId?: string) =>
+  send<CardLine>(call, "/api/me/card/lines", json("POST", questionId ? { context, text, question_id: questionId } : { context, text }), "Could not add this line.", (body) => body.line as CardLine);
 
 export const changeLine = (call: Call, id: string, change: { text?: string; status?: "approved" | "removed" }) =>
   send<CardLine>(call, `/api/me/card/lines/${encodeURIComponent(id)}`, json("PATCH", change), "Could not change this line.", (body) => body.line as CardLine);
@@ -137,6 +224,23 @@ export const stopLink = (call: Call, id: string) =>
   send<true>(call, `/api/me/links/${encodeURIComponent(id)}`, json("DELETE"), "Could not stop this link.", () => true);
 
 export const stopAllLinks = (call: Call) => send<true>(call, "/api/me/links", json("DELETE"), "Could not stop your links.", () => true);
+
+/** What visitors asked on one link and what they were told, newest chat first. */
+export const loadLog = (call: Call, linkId: string) =>
+  send<LogChat[]>(call, `/api/me/links/${encodeURIComponent(linkId)}/sessions`, undefined, "Could not load the questions.", (body) => list<LogChat>(body.sessions));
+
+/** Mark an answer as wrong, or take the mark back. Gives back how it now stands. */
+export const flagAnswer = (call: Call, linkId: string, chatId: string, turn: number, flagged: boolean) =>
+  send<boolean>(call, "/api/me/share-answers/flag", json("POST", { link_id: linkId, session_id: chatId, turn, flagged }), "Could not save that.", (body) => body.flagged === true);
+
+export const loadQuestions = (call: Call) =>
+  send<InboxQuestion[]>(call, "/api/me/questions", undefined, "Could not load the questions passed on to you.", (body) => list<InboxQuestion>(body.questions));
+
+export const answerQuestion = (call: Call, id: string, answer: string) =>
+  send<InboxQuestion>(call, `/api/me/questions/${encodeURIComponent(id)}/answer`, json("POST", { answer }), "Could not send your answer.", (body) => body.question as InboxQuestion);
+
+export const dismissQuestion = (call: Call, id: string) =>
+  send<true>(call, `/api/me/questions/${encodeURIComponent(id)}/dismiss`, json("POST"), "Could not drop this question.", () => true);
 
 /** True when the address reached the clipboard. On false the page leaves it selected to copy by hand. */
 export async function copyText(text: string): Promise<boolean> {

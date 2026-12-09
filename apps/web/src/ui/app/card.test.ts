@@ -2,23 +2,38 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   addLine,
+  agoText,
+  answerQuestion,
+  askedBy,
   changeLine,
+  chatSummary,
   createLink,
   defaultLabel,
+  dismissQuestion,
   draftLines,
   draftNote,
+  flagAnswer,
+  inboxOf,
+  lineFromAnswer,
   linesOf,
   linkAddress,
   linkBlock,
   linkStatus,
   loadCard,
   loadLinks,
+  loadLog,
+  loadQuestions,
+  passedOnNote,
   runningLinks,
   sourceNote,
   stopAllLinks,
   stopLink,
+  unansweredNote,
   type Call,
   type CardLine,
+  type InboxQuestion,
+  type LogChat,
+  type LogTurn,
   type OwnerLink,
 } from "./card";
 
@@ -35,6 +50,20 @@ const link = (id: string, over: Partial<OwnerLink> = {}): OwnerLink => ({
   ...over,
 });
 const NOW = new Date("2026-12-08T06:00:00Z");
+const turn = (n: number, over: Partial<LogTurn> = {}): LogTurn => ({ n, question: `Question ${n}`, answer: `Answer ${n}`, answered: true, reason: null, at: "2026-12-08T05:00:00+00:00", flagged: false, passed_on: null, ...over });
+const passed = (id: string, over: Partial<InboxQuestion> = {}): InboxQuestion => ({
+  id,
+  link_id: "1",
+  link_label: "Instagram bio",
+  context: "work",
+  question: `Question ${id}`,
+  visitor_name: null,
+  status: "open",
+  answer: null,
+  created_at: "2026-12-08T03:00:00+00:00",
+  card_line_id: null,
+  ...over,
+});
 
 type Sent = { path: string; init?: RequestInit };
 
@@ -103,8 +132,11 @@ test("a link says where it stands", () => {
 test("the card and the links load with their limits", async () => {
   const card = await loadCard(fake(200, { lines: [line("a")], max_lines: 30, max_chars: 160 }).call);
   assert.deepEqual(card, { ok: true, value: { lines: [line("a")], maxLines: 30, maxChars: 160 } });
-  const owned = await loadLinks(fake(200, { links: [link("1")], max_live: 10 }).call);
+  const owned = await loadLinks(fake(200, { links: [link("1")], max_live: 10, open_questions: 2 }).call);
   assert.equal(owned.ok && owned.value.maxLive, 10);
+  assert.equal(owned.ok && owned.value.openQuestions, 2);
+  const older = await loadLinks(fake(200, { links: [], max_live: 10 }).call);
+  assert.equal(older.ok && older.value.openQuestions, 0);
 });
 
 test("a server with the feature off is told apart from a failure", async () => {
@@ -150,4 +182,74 @@ test("each change sends the right call", async () => {
 test("a line the card cannot hold comes back with the server's own words", async () => {
   const refused = await addLine(fake(422, { detail: "This line touches health. A card cannot hold that." }).call, "work", "x");
   assert.deepEqual(refused, { ok: false, message: "This line touches health. A card cannot hold that.", off: false });
+});
+
+test("times read as how long ago, then as the day", () => {
+  const at = (iso: string) => agoText(iso, NOW);
+  assert.deepEqual(
+    [at("2026-12-08T05:59:40Z"), at("2026-12-08T05:35:00Z"), at("2026-12-08T05:00:00Z"), at("2026-12-08T01:00:00Z"), at("2026-12-07T05:00:00Z"), at("2026-12-05T05:00:00Z")],
+    ["just now", "25 min ago", "1 hour ago", "5 hours ago", "1 day ago", "3 days ago"],
+  );
+  assert.equal(agoText("2026-11-20T05:00:00Z", NOW), `${new Date("2026-11-20T05:00:00Z").getDate()} Nov`);
+  assert.equal(agoText(null, NOW), "");
+  assert.equal(agoText("not a date", NOW), "");
+});
+
+test("the log says in plain words why the card did not answer, and what became of a passed-on question", () => {
+  for (const reason of ["not_known", "no_card_line", "not_on_card", "empty_card"]) assert.equal(unansweredNote({ reason }), "Not answered: your card does not cover this.");
+  assert.equal(unansweredNote({ reason: "never_topic" }), "Not answered: it touches a topic a card cannot hold.");
+  for (const reason of ["check_failed", "draft_failed", "something_new", null]) assert.equal(unansweredNote({ reason }), "Not answered: the AI was not sure enough.");
+  assert.equal(passedOnNote({ passed_on: null }), null);
+  assert.match(passedOnNote({ passed_on: "open" }) ?? "", /waiting/);
+  assert.match(passedOnNote({ passed_on: "answered" }) ?? "", /You answered it/);
+  assert.match(passedOnNote({ passed_on: "dismissed" }) ?? "", /dropped/);
+  const chat: LogChat = { id: "c", started_at: null, last_at: "2026-12-08T04:00:00+00:00", turns: [turn(0), turn(1)] };
+  assert.equal(chatSummary(chat, NOW), "2 questions, 2 hours ago");
+  assert.equal(chatSummary({ ...chat, last_at: null, turns: [turn(0)] }, NOW), "1 question");
+});
+
+test("the inbox shows what waits and what was answered, never what was dropped", () => {
+  const inbox = inboxOf([passed("a"), passed("b", { status: "answered", answer: "Yes." }), passed("c", { status: "dismissed" })]);
+  assert.deepEqual([inbox.open.map((item) => item.id), inbox.answered.map((item) => item.id)], [["a"], ["b"]]);
+  assert.equal(askedBy(passed("a", { visitor_name: " Asha " })), "Asha asked on Instagram bio");
+  assert.equal(askedBy(passed("a")), "A visitor asked on Instagram bio");
+  assert.equal(askedBy(passed("a", { link_label: null })), "A visitor asked");
+});
+
+test("an answer starts a card line as one line, cut to what a line may hold", () => {
+  assert.equal(lineFromAnswer("  Happy to talk\n pay   on a call. ", 160), "Happy to talk pay on a call.");
+  assert.equal(lineFromAnswer("word ".repeat(80), 20).length <= 20, true);
+  assert.equal(lineFromAnswer("", 160), "");
+});
+
+test("the log and the inbox send the right calls", async () => {
+  const log = fake(200, { sessions: [{ id: "c", started_at: null, last_at: null, turns: [turn(0)] }] });
+  const loaded = await loadLog(log.call, "link/1");
+  assert.equal(loaded.ok && loaded.value[0].turns[0].question, "Question 0");
+  assert.equal(log.sent[0].path, "/api/me/links/link%2F1/sessions");
+
+  const flag = fake(200, { flagged: true });
+  const marked = await flagAnswer(flag.call, "1", "c", 2, true);
+  assert.deepEqual(marked, { ok: true, value: true });
+  assert.deepEqual([flag.sent[0].path, flag.sent[0].init?.body], ["/api/me/share-answers/flag", JSON.stringify({ link_id: "1", session_id: "c", turn: 2, flagged: true })]);
+  const refused = await flagAnswer(fake(422, { detail: "Only an answer can be marked as wrong." }).call, "1", "c", 1, true);
+  assert.deepEqual(refused, { ok: false, message: "Only an answer can be marked as wrong.", off: false });
+
+  const inbox = await loadQuestions(fake(200, { questions: [passed("a")] }).call);
+  assert.equal(inbox.ok && inbox.value.length, 1);
+
+  const answer = fake(200, { question: passed("a", { status: "answered", answer: "Ask me on a call." }) });
+  const answered = await answerQuestion(answer.call, "a/b", "Ask me on a call.");
+  assert.equal(answered.ok && answered.value.status, "answered");
+  assert.deepEqual([answer.sent[0].path, answer.sent[0].init?.method, answer.sent[0].init?.body], ["/api/me/questions/a%2Fb/answer", "POST", JSON.stringify({ answer: "Ask me on a call." })]);
+  const gone = await answerQuestion(fake(404, { detail: "This question is not open any more." }).call, "a", "Late.");
+  assert.equal(!gone.ok && gone.message, "This question is not open any more.");
+
+  const drop = fake(200, { dismissed: true });
+  await dismissQuestion(drop.call, "a");
+  assert.deepEqual([drop.sent[0].path, drop.sent[0].init?.method, drop.sent[0].init?.body], ["/api/me/questions/a/dismiss", "POST", undefined]);
+
+  const fromAnswer = fake(201, { line: line("z", { source_kind: "answer" }) });
+  await addLine(fromAnswer.call, "work", "Happy to talk pay on a call.", "a");
+  assert.equal(fromAnswer.sent[0].init?.body, JSON.stringify({ context: "work", text: "Happy to talk pay on a call.", question_id: "a" }));
 });
