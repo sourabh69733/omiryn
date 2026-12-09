@@ -12,6 +12,7 @@ import * as requests from "./pages/requests.js";
 import * as pools from "./pages/pools.js";
 import * as reports from "./pages/reports.js";
 import * as reads from "./pages/reads.js";
+import * as links from "./pages/links.js";
 
 const ROUTES = [
   { name: "dashboard", path: /^\/$/, page: dashboard, title: "Dashboard", subtitle: "How Omiryn is doing today and this week." },
@@ -22,6 +23,7 @@ const ROUTES = [
   { name: "system", path: /^\/system\/?$/, page: system, title: "System", subtitle: "Background jobs, memory pipeline, channels, evals and the admin access log." },
   { name: "requests", path: /^\/requests\/?$/, page: requests, title: "Requests", subtitle: "Feedback, invites, data requests and app errors." },
   { name: "reads", path: /^\/reads\/?$/, page: reads, title: "Reads", subtitle: "The read of a chat: how many, from uploads and the try page, what they cost, and who keeps them." },
+  { name: "links", path: /^\/links\/?$/, page: links, title: "Links", subtitle: "Ask my AI links: who shares, who asks, what gets answered, and what it costs. Counts only." },
   { name: "reports", path: /^\/reports\/?$/, page: reports, title: "Reports", subtitle: "What people reported about someone they were matched with. The reason and their note; never the chat." },
   { name: "pools", path: /^\/pools\/?$/, page: pools, title: "Pools", subtitle: "Match pools: who is ready, suggested pairs and the introductions you confirmed." },
 ];
