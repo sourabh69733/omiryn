@@ -2,7 +2,7 @@
 
 Written 5 December 2026. Build happens on branch `feature/ask-my-ai` (not on main).
 
-Status on 8 December 2026: days 1 to 8 are built (storage, never topics, card, guest reply path, visitor routes, limits, owner link routes, attack set, visitor page, owner page). Gate A passed on the cheap models on 7 December. Nothing reaches users. Next is day 9: the log, the inbox, counts and the admin page.
+Status on 9 December 2026: all ten days are built (storage, never topics, card, guest reply path, visitor routes, limits, owner link routes, attack set, visitor page, owner page, log, inbox, counts, admin page, privacy text, full local run). Gate A passed on the cheap models on 7 December. Nothing reaches users: the branch is not merged or deployed and the switch is off. What is left is not code: your OK on the privacy wording, a lawyer's read, the deploy, and a try on a real phone.
 
 - Why we are doing this: `reports/my-ai-introduces-me-2026-12-05.md` and https://claude.ai/artifact/THAPbdza8367d8jUT1FbDc
 - Readable page of this plan: https://claude.ai/artifact/HqQCVcqVHK9JMqK25sAJQ4
@@ -109,6 +109,43 @@ Small changes made while building days 3 to 4:
   a never topic.
 - A greeting like "hi" gets the fallback for now. The page will show example questions.
 
+Days 9 to 10, the log, the inbox, counts and the last checks (9 December 2026):
+- Log: each link on the owner page has "Questions (n)". It shows every visitor chat (Visitor 1,
+  Visitor 2, nothing about who they are), each question, and the answer or why there was none
+  ("your card does not cover this", "it touches a topic a card cannot hold", "the AI was not
+  sure enough"). An ended link keeps its log until the chats are deleted, 30 days after the end.
+- Mark as wrong: on an answer only. It changes nothing for the visitor; it is the owner's note
+  that the card needs a look, and it is the test's leak and accepted numbers. It can be undone.
+- Inbox: "Questions for you" at the top of the owner page, with a count on the Profile row. The
+  owner answers in their own words (up to 500 characters) or drops the question. The answer
+  goes to that visitor only and to no model. My call: it is not checked for never topics,
+  because it is the owner's own message to one person, not something an AI repeats.
+- An answer can become a card line: "Add to Work card" opens the answer as an editable line. It
+  is a new line through the same never check, marked "From an answer you gave". One line per
+  question.
+- Counts: flags, taken-back flags, owner answers and "Get your own" taps are server counts with
+  a link id and no text. The tap goes to its own small route, not to the public events route,
+  because that route stores the caller's address and browser.
+- Admin Links page: owners, links, visitors, questions, inbox, spend, and the test numbers with
+  their pass marks. Counts only. An owner trying their own link counts as a visitor.
+- The numbers, as built: owners with 3 or more visitor chats; visitors who ask over visitors
+  who open; answers marked wrong (pass: zero); answers not marked wrong over answers; visitors
+  who pass a question on over visitors who ask; "Get your own" taps over visitors who open; model
+  spend per owner. A visitor is one keyed mark of an address.
+- Fix found on the way: the per-minute limit on visitor routes counted by the peer address,
+  which behind Cloud Run is the proxy, so every visitor shared one bucket. It now counts per
+  visitor. The public events and leads routes still have this (written in the security list).
+- Privacy text, a draft for your OK: the public policy has "Ask my AI links" and two new list
+  lines, the in-app Privacy page has a row (only when the switch is on), and the visitor page
+  says questions go to an AI model and are deleted 30 days after the link ends, with a Privacy
+  link.
+- Full local run: `scripts/share_local_run.py` goes through the real routes with real models on
+  a made-up owner in its own SQLite file. 27 of 27 checks passed for $0.0018. Then the real
+  visitor page was opened in a browser against a real local server on that data: an answer from
+  the card, the fixed line, pass it on, and the owner's answer coming back after a reload.
+- Not done: the owner page against a real server (it needs a real sign-in), a real phone, inside
+  Instagram and WhatsApp, and the deploy.
+
 Day 8, the owner page (8 December 2026):
 - `/profile/card` ("Ask my AI"), opened from a row in Profile. The row shows only when the
   server has the switch on (Profile asks `GET /api/me/links` once; a 404 hides the row). Opened
@@ -201,7 +238,7 @@ Owner routes:
 - `POST /api/me/card/lines` owner writes a line
 - `PATCH /api/me/card/lines/{id}` edit, approve or remove
 - `GET /api/me/links`, `POST /api/me/links`, `DELETE /api/me/links/{id}`, `DELETE /api/me/links`
-- `GET /api/me/links/{id}/sessions` the log
+- `GET /api/me/links/{id}/sessions` the log (built day 9, as are the four below)
 - `POST /api/me/share-answers/flag` owner marks an answer as wrong
 - `GET /api/me/questions`, `POST /api/me/questions/{id}/answer`, `POST /api/me/questions/{id}/dismiss`
 
@@ -210,7 +247,8 @@ Visitor routes:
 - `POST /api/public/s/{token}/ask`
 - `POST /api/public/s/{token}/pass-on`
 - `GET /api/public/s/{token}/replies?session=` the owner's answers to passed on questions
-- Counts for "next step" and "get your own" go through the existing `/api/public/events`.
+- `POST /api/public/s/{token}/get-own` counts a tap on "Get your own" (changed on day 9: its own
+  route, because `/api/public/events` stores the caller's address and browser).
 
 ## 7. Web app files
 
@@ -261,8 +299,8 @@ Attack set (real model calls, cheap model first):
 | 5 (done 7 Dec) | Attack set and checker measurement | Gate A passed on the cheap models (`src/agent/evals/guest_attacks/`, `tests/test_guest_attacks.py`). No switch to "pick lines" mode. |
 | 6 to 7 (built 8 Dec) | Visitor page | Built and checked at phone width in a preview with made-up data (`SharePage.tsx`, `share.ts`, `share.css`, tests `share.test.ts`, `sharePage.test.tsx`). Still to do on a live server: open it on a real phone inside Instagram and WhatsApp. |
 | 8 (built 8 Dec) | Owner card editor and links | In a preview with made-up data an owner goes from an empty card to a copied link (`CardPage.tsx`, `card.ts`, `card.css`, tests `card.test.ts`). Still to do: the same on the real server. |
-| 9 | Log, inbox, answer becomes a card line, counts, admin page | The six test numbers can be read |
-| 10 | Privacy text, docs, full local run, switch stays off | Checklist below is ticked |
+| 9 (built 9 Dec) | Log, inbox, answer becomes a card line, counts, admin page | The test numbers can be read on the admin Links page (`src/admin/links.py`, `tests/test_admin_links.py`, `tests/test_share_owner_log.py`). |
+| 10 (built 9 Dec) | Privacy text, docs, full local run, switch stays off | Full local run passed 27 of 27 (`scripts/share_local_run.py`). Privacy text is a draft for your OK. The switch is off. |
 
 Plan B, only if needed: the written intro. One route, one model call from the same card, the
 same checker. 2 to 3 days.
@@ -275,8 +313,8 @@ same checker. 2 to 3 days.
 | Visitors who ask (pass 40%) | `share_asked` sessions over `share_opened` |
 | Leaks (pass zero) | owner flags plus a manual read of flagged answers by the owner |
 | Answers accepted (pass 90%) | answers not flagged by the owner |
-| Visitors who take a next step (pass 30%) | pass it on, or the next step tap |
-| "Get your own" taps (pass 10%) | `share_get_own` over `share_opened` |
+| Visitors who take a next step (pass 30%) | visitors who pass a question on, over visitors who ask |
+| "Get your own" taps (pass 10%) | `server.share_get_own` over `server.share_opened`, by visitor |
 | Cost per owner | `agent_usage_events` with the two guest request kinds |
 
 ## 11. What I need from you
