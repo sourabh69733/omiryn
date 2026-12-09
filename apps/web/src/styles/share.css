@@ -434,6 +434,18 @@
   font-weight: 600;
 }
 
+/* What happens to a question, under the foot's first row. */
+.sp-foot .sp-fine {
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.sp-foot .sp-fine a {
+  font-weight: 500;
+  text-decoration: underline;
+}
+
 .sp-foot .brand-lockup {
   transform-origin: left center;
   scale: 0.8;

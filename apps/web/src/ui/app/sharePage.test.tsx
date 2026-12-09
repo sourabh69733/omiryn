@@ -23,6 +23,9 @@ test("a link address opens the visitor page, not sign-in", async () => {
   const markup = await appAt("/s/made-up-token-0123456789abcdef");
   assert.match(markup, /Opening the link/);
   assert.match(markup, /Get your own/);
+  // What happens to a question is said on the page itself, with a way to the policy.
+  assert.match(markup, /sent to an AI model to be answered, and are deleted 30 days after this link ends/);
+  assert.match(markup, /href="https:\/\/omiryn\.com\/privacy"/);
   assert.doesNotMatch(markup, /Continue with Google|boot-loader/);
 });
 

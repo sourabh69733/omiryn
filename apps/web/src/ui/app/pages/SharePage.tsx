@@ -301,6 +301,7 @@ function Frame({ children, onGetOwn }: { children: ReactNode; onGetOwn?: () => v
         <footer className="sp-foot">
           <OmirynLogo />
           <p>Want an AI that can answer for you? <a href="/" referrerPolicy="no-referrer" onClick={onGetOwn}>Get your own</a></p>
+          <p className="sp-fine">Your questions are sent to an AI model to be answered, and are deleted 30 days after this link ends. <a href="https://omiryn.com/privacy" target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Privacy</a></p>
         </footer>
       </div>
     </main>
