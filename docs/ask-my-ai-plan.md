@@ -134,7 +134,11 @@ Days 9 to 10, the log, the inbox, counts and the last checks (9 December 2026):
   spend per owner. A visitor is one keyed mark of an address.
 - Fix found on the way: the per-minute limit on visitor routes counted by the peer address,
   which behind Cloud Run is the proxy, so every visitor shared one bucket. It now counts per
-  visitor. The public events and leads routes still have this (written in the security list).
+  visitor. The public events and leads routes had this too; fixed the same day.
+- Second fix, same day: the server read a caller's address from the first `X-Forwarded-For`
+  entry, which a caller can make up, so the limit of 30 questions a day per visitor could be
+  dodged. It now reads the entry our own proxy adds (the last one on Cloud Run). To be checked
+  once on the live server after the deploy.
 - Privacy text, a draft for your OK: the public policy has "Ask my AI links" and two new list
   lines, the in-app Privacy page has a row (only when the switch is on), and the visitor page
   says questions go to an AI model and are deleted 30 days after the link ends, with a Privacy
