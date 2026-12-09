@@ -152,15 +152,20 @@ async def draft_card(user_id: str, context: str) -> Drafted:
     return result
 
 
-async def add_owner_line(user_id: str, context: str, text: str) -> dict[str, Any]:
+async def add_owner_line(
+    user_id: str, context: str, text: str, *, from_question: str | None = None
+) -> dict[str, Any]:
     """A line the owner typed. Their own words need no second approval, but never topics are
-    refused for them too. Raises LineRefused, CardFull or NeverCheckFailed."""
+    refused for them too. `from_question` is the passed-on question whose answer this line was
+    written from. Raises LineRefused, CardFull or NeverCheckFailed."""
     clean = _clean(text)
     if not clean or len(clean) > MAX_LINE_CHARS:
         raise ValueError("A card line needs text, at most MAX_LINE_CHARS long.")
     if len(list_card_lines(user_id, context)) >= MAX_LINES_PER_CONTEXT:
         raise CardFull(context)
     await _refuse_never_topics(user_id, clean)
+    if from_question:
+        return add_card_line(user_id, context, clean, source_kind="answer", source_id=from_question, status=LINE_APPROVED)
     return add_card_line(user_id, context, clean, source_kind="owner", status=LINE_APPROVED)
 
 

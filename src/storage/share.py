@@ -430,6 +430,40 @@ def list_share_sessions(user_id: str, link_id: str) -> list[dict[str, Any]]:
     ]
 
 
+def flag_share_turn(
+    user_id: str, link_id: str, session_id: str, index: int, flagged: bool
+) -> tuple[dict[str, Any], bool] | None:
+    """The owner marks one answer of a visitor chat as wrong, or takes the mark back. `index`
+    counts the chat's turns from 0. Returns the turn and whether the mark changed; None when
+    the chat or the turn is not the owner's. Only an answer can be marked: a turn that got the
+    fallback said nothing about the owner."""
+    owner_id = _require_user_id(user_id, "share session")
+    with ENGINE.begin() as connection:
+        stored = connection.execute(
+            select(share_sessions.c.messages_json).where(
+                share_sessions.c.id == session_id,
+                share_sessions.c.link_id == link_id,
+                share_sessions.c.user_id == owner_id,
+            )
+        ).scalar()
+        if stored is None:
+            return None
+        turns = list(_unprotect_messages(owner_id, stored) or [])
+        if not 0 <= index < len(turns):
+            return None
+        if turns[index].get("outcome") != "answered":
+            raise ValueError("Only an answer can be marked as wrong.")
+        changed = bool(turns[index].get("flagged")) != bool(flagged)
+        turns[index] = {**turns[index], "flagged": bool(flagged)}
+        # updated_at stays: it says when the visitor last asked, and orders the log.
+        connection.execute(
+            share_sessions.update()
+            .where(share_sessions.c.id == session_id)
+            .values(messages_json=_protect_messages(owner_id, turns))
+        )
+    return turns[index], changed
+
+
 # Passed-on questions
 
 
@@ -481,6 +515,20 @@ def list_share_questions(user_id: str, status: str | None = None) -> list[dict[s
             select(share_questions).where(*where).order_by(share_questions.c.created_at.desc(), share_questions.c.id)
         ).mappings().all()
     return [_question(row) for row in rows]
+
+
+def count_open_share_questions(user_id: str) -> int:
+    """How many passed-on questions wait for the owner."""
+    owner_id = _require_user_id(user_id, "share question")
+    with ENGINE.begin() as connection:
+        return int(
+            connection.execute(
+                select(func.count()).select_from(share_questions).where(
+                    share_questions.c.user_id == owner_id, share_questions.c.status == QUESTION_OPEN
+                )
+            ).scalar()
+            or 0
+        )
 
 
 def answer_share_question(user_id: str, question_id: str, answer: str) -> dict[str, Any] | None:
@@ -703,10 +751,12 @@ __all__ = [
     "add_share_turn",
     "answer_share_question",
     "approved_card_lines",
+    "count_open_share_questions",
     "create_share_link",
     "dismiss_share_question",
     "drop_card_lines_with_dead_sources",
     "find_share_link",
+    "flag_share_turn",
     "get_share_session",
     "list_card_lines",
     "list_share_links",
