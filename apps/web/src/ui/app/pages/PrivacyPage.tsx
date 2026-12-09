@@ -79,7 +79,7 @@ const LINK_VIEWER: Viewer = {
   icon: Link2,
   who: "People with your Ask my AI link",
   sees: false,
-  what: "Never your chats or memories. Their AI answers only from the card lines you approved, and you can read everything they asked.",
+  what: "Never your chats or memories. The AI on your link answers only from your first name and the card lines you approved. You can read everything they asked.",
 };
 
 type Mode = "normal" | "temporary";
