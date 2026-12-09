@@ -218,3 +218,27 @@ class SwitchAndCountsTest(OwnerSideTestCase):
 
         self.assertEqual((codes, other), ([200, 200, 200, 429], 200))
         _reset_public_rate_limits()
+
+    def test_a_made_up_address_in_front_does_not_make_a_new_visitor(self) -> None:
+        # The proxy appends the real address last; what a visitor sends in front must not count.
+        with patch.object(__import__("api.routes.share_public", fromlist=["x"]), "REQUESTS_PER_MINUTE", 3):
+            codes = [
+                self.client.get(f"/api/public/s/{self.token}", headers={"x-forwarded-for": f"9.9.9.{n}, 8.8.8.8"}).status_code
+                for n in range(1, 5)
+            ]
+        self.assertEqual(codes, [200, 200, 200, 429])
+        _reset_public_rate_limits()
+
+        self.client.get(f"/api/public/s/{self.token}", headers={"x-forwarded-for": "9.9.9.1, 8.8.4.4"})
+        self.client.get(f"/api/public/s/{self.token}", headers={"x-forwarded-for": "9.9.9.2, 8.8.4.4"})
+        marks = {event["session_id"] for event in _events("server.share_opened")}
+        self.assertEqual(len(marks), 2)  # 8.8.8.8 above, 8.8.4.4 here
+        _reset_public_rate_limits()
+
+    def test_public_events_are_limited_per_caller_not_per_proxy(self) -> None:
+        body = {"event_name": "page_view", "session_id": "s1", "path": "/"}
+        with patch.object(__import__("api.routes.public", fromlist=["x"]), "_EVENT_LIMIT_PER_WINDOW", 2):
+            one = [self.client.post("/api/public/events", json=body, headers={"x-forwarded-for": "8.8.8.8"}).status_code for _ in range(3)]
+            other = self.client.post("/api/public/events", json=body, headers={"x-forwarded-for": "1.1.1.1"}).status_code
+        self.assertEqual((one, other), ([201, 201, 429], 201))
+        _reset_public_rate_limits()

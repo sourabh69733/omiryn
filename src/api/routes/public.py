@@ -9,6 +9,8 @@ from fastapi import APIRouter, HTTPException, Request
 
 from storage import save_public_event, save_public_lead
 
+from ..ip_location import client_ip
+
 from ..models import PublicEventCreate, PublicLeadCreate
 
 router = APIRouter()
@@ -59,9 +61,11 @@ def _with_request_metadata(metadata: dict[str, object], request: Request) -> dic
 
 
 def _check_public_rate_limit(request: Request, scope: str, limit: int, *, client: str | None = None) -> None:
-    """`client` names the caller when the route has a better handle than the peer address, which
-    behind a proxy is the proxy for everyone."""
-    client_host = client or (request.client.host if request.client else "unknown")
+    """Counted per caller: `client` when the route has its own handle for them, else their
+    address. Never the peer alone: behind a proxy that is the proxy for everyone. The address is
+    only a key in memory here and is not stored."""
+    peer = request.client.host if request.client else None
+    client_host = client or client_ip(request.headers.get("x-forwarded-for"), peer) or peer or "unknown"
     key = (scope, client_host)
     now = time.monotonic()
     bucket = _public_rate_buckets[key]

@@ -34,6 +34,21 @@ class IpLocationTest(unittest.TestCase):
         self.assertIsNone(client_ip("10.0.0.2", "127.0.0.1"))
         self.assertIsNone(client_ip(None, None))
 
+    def test_client_ip_is_the_entry_our_proxy_added_not_the_callers_word(self) -> None:
+        # The caller sent the first two; the proxy appended the last.
+        self.assertEqual(client_ip("1.1.1.1, 8.8.8.8, 49.36.12.8", "127.0.0.1"), "49.36.12.8")
+        self.assertEqual(client_ip("49.36.12.8", "127.0.0.1"), "49.36.12.8")
+        self.assertEqual(client_ip("not-an-address, 49.36.12.8", None), "49.36.12.8")
+        self.assertEqual(client_ip(None, "49.36.12.8"), "49.36.12.8")
+
+    def test_client_ip_with_a_load_balancer_in_front(self) -> None:
+        with patch.dict(os.environ, {"FORWARDED_FOR_TRUSTED_HOPS": "2"}):
+            self.assertEqual(client_ip("1.1.1.1, 49.36.12.8, 34.120.0.1", None), "49.36.12.8")
+            # A call that did not come through the balancer has one entry: the caller.
+            self.assertEqual(client_ip("49.36.12.8", None), "49.36.12.8")
+        with patch.dict(os.environ, {"FORWARDED_FOR_TRUSTED_HOPS": "nonsense"}):
+            self.assertEqual(client_ip("1.1.1.1, 49.36.12.8", None), "49.36.12.8")
+
     def test_lookup_reads_country_state_and_city(self) -> None:
         with patch.object(ip_location, "_reader", return_value=_FakeReader()):
             self.assertEqual(locate_ip("49.36.12.8"), JAIPUR)
