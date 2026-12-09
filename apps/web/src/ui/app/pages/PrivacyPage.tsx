@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   Download,
   Eraser,
+  Link2,
   LockKeyhole,
   MessageCircle,
   ShieldCheck,
@@ -73,6 +74,14 @@ const VIEWERS: Viewer[] = [
   { icon: UserX, who: "People you meet", sees: false, what: "Never your chats or memories. An introduction shares a few reasons, not your words." },
 ];
 
+// Shown only on a server where "ask my AI" links are switched on.
+const LINK_VIEWER: Viewer = {
+  icon: Link2,
+  who: "People with your Ask my AI link",
+  sees: false,
+  what: "Never your chats or memories. Their AI answers only from the card lines you approved, and you can read everything they asked.",
+};
+
 type Mode = "normal" | "temporary";
 
 const MODE_ROWS: { label: string; normal: string; temporary: string }[] = [
@@ -89,12 +98,16 @@ export function PrivacyPage({ onProfile, onMemories, onContact }: PrivacyPagePro
   const [stepId, setStepId] = useState(STEPS[0].id);
   const [mode, setMode] = useState<Mode>("normal");
   const step = STEPS.find((item) => item.id === stepId) ?? STEPS[0];
+  const [linksOn, setLinksOn] = useState(false);
+  const viewers = linksOn ? [...VIEWERS, LINK_VIEWER] : VIEWERS;
 
   useEffect(() => {
     apiFetch("/api/me/consent")
       .then((response) => (response.ok ? response.json() : null))
       .then((value: Consent | null) => setConsent(value ?? { private_matching: false, asked: false, at: null }))
       .catch(() => setConsent({ private_matching: false, asked: false, at: null }));
+    // The owner routes answer 404 while links are switched off.
+    apiFetch("/api/me/links").then((response) => setLinksOn(response.ok)).catch(() => undefined);
   }, []);
 
   async function toggle(allowed: boolean) {
@@ -152,7 +165,7 @@ export function PrivacyPage({ onProfile, onMemories, onContact }: PrivacyPagePro
       <section className="privacy-card" aria-labelledby="privacy-access-title">
         <h2 id="privacy-access-title">Who can see your chats</h2>
         <ul className="privacy-viewers">
-          {VIEWERS.map((viewer) => {
+          {viewers.map((viewer) => {
             const Icon = viewer.icon;
             return (
               <li key={viewer.who} className={viewer.sees ? "sees" : "never"}>
