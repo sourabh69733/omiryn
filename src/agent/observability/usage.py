@@ -31,6 +31,8 @@ MATCH_NOTES = "match_notes"
 # "Ask my AI" links: drafting the owner's card and checking its lines.
 SHARE_CARD_DRAFT = "share_card_draft"
 SHARE_CARD_CHECK = "share_card_check"
+# Card lines written from what the owner wrote about themselves.
+SHARE_CARD_TELL = "share_card_tell"
 # A visitor's question answered from the card, and the check of that answer. Booked to the owner.
 GUEST_REPLY = "guest_reply"
 GUEST_CHECK = "guest_check"

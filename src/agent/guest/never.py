@@ -101,6 +101,19 @@ async def never_topics_in(texts: list[str], *, user_id: str) -> list[list[str]]:
     return found
 
 
+def without_contact_details(text: str) -> str:
+    """The text with every email address, link, handle and phone number taken out. For a text
+    that goes to a model which has no use for them."""
+    for pattern in (_EMAIL, _LINK, _HANDLE, _PHONE):
+        text = pattern.sub("[contact]", text)
+    return text
+
+
+def topic_labels(topics: list[str]) -> list[str]:
+    """Never topics as the owner reads them, in the list's own order, each once."""
+    return [topic.label for topic in NEVER_TOPICS if topic.id in topics]
+
+
 def refusal_text(topics: list[str]) -> str:
     """What the owner is told when a line cannot go on the card."""
     labels = [_LABELS.get(topic, "a private topic") for topic in topics]
@@ -116,4 +129,6 @@ __all__ = [
     "code_findings",
     "never_topics_in",
     "refusal_text",
+    "topic_labels",
+    "without_contact_details",
 ]

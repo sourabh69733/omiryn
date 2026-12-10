@@ -33,7 +33,8 @@ LINE_DRAFT, LINE_APPROVED, LINE_REMOVED = "draft", "approved", "removed"
 LINE_STATUSES = (LINE_DRAFT, LINE_APPROVED, LINE_REMOVED)
 # Where a line came from: a public vibe line, a memory, typed by the owner, or the owner's
 # answer to a passed-on question.
-LINE_SOURCES = ("vibe", "memory", "note", "owner", "answer")
+# "told": Omi wrote the line from what the owner wrote about themselves on the card page.
+LINE_SOURCES = ("vibe", "memory", "note", "told", "owner", "answer")
 
 LINK_ACTIVE, LINK_EXPIRED, LINK_REVOKED, LINK_FULL = "active", "expired", "revoked", "full"
 
