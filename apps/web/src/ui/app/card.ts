@@ -12,7 +12,7 @@ export type CardLine = {
   id: string;
   context: CardContext;
   text: string;
-  source_kind: "vibe" | "memory" | "owner" | "answer";
+  source_kind: "vibe" | "memory" | "note" | "owner" | "answer";
   status: "draft" | "approved";
 };
 

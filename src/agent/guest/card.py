@@ -10,7 +10,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent.matching.touchpoints import memory_text, shareable
+from agent.matching.notes import PRIVATE_KINDS
+from agent.matching.touchpoints import _NAME_STAND_IN, memory_text, shareable
 from agent.providers import draft_card_lines
 from agent.shared.memory_models import MemoryKind
 from agent.shared.vibe import PRIVATE_AREA_IDS, VIBE_AREAS, line_text
@@ -25,6 +26,7 @@ from storage import (
     list_card_lines,
     update_card_line,
 )
+from storage.match_notes import get_match_notes
 
 from .never import NEVER_TOPICS, code_findings, never_topics_in
 
@@ -32,7 +34,7 @@ MAX_LINE_CHARS = 160
 # Draft and approved lines together, per context.
 MAX_LINES_PER_CONTEXT = 30
 # How many lines Omi drafts in one go, and from how many sources at most.
-DRAFT_BATCH = 8
+DRAFT_BATCH = 12
 MAX_SOURCES = 60
 
 
@@ -50,9 +52,12 @@ class CardFull(ValueError):
 
 @dataclass(frozen=True)
 class Source:
-    kind: str  # "memory" or "vibe"
+    kind: str  # "vibe", "note" or "memory"
     id: str
     text: str
+    # The source also talks about someone else. Their name is already taken out of `text`; the
+    # draft may write only the owner's own side of it.
+    others: bool = False
 
 
 @dataclass
@@ -65,19 +70,28 @@ class Drafted:
 
 
 def card_sources(user_id: str) -> list[Source]:
-    """What a draft may be written from: the owner's non-private vibe lines, and memories that
-    are active, of standard sensitivity, not how-to-talk rules, not about a relationship and
-    not about another named person. Anything with a contact detail in it is left out."""
+    """What a draft may be written from:
+    - the owner's non-private vibe lines;
+    - Omi's notes on who they are (match notes), except the private kinds (views and what they
+      cannot stand, the same line the vibe card's private areas draw);
+    - memories that are active, of standard sensitivity, not how-to-talk rules and not about a
+      relationship. A memory that names someone else comes with the names taken out and is
+      marked, so the draft writes the owner's side of it only.
+    Anything with a contact detail in it is left out."""
     sources: list[Source] = []
     areas = get_vibe_card(user_id)["areas"]
     for area_id, _, _ in VIBE_AREAS:
         text = line_text(areas.get(area_id))
         if area_id not in PRIVATE_AREA_IDS and text and not code_findings(text):
             sources.append(Source("vibe", area_id, text))
+    for note in (get_match_notes(user_id) or {}).get("notes") or []:
+        text = " ".join(str(note.get("text") or "").split())
+        if note.get("id") and note.get("kind") not in PRIVATE_KINDS and text and not code_findings(text):
+            sources.append(Source("note", str(note["id"]), text))
     memories = [
         memory
         for memory in list_agent_memories(user_id)
-        if shareable(memory) and memory.get("kind") != MemoryKind.RELATIONSHIP.value and not memory.get("about")
+        if shareable(memory) and memory.get("kind") != MemoryKind.RELATIONSHIP.value
     ]
     memories.sort(key=lambda memory: -float(memory.get("importance") or 0))
     for memory in memories:
@@ -85,7 +99,7 @@ def card_sources(user_id: str) -> list[Source]:
             break
         text = memory_text(memory)
         if not code_findings(text):
-            sources.append(Source("memory", str(memory["id"]), text))
+            sources.append(Source("memory", str(memory["id"]), text, others=bool(memory.get("about"))))
     return sources
 
 
@@ -113,7 +127,7 @@ async def draft_card(user_id: str, context: str) -> Drafted:
     by_ref = {f"s{index}": source for index, source in enumerate(sources, start=1)}
     payload = {
         "context": context,
-        "sources": [{"id": ref, "text": source.text} for ref, source in by_ref.items()],
+        "sources": [{"id": ref, "text": source.text, **({"others": True} if source.others else {})} for ref, source in by_ref.items()],
         "on_card": [line["text"] for line in known if line["status"] != LINE_REMOVED],
         "removed": [line["text"] for line in known if line["status"] == LINE_REMOVED],
         "never": [{"id": topic.id, "meaning": topic.meaning} for topic in NEVER_TOPICS],
@@ -130,7 +144,8 @@ async def draft_card(user_id: str, context: str) -> Drafted:
         text = _clean(raw.get("text")) if isinstance(raw, dict) else ""
         refs = raw.get("from") if isinstance(raw, dict) and isinstance(raw.get("from"), list) else []
         cited = [by_ref[ref] for ref in dict.fromkeys(map(str, refs)) if ref in by_ref]
-        if not text or len(text) > MAX_LINE_CHARS or not cited or _same(text) in seen or len(candidates) >= payload["max_lines"]:
+        # A line that still carries the stand-in for a name is about someone else.
+        if not text or len(text) > MAX_LINE_CHARS or not cited or _NAME_STAND_IN in text or _same(text) in seen or len(candidates) >= payload["max_lines"]:
             result.skipped += 1
             continue
         seen.add(_same(text))
@@ -142,10 +157,10 @@ async def draft_card(user_id: str, context: str) -> Drafted:
         if topics:
             result.skipped += 1
             continue
-        # A line that leans on any memory is tied to those memories: it goes when one of them does.
-        memory_ids = [source.id for source in cited if source.kind == "memory"]
-        kind = "memory" if memory_ids else "vibe"
-        ids = memory_ids or [source.id for source in cited]
+        # A line that leans on any memory is tied to those memories: it goes when one of them
+        # does. Else to the notes it leans on, else to its vibe areas.
+        kind = next(kind for kind in ("memory", "note", "vibe") if any(source.kind == kind for source in cited))
+        ids = [source.id for source in cited if source.kind == kind]
         result.added.append(
             add_card_line(user_id, context, text, source_kind=kind, source_id=",".join(ids), status=LINE_DRAFT)
         )

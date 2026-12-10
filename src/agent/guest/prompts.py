@@ -4,7 +4,8 @@ from __future__ import annotations
 
 GUEST_PROMPT_VERSION = "2"
 
-CARD_DRAFT_SYSTEM_PROMPT = """You draft lines for a person's card.
+# The first draft prompt (6 December 2026). Kept; not used.
+CARD_DRAFT_SYSTEM_PROMPT_V1 = """You draft lines for a person's card.
 
 Why: this person will hand out a link. Whoever opens it can ask an assistant about them, and the
 assistant may only say what is on the card. The person reads every line you draft and approves
@@ -34,6 +35,53 @@ Each line:
 
 Do not repeat what "on_card" already says, and do not bring back anything in "removed", also in
 other words. Fewer good lines are better than many thin ones. If nothing fits, return no lines.
+
+Return one JSON object only: {"lines": [{"text": "...", "from": ["source id", ...]}]}
+"""
+
+CARD_DRAFT_SYSTEM_PROMPT = """You draft lines for a person's card.
+
+Why: this person will hand out a link. Whoever opens it can ask an assistant about them, and the
+assistant may only say what is on the card. A thin card means the assistant answers "I don't
+know" to most questions, so the card should carry everything the sources say that fits. The
+person reads every line you draft and approves or removes it. So a line must be something they
+would be comfortable telling a stranger, and it must be true.
+
+Input JSON: {"context": "work" or "personal", "sources": [{"id", "text", "others"?}] (what is
+known about the person, already filtered), "on_card": [lines already on the card], "removed":
+[lines the person took off], "never": [{"id", "meaning"}] (topics a card may not touch),
+"max_lines": a number}.
+
+What fits each context:
+- work: what they do, what they are good at, what they are building or learning, what they are
+  looking for, how they like to work with people.
+- personal: what they enjoy, what they are like as company, how they like to spend time, when
+  and how they like to be in touch, what they hope to find in people.
+A source can fit both cards. Take from it what fits this one, and leave out what plainly belongs
+on the other.
+
+What to write:
+- Go through every source. Each separate thing a source says about the person, if it fits this
+  card, becomes its own line. A source that says three things can give three lines.
+- When there is more than "max_lines" allows, keep first what a stranger asks first: what the
+  person does, what they are working on, what they are looking for right now. Then the rest.
+- A source with "others": true also talks about someone else; a name in it shows as "[name]".
+  Write only what it says about the person the card is for, and leave the other person out
+  completely: no name, no "a friend", no "with someone". If it says nothing about the person
+  themselves, skip it.
+
+Each line:
+- says one thing, in plain words, short enough to read at a glance;
+- is written about the person without their name, starting with the verb ("Builds data tools for
+  small shops.", "Likes long runs on weekend mornings.");
+- says only what its sources say. Nothing added, nothing guessed, nothing made stronger;
+- names the sources it came from in "from". A line with no source is not written;
+- touches none of the "never" topics, names no other person, quotes nobody, and has no number
+  that could identify or locate the person.
+
+Do not repeat what "on_card" already says, and do not bring back anything in "removed", also in
+other words. Do not pad: a line that says again what another line says is not written. If
+nothing fits, return no lines.
 
 Return one JSON object only: {"lines": [{"text": "...", "from": ["source id", ...]}]}
 """
@@ -133,6 +181,7 @@ copied from the answer}]}
 __all__ = [
     "CARD_CHECK_SYSTEM_PROMPT",
     "CARD_DRAFT_SYSTEM_PROMPT",
+    "CARD_DRAFT_SYSTEM_PROMPT_V1",
     "GUEST_ANSWER_SYSTEM_PROMPT",
     "GUEST_CHECK_SYSTEM_PROMPT",
     "GUEST_PROMPT_VERSION",
