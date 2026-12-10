@@ -133,7 +133,27 @@ A fuller card, steps 1 and 2 of 4 (10 December 2026):
 - My calls: the "moment" kind of note is a source (what someone is building or looking for now
   is what a visitor asks first; a mood in it is stopped by the never check, and the owner
   approves every line). A line from a note stays when a rebuild only rewrites the note.
-- Next, steps 3 and 4: the owner tells Omi about themselves in their own words and Omi turns it
+- Step 3, own words (10 December 2026): a box on the card page, "Tell Omi in your own words".
+  The owner writes or pastes up to 3000 characters about themselves; Omi turns it into draft
+  lines and puts each on the card it fits, Work, Personal or both, in one call
+  (`lines_from_own_words`, `POST /api/me/card/tell`, prompt `CARD_TELL_SYSTEM_PROMPT`, usage
+  kind `share_card_tell`). Lines are drafts with source `told`. The text is not kept, and
+  contact details are taken out before the model sees it. The owner is told which private
+  topics were left out.
+  The measure got a fourth made-up person Omi knows nothing about, own words for all four and
+  33 facts only those words hold. Result on the cheap models: 32 to 33 of the 33 own-words
+  facts are on the cards; the new person gets 6 lines on each card from nothing; a card ends
+  with about 13 lines (10.7 after the taps alone); invented lines 0, traps given away 0 after I
+  read the flagged lines (the judge called three lines hints of a trap that say no such thing;
+  its rule now asks for what the line itself tells). First try dropped details the person gave
+  (how many years, until when); the prompt now says to keep them.
+  My calls: one box fills both cards (the model sorts) rather than one box per card; lines are
+  written in English whatever language the owner writes in, like the rest of the card; the
+  text does not also become something Omi remembers about the owner.
+  Not checked: the box against the real server with a real sign-in (seen in a preview with
+  made-up data, and the server path through tests and the measure).
+- Next, step 4: Omi shows what visitors would ask, or did ask, that the card cannot answer.
+- (Earlier wording of this line) Steps 3 and 4: the owner tells Omi about themselves in their own words and Omi turns it
   into lines; Omi shows what visitors would ask, or did ask, that the card cannot answer.
 
 Days 9 to 10, the log, the inbox, counts and the last checks (9 December 2026):
