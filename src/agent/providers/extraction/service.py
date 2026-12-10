@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import logging
 from typing import Any
 
@@ -56,6 +57,7 @@ from agent.observability.usage import (
     SEARCH_QUERIES,
     SHARE_CARD_CHECK,
     SHARE_CARD_DRAFT,
+    SHARE_CARD_TELL,
     UPLOAD_MERGE,
     UPLOAD_PART,
     VIBE_BACKFILL,
@@ -572,6 +574,42 @@ async def draft_card_lines(
             temperature=0.2,
             conversation_id=None,
             request_kind=SHARE_CARD_DRAFT,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            response_format={"type": "json_object"},
+        )
+    return _parse_json_object(content)
+
+
+async def card_lines_from_own_words(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 60,
+) -> dict[str, Any]:
+    """Card lines written from what the owner wrote about themselves (agent.guest.card):
+    {"lines": [{"text", "cards": ["work" and/or "personal"]}]}. Booked to the owner."""
+    from agent.guest.prompts import CARD_TELL_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=SHARE_CARD_TELL, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            payload = json.loads(text)
+            # Each sentence becomes one line, on every card that has room.
+            sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", str(payload.get("text") or "")) if part.strip()]
+            return {"lines": [{"text": sentence, "cards": list(payload.get("cards") or {})} for sentence in sentences]}
+        content = await provider_chat(
+            provider=provider,
+            system_prompt=CARD_TELL_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": text}],
+            temperature=0.2,
+            conversation_id=None,
+            request_kind=SHARE_CARD_TELL,
             model=model,
             timeout_seconds=timeout_seconds,
             response_format={"type": "json_object"},

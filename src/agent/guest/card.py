@@ -12,13 +12,14 @@ from typing import Any
 
 from agent.matching.notes import PRIVATE_KINDS
 from agent.matching.touchpoints import _NAME_STAND_IN, memory_text, shareable
-from agent.providers import draft_card_lines
+from agent.providers import card_lines_from_own_words, draft_card_lines
 from agent.shared.memory_models import MemoryKind
 from agent.shared.vibe import PRIVATE_AREA_IDS, VIBE_AREAS, line_text
 from storage import (
     LINE_APPROVED,
     LINE_DRAFT,
     LINE_REMOVED,
+    SHARE_CONTEXTS,
     add_card_line,
     drop_card_lines_with_dead_sources,
     get_vibe_card,
@@ -28,7 +29,7 @@ from storage import (
 )
 from storage.match_notes import get_match_notes
 
-from .never import NEVER_TOPICS, code_findings, never_topics_in
+from .never import NEVER_TOPICS, code_findings, never_topics_in, without_contact_details
 
 MAX_LINE_CHARS = 160
 # Draft and approved lines together, per context.
@@ -36,6 +37,9 @@ MAX_LINES_PER_CONTEXT = 30
 # How many lines Omi drafts in one go, and from how many sources at most.
 DRAFT_BATCH = 12
 MAX_SOURCES = 60
+# What the owner may write about themselves in one go, and how many lines per card come of it.
+MAX_OWN_WORDS_CHARS = 3000
+OWN_WORDS_BATCH = 20
 
 
 class LineRefused(ValueError):
@@ -67,6 +71,19 @@ class Drafted:
     skipped: int = 0
     # Why nothing was drafted, when nothing was: "no_sources" or "card_full".
     reason: str | None = None
+
+
+@dataclass
+class Told:
+    """What came of the owner's own words."""
+
+    added: list[dict[str, Any]] = field(default_factory=list)
+    # Written lines that were dropped: a never topic, a repeat, too long, no room.
+    skipped: int = 0
+    # The never topics that kept a line off a card, so the owner can be told.
+    refused: list[str] = field(default_factory=list)
+    # Cards that had no room for a new line.
+    full: list[str] = field(default_factory=list)
 
 
 def card_sources(user_id: str) -> list[Source]:
@@ -167,6 +184,75 @@ async def draft_card(user_id: str, context: str) -> Drafted:
     return result
 
 
+async def lines_from_own_words(user_id: str, text: str) -> Told:
+    """The owner wrote about themselves in their own words; Omi turns it into lines and sorts
+    each onto the card it fits. Every line is saved as a draft, like any line Omi writes: the
+    words are now Omi's, so the owner approves them. The text itself is used once and not kept.
+    Raises NeverCheckFailed when the lines could not be checked; nothing is saved then."""
+    told = " ".join(str(text or "").split())
+    if not told or len(told) > MAX_OWN_WORDS_CHARS:
+        raise ValueError("Own words need text, at most MAX_OWN_WORDS_CHARS long.")
+    tidy_card(user_id)
+    result = Told()
+    cards: dict[str, dict[str, Any]] = {}
+    seen: dict[str, set[str]] = {}
+    for context in SHARE_CONTEXTS:
+        known = list_card_lines(user_id, context, include_removed=True)
+        room = MAX_LINES_PER_CONTEXT - sum(1 for line in known if line["status"] != LINE_REMOVED)
+        if room <= 0:
+            result.full.append(context)
+            continue
+        cards[context] = {
+            "on_card": [line["text"] for line in known if line["status"] != LINE_REMOVED],
+            "removed": [line["text"] for line in known if line["status"] == LINE_REMOVED],
+            "max_lines": min(OWN_WORDS_BATCH, room),
+        }
+        seen[context] = {_same(line["text"]) for line in known}
+    if not cards:
+        return result
+    payload = {
+        # The model has no use for a phone number or an address of any kind.
+        "text": without_contact_details(told),
+        "cards": cards,
+        "never": [{"id": topic.id, "meaning": topic.meaning} for topic in NEVER_TOPICS],
+    }
+    written = await card_lines_from_own_words(json.dumps(payload, ensure_ascii=False), user_id=user_id)
+    raw_lines = written.get("lines") if isinstance(written, dict) else None
+    raw_lines = raw_lines if isinstance(raw_lines, list) else []
+
+    # One line may go on both cards: (text, the cards it will be saved on).
+    candidates: list[tuple[str, list[str]]] = []
+    taken = {context: 0 for context in cards}
+    for raw in raw_lines:
+        line = _clean(raw.get("text")) if isinstance(raw, dict) else ""
+        wanted = raw.get("cards") if isinstance(raw, dict) and isinstance(raw.get("cards"), list) else []
+        fits = [
+            context
+            for context in dict.fromkeys(map(str, wanted))
+            if context in cards and _same(line) not in seen[context] and taken[context] < cards[context]["max_lines"]
+        ]
+        if not line or len(line) > MAX_LINE_CHARS or not fits:
+            result.skipped += 1
+            continue
+        for context in fits:
+            seen[context].add(_same(line))
+            taken[context] += 1
+        candidates.append((line, fits))
+    if not candidates:
+        return result
+    found = await never_topics_in([line for line, _ in candidates], user_id=user_id)
+    refused: set[str] = set()
+    for (line, fits), topics in zip(candidates, found):
+        if topics:
+            result.skipped += 1
+            refused.update(topics)
+            continue
+        for context in fits:
+            result.added.append(add_card_line(user_id, context, line, source_kind="told", status=LINE_DRAFT))
+    result.refused = [topic.id for topic in NEVER_TOPICS if topic.id in refused]
+    return result
+
+
 async def add_owner_line(
     user_id: str, context: str, text: str, *, from_question: str | None = None
 ) -> dict[str, Any]:
@@ -225,10 +311,14 @@ __all__ = [
     "LineRefused",
     "MAX_LINES_PER_CONTEXT",
     "MAX_LINE_CHARS",
+    "MAX_OWN_WORDS_CHARS",
+    "OWN_WORDS_BATCH",
     "Source",
+    "Told",
     "add_owner_line",
     "card_sources",
     "change_line",
     "draft_card",
+    "lines_from_own_words",
     "tidy_card",
 ]
