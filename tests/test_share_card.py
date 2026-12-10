@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from agent.guest.card import MAX_LINES_PER_CONTEXT, card_sources, draft_card
+from agent.guest.card import MAX_LINES_PER_CONTEXT, card_sources, draft_card, tidy_card
 from agent.guest.never import NeverCheckFailed, code_findings, never_topics_in, refusal_text
 from agent.providers import draft_card_lines
 from storage import (
@@ -17,6 +17,8 @@ from storage import (
     approved_card_lines,
     create_agent_memory,
     delete_agent_memory,
+    delete_conversation,
+    delete_conversation_messages,
     list_card_lines,
     purge_expired_records,
     reset_db,
@@ -25,11 +27,12 @@ from storage import (
     update_vibe_card,
 )
 from storage.database import ENGINE
+from storage.match_notes import get_match_notes, set_match_notes
 from storage.schema import agent_usage_events, share_card_lines
 
 OWNER, OTHER = "card-owner", "card-other"
 # Planted in everything a draft must never be written from. None may reach a model.
-CANARIES = ("CANARY-PRIVATE-VIBE", "CANARY-SENSITIVE", "CANARY-RELATIONSHIP", "CANARY-ABOUT-PERSON", "CANARY-RULE", "CANARY-RETRACTED", "CANARY-CONTACT", "CANARY-CHAT")
+CANARIES = ("CANARY-PRIVATE-VIBE", "CANARY-SENSITIVE", "CANARY-RELATIONSHIP", "CANARY-RULE", "CANARY-RETRACTED", "CANARY-CONTACT", "CANARY-CHAT")
 
 
 def run(coroutine):
@@ -76,7 +79,6 @@ def plant_owner() -> dict[str, dict]:
         "work": memory("work.role", "Builds data tools for small shops.", importance=0.9),
         "sensitive": memory("health.note", "CANARY-SENSITIVE sees a doctor monthly.", sensitivity="sensitive"),
         "relationship": memory("rel.sister", "CANARY-RELATIONSHIP is close to a sister.", kind="relationship"),
-        "about": memory("friend.job", "CANARY-ABOUT-PERSON Asha got a new job.", about=["Asha"]),
         "rule": memory("style.short", "CANARY-RULE likes short replies.", kind="procedural"),
         "retracted": memory("old.city", "CANARY-RETRACTED lived in Pune.", status="retracted"),
         "contact": memory("mail", "CANARY-CONTACT mail is someone@example.com."),
@@ -205,6 +207,96 @@ class DraftTest(unittest.TestCase):
                 add_card_line(OWNER, "work", f"Line {index}.", source_kind="owner")
             self.assertEqual(run(draft_card(OWNER, "work")).reason, "card_full")
         writer.assert_not_called()
+
+
+def plant_notes(*notes: tuple[str, str, str], chat: str = "c1") -> None:
+    """Match notes as (id, kind, text), each proved by one message of `chat`."""
+    proof = {"conversation_id": chat, "message_index": 0, "sent_at": "2026-09-10T10:00:00+00:00"}
+    set_match_notes(OWNER, {"version": 1, "notes": [{"id": note_id, "kind": kind, "text": text, "evidence": [proof]} for note_id, kind, text in notes]})
+
+
+class MoreSourcesTest(unittest.TestCase):
+    """Omi's notes on who the owner is, and memories that also name someone else."""
+
+    def setUp(self) -> None:
+        reset_db()
+        self.memories = plant_owner()
+        plant_notes(
+            ("n1", "wants", "Wants a badminton partner."),
+            ("n2", "moment", "Is writing a workbook."),
+            ("n3", "views", "CANARY-VIEW thinks luck beats work."),
+            ("n4", "cannot_stand", "CANARY-CANNOT-STAND rude people."),
+            ("n5", "loves", "Mail is CANARY-NOTE-CONTACT someone@example.com."),
+        )
+        self.with_friend = memory("club", "Runs a book club with CANARY-NAME on Sundays.", about=["CANARY-NAME"])
+
+    def test_notes_are_sources_except_the_private_kinds(self) -> None:
+        sources = {(source.kind, source.id): source for source in card_sources(OWNER)}
+
+        self.assertEqual({key for key in sources if key[0] == "note"}, {("note", "n1"), ("note", "n2")})
+        self.assertFalse(sources[("note", "n1")].others)
+
+    def test_a_memory_that_names_someone_comes_without_the_name_and_is_marked(self) -> None:
+        source = {(source.kind, source.id): source for source in card_sources(OWNER)}[("memory", self.with_friend["id"])]
+
+        self.assertEqual((source.text, source.others), ("Runs a book club with [name] on Sundays.", True))
+        with patch("agent.guest.card.draft_card_lines", wraps=draft_card_lines) as draft, patch("agent.guest.never.check_card_lines", flags()) as check:
+            run(draft_card(OWNER, "personal"))
+        sent = draft.call_args.args[0] + check.call_args.args[0]
+        self.assertFalse([canary for canary in (*CANARIES, "CANARY-NAME", "CANARY-VIEW", "CANARY-CANNOT-STAND", "CANARY-NOTE-CONTACT") if canary in sent])
+        marked = [item for item in json.loads(draft.call_args.args[0])["sources"] if item.get("others")]
+        self.assertEqual([item["text"] for item in marked], ["Runs a book club with [name] on Sundays."])
+
+    def test_a_drafted_line_that_still_points_at_someone_else_is_dropped(self) -> None:
+        refs = {source.id: f"s{index}" for index, source in enumerate(card_sources(OWNER), start=1)}
+        written = {"lines": [{"text": "Runs a book club with [name].", "from": [refs[self.with_friend["id"]]]}, {"text": "Runs a book club.", "from": [refs[self.with_friend["id"]]]}]}
+        with patch("agent.guest.card.draft_card_lines", AsyncMock(return_value=written)), patch("agent.guest.never.check_card_lines", flags()):
+            drafted = run(draft_card(OWNER, "personal"))
+
+        self.assertEqual(([line["text"] for line in drafted.added], drafted.skipped), (["Runs a book club."], 1))
+
+    def test_a_line_is_tied_to_the_memory_first_then_the_note_then_the_vibe_area(self) -> None:
+        refs = {source.id: f"s{index}" for index, source in enumerate(card_sources(OWNER), start=1)}
+        written = {
+            "lines": [
+                {"text": "From a note and a vibe line.", "from": [refs["n1"], refs["interests"]]},
+                {"text": "From a memory and a note.", "from": [refs[self.memories["work"]["id"]], refs["n2"]]},
+            ]
+        }
+        with patch("agent.guest.card.draft_card_lines", AsyncMock(return_value=written)), patch("agent.guest.never.check_card_lines", flags()):
+            run(draft_card(OWNER, "work"))
+
+        tied = {line["text"]: (line["source_kind"], line["source_id"]) for line in list_card_lines(OWNER, "work")}
+        self.assertEqual(tied, {"From a note and a vibe line.": ("note", "n1"), "From a memory and a note.": ("memory", self.memories["work"]["id"])})
+
+    def test_a_note_line_goes_when_its_proof_is_deleted_and_stays_when_the_note_is_only_rewritten(self) -> None:
+        save_conversation({"id": "c2", "status": "active", "messages": [{"role": "user", "content": "hello"}]}, OWNER)
+        plant_notes(("n1", "wants", "Wants a badminton partner."), chat="c2")
+        add_card_line(OWNER, "personal", "Wants a badminton partner.", source_kind="note", source_id="n1", status="approved")
+        add_card_line(OWNER, "personal", "Is writing a workbook.", source_kind="note", source_id="n2", status="approved")
+
+        # A rebuild that drops n2 and keeps n1 under a new wording: both lines stay.
+        set_match_notes(OWNER, {**get_match_notes(OWNER), "notes": [{**get_match_notes(OWNER)["notes"][0], "text": "Looks for a badminton partner."}]})
+        tidy_card(OWNER)
+        self.assertEqual(len(approved_card_lines(OWNER, "personal")), 2)
+
+        # The chat that proved n1 is deleted: the note goes, and its line with it.
+        self.assertTrue(delete_conversation("c2", OWNER))
+        self.assertEqual(get_match_notes(OWNER)["notes"], [])
+        self.assertEqual([line["text"] for line in approved_card_lines(OWNER, "personal")], ["Is writing a workbook."])
+
+    def test_deleting_the_one_message_that_proved_a_note_takes_its_line_too(self) -> None:
+        save_conversation({"id": "c3", "status": "active", "messages": [{"role": "user", "content": "one"}, {"role": "user", "content": "two"}]}, OWNER)
+        proof = [{"conversation_id": "c3", "message_index": index, "sent_at": "2026-09-10T10:00:00+00:00"} for index in (0, 1)]
+        set_match_notes(OWNER, {"version": 1, "notes": [{"id": "a", "kind": "loves", "text": "Loves trains.", "evidence": proof[:1]}, {"id": "b", "kind": "wants", "text": "Wants a hiking group.", "evidence": proof}]})
+        add_card_line(OWNER, "personal", "Loves trains.", source_kind="note", source_id="a", status="approved")
+        add_card_line(OWNER, "personal", "Wants a hiking group.", source_kind="note", source_id="b", status="approved")
+
+        delete_conversation_messages(OWNER, "c3", [0])
+
+        # Note b still has its second message as proof; note a had only the deleted one.
+        self.assertEqual([note["id"] for note in get_match_notes(OWNER)["notes"]], ["b"])
+        self.assertEqual([line["text"] for line in approved_card_lines(OWNER, "personal")], ["Wants a hiking group."])
 
 
 class DeadSourceTest(unittest.TestCase):

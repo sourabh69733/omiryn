@@ -33,7 +33,7 @@ LINE_DRAFT, LINE_APPROVED, LINE_REMOVED = "draft", "approved", "removed"
 LINE_STATUSES = (LINE_DRAFT, LINE_APPROVED, LINE_REMOVED)
 # Where a line came from: a public vibe line, a memory, typed by the owner, or the owner's
 # answer to a passed-on question.
-LINE_SOURCES = ("vibe", "memory", "owner", "answer")
+LINE_SOURCES = ("vibe", "memory", "note", "owner", "answer")
 
 LINK_ACTIVE, LINK_EXPIRED, LINK_REVOKED, LINK_FULL = "active", "expired", "revoked", "full"
 
@@ -150,6 +150,27 @@ def drop_card_lines_with_dead_sources(
                 for row in rows
                 if row["source_kind"] == "vibe" and not set(_source_ids(row["source_id"])) <= live_vibe_areas
             }
+        if not dead:
+            return 0
+        result = connection.execute(share_card_lines.delete().where(share_card_lines.c.id.in_(dead)))
+    return int(result.rowcount or 0)
+
+
+def drop_card_lines_from_notes(user_id: str, note_ids: set[str]) -> int:
+    """Delete card lines written from match notes that are gone because their proof was deleted.
+    A note that a rebuild only rewrote is not gone: the owner's approved words stay."""
+    if not note_ids:
+        return 0
+    owner_id = _require_user_id(user_id, "share card line")
+    with ENGINE.begin() as connection:
+        rows = connection.execute(
+            select(share_card_lines.c.id, share_card_lines.c.source_id).where(
+                share_card_lines.c.user_id == owner_id,
+                share_card_lines.c.source_kind == "note",
+                share_card_lines.c.source_id.is_not(None),
+            )
+        ).mappings().all()
+        dead = [row["id"] for row in rows if set(_source_ids(row["source_id"])) & note_ids]
         if not dead:
             return 0
         result = connection.execute(share_card_lines.delete().where(share_card_lines.c.id.in_(dead)))
@@ -735,6 +756,7 @@ __all__ = [
     "LINE_DRAFT",
     "LINE_REMOVED",
     "LINE_SOURCES",
+    "drop_card_lines_from_notes",
     "LINK_ACTIVE",
     "LINK_EXPIRED",
     "LINK_FULL",

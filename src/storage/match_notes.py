@@ -39,24 +39,34 @@ def set_match_notes(user_id: str, stored: dict[str, Any]) -> dict[str, Any]:
     return stored
 
 
-def drop_match_note_proof_from_conversation(user_id: str, conversation_id: str) -> int:
-    """A chat was deleted: its messages stop being proof. A note left with no proof goes with it,
-    the same rule memories and vibe lines follow. Returns how many notes were removed."""
+def drop_match_note_proof_from_conversation(user_id: str, conversation_id: str, message_indexes: set[int] | None = None) -> int:
+    """A chat was deleted, or some of its messages: they stop being proof. A note left with no
+    proof goes with it, the same rule memories and vibe lines follow, and so does a card line
+    written from that note. Returns how many notes were removed."""
     stored = get_match_notes(user_id)
     if not stored:
         return 0
-    kept, removed, changed = [], 0, False
+    kept, gone, changed = [], set(), False
     for note in stored["notes"]:
-        proof = [item for item in note.get("evidence") or [] if item.get("conversation_id") != conversation_id]
+        proof = [
+            item
+            for item in note.get("evidence") or []
+            if item.get("conversation_id") != conversation_id or (message_indexes is not None and item.get("message_index") not in message_indexes)
+        ]
         if len(proof) != len(note.get("evidence") or []):
             changed = True
         if proof:
             kept.append({**note, "evidence": proof})
         else:
-            removed += 1
+            gone.add(str(note.get("id") or ""))
     if changed:
         set_match_notes(user_id, {**stored, "notes": kept})
-    return removed
+    if gone:
+        # A card line written from a note that lost its proof goes with the note.
+        from .share import drop_card_lines_from_notes
+
+        drop_card_lines_from_notes(user_id, gone - {""})
+    return len(gone)
 
 
 def forget_upload_in_match_notes(user_id: str, source_id: str) -> None:

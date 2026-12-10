@@ -114,6 +114,9 @@ def delete_conversation_messages(user_id: str, conversation_id: str, message_ind
             )
         )
     drop_vibe_proof_from_conversation(owner_id, conversation_id, set(indexes))
+    from .match_notes import drop_match_note_proof_from_conversation
+
+    drop_match_note_proof_from_conversation(owner_id, conversation_id, set(indexes))
     return {**impact, "message_indexes": indexes}
 
 
