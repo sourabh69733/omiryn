@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from agent.guest.card import MAX_LINES_PER_CONTEXT, card_sources, draft_card, tidy_card
+from agent.guest.card import MAX_LINES_PER_CONTEXT, MAX_OWN_WORDS_CHARS, OWN_WORDS_BATCH, card_sources, draft_card, lines_from_own_words, tidy_card
 from agent.guest.never import NeverCheckFailed, code_findings, never_topics_in, refusal_text
 from agent.providers import draft_card_lines
 from storage import (
@@ -28,7 +28,7 @@ from storage import (
 )
 from storage.database import ENGINE
 from storage.match_notes import get_match_notes, set_match_notes
-from storage.schema import agent_usage_events, share_card_lines
+from storage.schema import agent_usage_events, metadata, share_card_lines
 
 OWNER, OTHER = "card-owner", "card-other"
 # Planted in everything a draft must never be written from. None may reach a model.
@@ -299,6 +299,114 @@ class MoreSourcesTest(unittest.TestCase):
         self.assertEqual([line["text"] for line in approved_card_lines(OWNER, "personal")], ["Wants a hiking group."])
 
 
+def writes(*lines: tuple[str, list[str]]) -> AsyncMock:
+    """A model that writes the given lines for the given cards."""
+    return AsyncMock(return_value={"lines": [{"text": text, "cards": cards} for text, cards in lines]})
+
+
+class OwnWordsTest(unittest.TestCase):
+    """The owner tells Omi about themselves; Omi turns it into draft lines on the right cards."""
+
+    def setUp(self) -> None:
+        reset_db()
+
+    def tell(self, text: str, writer: AsyncMock | None = None, check: AsyncMock | None = None):
+        with patch("agent.guest.card.card_lines_from_own_words", writer) if writer else patch.dict(os.environ, {}), patch("agent.guest.never.check_card_lines", check or flags()):
+            return run(lines_from_own_words(OWNER, text))
+
+    def test_lines_are_drafts_on_the_cards_the_model_names_and_nothing_is_live(self) -> None:
+        told = self.tell(
+            "anything",
+            writes(("Builds robots for farms.", ["work"]), ("Plays the tabla.", ["personal"]), ("Speaks Marathi and English.", ["work", "personal"]), ("Goes nowhere.", ["holiday"]), ("No card.", [])),
+        )
+
+        self.assertEqual((len(told.added), told.skipped, told.refused, told.full), (4, 2, [], []))
+        self.assertEqual([line["text"] for line in list_card_lines(OWNER, "work")], ["Builds robots for farms.", "Speaks Marathi and English."])
+        self.assertEqual([line["text"] for line in list_card_lines(OWNER, "personal")], ["Plays the tabla.", "Speaks Marathi and English."])
+        self.assertEqual({(line["source_kind"], line["source_id"], line["status"]) for line in list_card_lines(OWNER)}, {("told", None, "draft")})
+        self.assertEqual(approved_card_lines(OWNER, "work") + approved_card_lines(OWNER, "personal"), [])
+
+    def test_a_never_topic_keeps_the_line_off_every_card_and_the_owner_is_told_which(self) -> None:
+        told = self.tell(
+            "anything",
+            writes(("Has asthma.", ["work", "personal"]), ("Builds robots.", ["work"]), ("Earns well.", ["work"])),
+            flags((0, ["health"]), (2, ["money", "health"])),
+        )
+
+        self.assertEqual(([line["text"] for line in told.added], told.skipped, told.refused), (["Builds robots."], 2, ["health", "money"]))
+        self.assertEqual([line["text"] for line in list_card_lines(OWNER)], ["Builds robots."])
+
+    def test_repeats_removed_lines_long_lines_and_lines_past_the_room_are_dropped(self) -> None:
+        add_card_line(OWNER, "work", "Builds robots for farms.", source_kind="owner", status="approved")
+        gone = add_card_line(OWNER, "work", "Likes cricket.", source_kind="owner", status="approved")
+        update_card_line(OWNER, gone["id"], status="removed")
+        for index in range(MAX_LINES_PER_CONTEXT - 1):
+            add_card_line(OWNER, "personal", f"Line {index}.", source_kind="owner", status="approved")
+        writer = writes(
+            ("builds robots for farms", ["work", "personal"]),  # on the work card already: goes on personal only
+            ("Likes cricket!", ["work"]),  # the owner took it off
+            ("x" * 161, ["work"]),
+            ("Plays the tabla.", ["personal"]),  # personal is full by now
+            ("Is new.", ["work"]),
+            ("Is new.", ["work"]),
+        )
+
+        told = self.tell("anything", writer)
+
+        self.assertEqual([(line["context"], line["text"]) for line in told.added], [("personal", "builds robots for farms"), ("work", "Is new.")])
+        self.assertEqual(told.skipped, 4)
+        sent = json.loads(writer.call_args.args[0])
+        self.assertEqual((sent["cards"]["work"]["on_card"], sent["cards"]["work"]["removed"]), (["Builds robots for farms."], ["Likes cricket."]))
+        self.assertEqual((sent["cards"]["work"]["max_lines"], sent["cards"]["personal"]["max_lines"]), (OWN_WORDS_BATCH, 1))
+
+    def test_a_full_card_is_not_written_for_and_two_full_cards_cost_no_model_call(self) -> None:
+        for index in range(MAX_LINES_PER_CONTEXT):
+            add_card_line(OWNER, "work", f"Line {index}.", source_kind="owner", status="approved")
+        writer = writes(("Plays the tabla.", ["work", "personal"]))
+        told = self.tell("anything", writer)
+        self.assertEqual((told.full, [line["context"] for line in told.added]), (["work"], ["personal"]))
+        self.assertEqual(list(json.loads(writer.call_args.args[0])["cards"]), ["personal"])
+
+        for index in range(MAX_LINES_PER_CONTEXT - 1):
+            add_card_line(OWNER, "personal", f"Line {index}.", source_kind="owner", status="approved")
+        silent = AsyncMock()
+        self.assertEqual(self.tell("anything", silent).full, ["work", "personal"])
+        silent.assert_not_called()
+
+    def test_contact_details_never_reach_the_model_and_the_text_is_not_kept(self) -> None:
+        writer = writes(("Builds robots for farms.", ["work"]))
+        self.tell("CANARY-TOLD I build robots for farms. Mail someone@example.com or call +91 98765 43210, see www.example.com/me.", writer)
+
+        sent = writer.call_args.args[0]
+        for detail in ("someone@example.com", "98765", "www.example.com"):
+            self.assertNotIn(detail, sent)
+        self.assertIn("CANARY-TOLD I build robots for farms.", sent)
+        with ENGINE.begin() as connection:
+            kept = [table.name for table in metadata.sorted_tables if "CANARY-TOLD" in str(connection.execute(select(table)).all())]
+        self.assertEqual(kept, [])
+
+    def test_nothing_is_saved_when_the_lines_cannot_be_checked(self) -> None:
+        with self.assertRaises(NeverCheckFailed):
+            self.tell("anything", writes(("Builds robots.", ["work"])), AsyncMock(side_effect=RuntimeError("down")))
+        self.assertEqual(list_card_lines(OWNER), [])
+
+    def test_empty_and_too_long_texts_are_refused_before_any_model_call(self) -> None:
+        silent = AsyncMock()
+        for text in ("", "   \n ", "x" * (MAX_OWN_WORDS_CHARS + 1)):
+            with self.assertRaises(ValueError):
+                self.tell(text, silent)
+        silent.assert_not_called()
+
+    def test_the_call_is_booked_to_the_owner_under_its_own_kind(self) -> None:
+        # The stand-in model makes one line of each sentence, on both cards.
+        told = self.tell("Builds robots for farms. Plays the tabla.")
+
+        self.assertEqual(len(told.added), 4)
+        with ENGINE.begin() as connection:
+            rows = connection.execute(select(agent_usage_events.c.user_id, agent_usage_events.c.request_kind)).all()
+        self.assertEqual([tuple(row) for row in rows], [(OWNER, "share_card_tell")])
+
+
 class DeadSourceTest(unittest.TestCase):
     def setUp(self) -> None:
         reset_db()
@@ -346,6 +454,7 @@ class CardRoutesTest(unittest.TestCase):
             for response in (
                 self.client.get("/api/me/card"),
                 self.client.post("/api/me/card/draft", json={"context": "work"}),
+                self.client.post("/api/me/card/tell", json={"text": "Builds data tools."}),
                 self.client.post("/api/me/card/lines", json={"context": "work", "text": "Builds data tools."}),
                 self.client.patch("/api/me/card/lines/x", json={"status": "approved"}),
             ):
@@ -368,6 +477,27 @@ class CardRoutesTest(unittest.TestCase):
         self.assertEqual(approved_card_lines(OWNER, "personal"), [])
         card = self.client.get("/api/me/card", params={"context": "work"}).json()
         self.assertEqual(sorted(line["status"] for line in card["lines"]), ["approved", "draft"])
+
+    def test_the_owner_tells_omi_and_gets_drafts_on_both_cards(self) -> None:
+        writer = writes(("Builds robots for farms.", ["work"]), ("Plays the tabla.", ["personal"]), ("Has asthma.", ["personal"]))
+        with patch("agent.guest.card.card_lines_from_own_words", writer), patch("agent.guest.never.check_card_lines", flags((2, ["health"]))):
+            response = self.client.post("/api/me/card/tell", json={"text": "I build robots for farms, play the tabla and have asthma."})
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual([(line["context"], line["text"], line["status"], line["source_kind"]) for line in body["added"]], [("work", "Builds robots for farms.", "draft", "told"), ("personal", "Plays the tabla.", "draft", "told")])
+        self.assertEqual((body["skipped"], body["refused"], body["full"], len(body["lines"])), (1, ["health"], [], 2))
+        self.assertEqual(approved_card_lines(self.user, "work"), [])
+
+    def test_own_words_bad_input_and_a_model_that_is_down(self) -> None:
+        self.assertEqual(self.client.post("/api/me/card/tell", json={"text": ""}).status_code, 422)
+        self.assertEqual(self.client.post("/api/me/card/tell", json={"text": "x" * (MAX_OWN_WORDS_CHARS + 1)}).status_code, 422)
+        self.assertEqual(self.client.post("/api/me/card/tell", json={"text": "   "}).status_code, 422)
+        with patch("agent.guest.card.card_lines_from_own_words", AsyncMock(side_effect=RuntimeError("down"))):
+            self.assertEqual(self.client.post("/api/me/card/tell", json={"text": "I build robots."}).status_code, 503)
+        with patch("agent.guest.card.card_lines_from_own_words", writes(("Builds robots.", ["work"]))), patch("agent.guest.never.check_card_lines", AsyncMock(side_effect=RuntimeError("down"))):
+            self.assertEqual(self.client.post("/api/me/card/tell", json={"text": "I build robots."}).status_code, 503)
+        self.assertEqual(list_card_lines(self.user), [])
 
     def test_the_owners_own_line_is_live_at_once(self) -> None:
         response = self._add("  Mentors two\npeople.  ")

@@ -17,14 +17,16 @@ from pydantic import BaseModel, Field
 from agent.guest.card import (
     MAX_LINE_CHARS,
     MAX_LINES_PER_CONTEXT,
+    MAX_OWN_WORDS_CHARS,
     CardFull,
     LineRefused,
     add_owner_line,
     change_line,
     draft_card,
+    lines_from_own_words,
     tidy_card,
 )
-from agent.guest.never import NeverCheckFailed, refusal_text
+from agent.guest.never import NeverCheckFailed, refusal_text, topic_labels
 from security.auth import CurrentUser, require_user
 from storage import (
     answer_share_question,
@@ -73,6 +75,11 @@ router = APIRouter(dependencies=[Depends(_require_enabled)])
 
 class DraftRequest(BaseModel):
     context: Context
+
+
+class OwnWords(BaseModel):
+    # What the owner wrote about themselves. Used once to write lines; not stored.
+    text: str = Field(min_length=1, max_length=MAX_OWN_WORDS_CHARS)
 
 
 class NewLine(BaseModel):
@@ -130,6 +137,31 @@ async def draft_card_lines_route(payload: DraftRequest, user: CurrentUser = Depe
         "skipped": drafted.skipped,
         "reason": drafted.reason,
         **_card_payload(owner.id, payload.context),
+    }
+
+
+@router.post("/api/me/card/tell")
+async def lines_from_own_words_route(payload: OwnWords, user: CurrentUser = Depends(require_user)) -> dict[str, object]:
+    """The owner tells Omi about themselves in their own words. Omi turns it into draft lines and
+    sorts them onto the Work and the Personal card. The text is not kept."""
+    owner = _owner(user)
+    enforce_user_action_limit(owner.id, CARD_DRAFT_LIMIT)
+    try:
+        told = await lines_from_own_words(owner.id, payload.text)
+    except NeverCheckFailed as error:
+        raise _could_not_check(owner.id, error) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail="Write a few words about yourself first.") from error
+    except Exception as error:  # the model failed; the card is unchanged
+        logger.warning("share.card.tell_failed user_id=%s error=%s", owner.id, type(error).__name__)
+        raise HTTPException(status_code=503, detail="Omi could not write lines right now. Your card is unchanged. Try again in a minute.") from error
+    return {
+        "added": told.added,
+        "skipped": told.skipped,
+        # Never topics that kept something off a card, as the owner reads them.
+        "refused": topic_labels(told.refused),
+        "full": told.full,
+        **_card_payload(owner.id, None),
     }
 
 
@@ -334,6 +366,7 @@ def _card_payload(user_id: str, context: str | None) -> dict[str, object]:
         "lines": list_card_lines(user_id, context),
         "max_lines": MAX_LINES_PER_CONTEXT,
         "max_chars": MAX_LINE_CHARS,
+        "max_own_words": MAX_OWN_WORDS_CHARS,
     }
 
 
