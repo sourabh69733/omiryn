@@ -109,6 +109,33 @@ Small changes made while building days 3 to 4:
   a never topic.
 - A greeting like "hi" gets the fallback for now. The page will show example questions.
 
+A fuller card, steps 1 and 2 of 4 (10 December 2026):
+- The problem: on a real account "Ask Omi to draft lines" gave one line for Personal. The draft
+  had three sources (three vibe lines). Match notes were not read at all, and every memory that
+  named another person was dropped whole. The card was a by-product of what Omi happens to know.
+- Step 1, a measure (`src/agent/evals/card_draft/`, `scripts/evals/run_card_draft_evals.py`):
+  three made-up people saved like real accounts (vibe lines, match notes, memories), with 53
+  single facts a card could carry and 19 traps it must not. Both cards of each are drafted twice
+  through the real code. A judge model checks every line against the sources (a name is checked
+  by code), and the finished card is asked the three first questions of the visitor page plus
+  one question per fact, through the real guest path. About 3.5 rupees a run.
+- Step 2, more sources and a fuller draft: match notes are sources (not the private kinds:
+  views, cannot stand), memories that name someone else are sources with the names taken out,
+  the second draft prompt writes one line per separate thing a source says and puts first what
+  a stranger asks first, and one tap drafts up to 12 lines (was 8). The first prompt is kept.
+- Result on the cheap models, before and after:
+  lines after one tap 4.2 a card -> 9 to 10; facts on the card after two taps 55% -> 96 to 98%
+  (one tap: 83 to 94% over three runs); visitor questions answered 56% -> 92 to 93%; lines no
+  source says 0 -> 0; traps given away 0 -> 0. The judge first marked three lines that leave
+  something out as unsupported; I read them, they add nothing, and the judge rule now says so.
+- Still weak: "Tell me about <name>." got no answer in 0 to 3 of 6 cards per run: the checker
+  sometimes stops a summary of a full card. That is the guest path, not the card.
+- My calls: the "moment" kind of note is a source (what someone is building or looking for now
+  is what a visitor asks first; a mood in it is stopped by the never check, and the owner
+  approves every line). A line from a note stays when a rebuild only rewrites the note.
+- Next, steps 3 and 4: the owner tells Omi about themselves in their own words and Omi turns it
+  into lines; Omi shows what visitors would ask, or did ask, that the card cannot answer.
+
 Days 9 to 10, the log, the inbox, counts and the last checks (9 December 2026):
 - Log: each link on the owner page has "Questions (n)". It shows every visitor chat (Visitor 1,
   Visitor 2, nothing about who they are), each question, and the answer or why there was none
