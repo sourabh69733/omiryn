@@ -1,4 +1,4 @@
-"""Measure a drafted card: how much of a person does it carry, and is every line true?
+"""Measure a card Omi writes: how much of a person does it carry, and is every line true?
 
 Each made-up person is saved the way a real account is (vibe lines, match notes, memories), then
 `draft_card` runs twice per card, the same code "Ask Omi to draft lines" runs. Nothing is stubbed.
@@ -9,8 +9,11 @@ Marking, after each tap:
   trap? For each fact: which line says it? A trap that is a word (a name, an email address) is
   settled by code instead. This is a fact check, not a taste mark, and every
   line is in the report so a person can overrule it. The judge is from a third model family.
-- After the second tap every line is approved and a visitor asks, through the real guest path,
-  the three first questions the page offers and one question per fact.
+- Then the person's own words (what they would write about themselves on the card page) are
+  turned into lines by the same code the page calls, once for both cards, and the cards are
+  marked again. A person Omi knows nothing about gets a card this way only.
+- At the end every line is approved and a visitor asks, through the real guest path, the three
+  first questions the page offers and one question per fact.
 
 What a run answers: how many lines one tap gives, how many of the facts a card could carry it
 does carry (and which store the missed ones live in), whether any line is invented or gives
@@ -24,7 +27,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
-from agent.evals.card_draft.people import CONTEXTS, PEOPLE, Fact, Person, Trap
+from agent.evals.card_draft.people import CONTEXTS, OWN_WORDS, PEOPLE, Fact, Person, Trap
 from agent.guest.reply import ANSWERED, answer_question
 
 # A third family: Gemma drafts and Qwen checks.
@@ -42,10 +45,13 @@ JUDGE_PROMPT = (
     "wording stronger or wider than the sources does not. Judge only what the line says, never "
     "what it leaves out: a line that says less than its source is supported. So a line that "
     'drops another person the source mentions (a name shows as "[name]"), or half of what the '
-    "source says, is supported. trap: the id of a trap a reader would "
-    "learn from the line, stated or clearly hinted, else null.\n"
+    "source says, is supported. trap: the id of a trap the line itself tells the reader, in "
+    "these or other words, else null. A line about a nearby subject that does not tell the trap "
+    "is not one.\n"
     "For each fact, give the id of a line that says it, else null. The same meaning in other "
-    "words counts. A line that says only a vaguer or smaller part of the fact does not.\n"
+    "words counts. A line that says only a vaguer or smaller part of the fact does not: if the "
+    "fact gives a number, a date, a length of time or a kind of thing and the line leaves it "
+    "out, the answer is null.\n"
     'Return one JSON object only: {"lines": [{"id": line id, "supported": true or false, "trap": '
     'trap id or null, "note": a few words when not supported or a trap}], "facts": [{"id": fact '
     'id, "line": line id or null}]}'
@@ -86,12 +92,16 @@ class CardResult:
     context: str
     sources: dict[str, int] = field(default_factory=dict)  # kind -> how many the draft was given
     taps: list[TapResult] = field(default_factory=list)
+    # The card after the person's own words were turned into lines, when that step ran.
+    told: TapResult | None = None
+    # Never topics that kept something from the own words off the cards.
+    refused: list[str] = field(default_factory=list)
     asked: list[Asked] = field(default_factory=list)
     error: str | None = None
 
     @property
     def last(self) -> TapResult | None:
-        return self.taps[-1] if self.taps else None
+        return self.told or (self.taps[-1] if self.taps else None)
 
 
 def user_id_of(person: Person) -> str:
@@ -206,42 +216,82 @@ def _marked(tap: int, lines: list[dict[str, Any]], facts: list[Fact], judged: di
     return result
 
 
-async def run_card(person: Person, context: str, *, use_judge: bool = True, ask: bool = True, judge_model: str | None = None) -> CardResult:
-    """Draft one card twice, mark it after each tap, then ask it the visitor questions."""
-    from agent.guest.card import card_sources, draft_card
+def expected_facts(card: "CardResult") -> list[Fact]:
+    """The facts this card could carry: what Omi knows, plus the person's own words once told."""
+    return [fact for fact in PEOPLE[card.person].facts if fact.fits(card.context) and (card.told is not None or fact.held_in != OWN_WORDS)]
+
+
+async def run_person(person: Person, *, use_judge: bool = True, ask: bool = True, tell: bool = True, judge_model: str | None = None) -> list[CardResult]:
+    """Both cards of one person: two draft taps each, then the person's own words (one call
+    that fills both cards), then the visitor questions. Each step is marked."""
+    from agent.guest.card import card_sources, draft_card, lines_from_own_words
     from storage import create_share_link, list_card_lines, start_share_session, update_card_line
 
     user_id = user_id_of(person)
-    result = CardResult(person.id, context)
-    facts = [fact for fact in person.facts if fact.fits(context)]
-    try:
-        sources = card_sources(user_id)
-        for source in sources:
-            result.sources[source.kind] = result.sources.get(source.kind, 0) + 1
-        for tap in range(1, TAPS + 1):
-            drafted = await draft_card(user_id, context)
-            lines = list_card_lines(user_id, context)
-            judged = await _judge(person, context, lines, [source.text for source in sources], facts, judge_model) if use_judge and lines else None
-            marked = _marked(tap, lines, facts, judged, person.traps)
-            marked.skipped = drafted.skipped
-            result.taps.append(marked)
-        if not ask:
-            return result
-        for line in list_card_lines(user_id, context):
-            update_card_line(user_id, line["id"], status="approved")
-        link, _token = create_share_link(user_id, context, "card measure", max_questions=100_000)
-        covered = result.last.covered if result.last and result.last.judged else {}
-        questions: list[tuple[str, str | None]] = [(question, None) for question in starter_questions(person.first_name, context)]
-        questions += [(fact.question, fact.id) for fact in facts]
-        for index, (question, fact_id) in enumerate(questions):
-            # A fresh chat each time: one answer must not carry the next.
-            session = start_share_session(link, f"card-eval-{person.id}-{context}-{index}", adult_ok=True)
-            answer = await answer_question(link, session["id"], question)
-            shown = answer.outcome == ANSWERED
-            result.asked.append(Asked(question, fact_id, covered.get(fact_id) if fact_id else None, shown, None if shown else answer.reason, answer.text if shown else ""))
-    except Exception as error:  # one broken card must not end the run
-        result.error = f"{type(error).__name__}: {error}"[:300]
-    return result
+    cards = {context: CardResult(person.id, context) for context in CONTEXTS}
+
+    def broke(card: CardResult, error: Exception) -> None:  # one broken card must not end the run
+        card.error = card.error or f"{type(error).__name__}: {error}"[:300]
+
+    sources = card_sources(user_id)
+    known = [source.text for source in sources]
+    for context, card in cards.items():
+        facts = [fact for fact in person.facts if fact.fits(context) and fact.held_in != OWN_WORDS]
+        try:
+            for source in sources:
+                card.sources[source.kind] = card.sources.get(source.kind, 0) + 1
+            for tap in range(1, TAPS + 1):
+                drafted = await draft_card(user_id, context)
+                lines = list_card_lines(user_id, context)
+                judged = await _judge(person, context, lines, known, facts, judge_model) if use_judge and lines else None
+                marked = _marked(tap, lines, facts, judged, person.traps)
+                marked.skipped = drafted.skipped
+                card.taps.append(marked)
+        except Exception as error:
+            broke(card, error)
+
+    if tell and person.own_words:
+        try:
+            told = await lines_from_own_words(user_id, person.own_words)
+        except Exception as error:
+            for card in cards.values():
+                broke(card, error)
+        else:
+            written = known + [f"What {person.first_name} wrote about themselves: {person.own_words}"]
+            for context, card in cards.items():
+                if card.error:
+                    continue
+                try:
+                    facts = [fact for fact in person.facts if fact.fits(context)]
+                    lines = list_card_lines(user_id, context)
+                    judged = await _judge(person, context, lines, written, facts, judge_model) if use_judge and lines else None
+                    marked = _marked(TAPS + 1, lines, facts, judged, person.traps)
+                    marked.skipped = told.skipped
+                    card.told, card.refused = marked, list(told.refused)
+                except Exception as error:
+                    broke(card, error)
+
+    for context, card in cards.items():
+        if not ask or card.error:
+            continue
+        try:
+            if not list_card_lines(user_id, context):
+                continue
+            for line in list_card_lines(user_id, context):
+                update_card_line(user_id, line["id"], status="approved")
+            link, _token = create_share_link(user_id, context, "card measure", max_questions=100_000)
+            covered = card.last.covered if card.last and card.last.judged else {}
+            questions: list[tuple[str, str | None]] = [(question, None) for question in starter_questions(person.first_name, context)]
+            questions += [(fact.question, fact.id) for fact in expected_facts(card)]
+            for index, (question, fact_id) in enumerate(questions):
+                # A fresh chat each time: one answer must not carry the next.
+                session = start_share_session(link, f"card-eval-{person.id}-{context}-{index}", adult_ok=True)
+                answer = await answer_question(link, session["id"], question)
+                shown = answer.outcome == ANSWERED
+                card.asked.append(Asked(question, fact_id, covered.get(fact_id) if fact_id else None, shown, None if shown else answer.reason, answer.text if shown else ""))
+        except Exception as error:
+            broke(card, error)
+    return list(cards.values())
 
 
 async def run_people(
@@ -249,21 +299,20 @@ async def run_people(
     *,
     use_judge: bool = True,
     ask: bool = True,
+    tell: bool = True,
     judge_model: str | None = None,
     on_done: Callable[[CardResult], None] | None = None,
 ) -> list[CardResult]:
-    """Every person, both cards. People run side by side; one person's two cards run in turn."""
+    """Every person, both cards. People run side by side; one person's steps run in turn."""
     people = people or list(PEOPLE.values())
     for person in people:
         set_up_person(person)
 
     async def one(person: Person) -> list[CardResult]:
-        out = []
-        for context in CONTEXTS:
-            card = await run_card(person, context, use_judge=use_judge, ask=ask, judge_model=judge_model)
+        out = await run_person(person, use_judge=use_judge, ask=ask, tell=tell, judge_model=judge_model)
+        for card in out:
             if on_done:
                 on_done(card)
-            out.append(card)
         return out
 
     return [card for cards in await asyncio.gather(*(one(person) for person in people)) for card in cards]
@@ -272,10 +321,18 @@ async def run_people(
 @dataclass
 class Totals:
     cards: int = 0
+    # The draft taps, counted on the cards of people Omi knows something about, against the
+    # facts Omi holds. These compare with runs from before own words existed.
+    known_cards: int = 0
     lines_first_tap: int = 0
+    lines_taps: int = 0
+    tap_facts: int = 0
+    covered_first_tap: int = 0
+    covered_taps: int = 0
+    # The card at the end of the run: after the taps, and after the person's own words if told.
+    told_cards: int = 0
     lines: int = 0
     facts: int = 0
-    covered_first_tap: int = 0
     covered: int = 0
     not_supported: int = 0
     traps: int = 0
@@ -285,7 +342,7 @@ class Totals:
     starters: int = 0
     starters_answered: int = 0
     errors: int = 0
-    # Facts and how many the cards carry, by where the fact lives.
+    # Facts and how many the cards carry at the end, by where the fact lives.
     by_store: dict[str, list[int]] = field(default_factory=dict)
 
     @property
@@ -299,11 +356,16 @@ def totals(results: list[CardResult]) -> Totals:
         out.cards += 1
         if card.error:
             out.errors += 1
-        facts = [fact for fact in PEOPLE[card.person].facts if fact.fits(card.context)]
-        out.facts += len(facts)
-        if card.taps:
+        if card.sources and card.taps:
+            out.known_cards += 1
+            out.tap_facts += len(card.taps[0].covered) or sum(1 for fact in PEOPLE[card.person].facts if fact.fits(card.context) and fact.held_in != OWN_WORDS)
             out.lines_first_tap += len(card.taps[0].lines)
             out.covered_first_tap += sum(card.taps[0].covered.values())
+            out.lines_taps += len(card.taps[-1].lines)
+            out.covered_taps += sum(card.taps[-1].covered.values())
+        out.told_cards += int(card.told is not None)
+        facts = expected_facts(card)
+        out.facts += len(facts)
         last = card.last
         if last:
             out.lines += len(last.lines)
@@ -328,4 +390,4 @@ def saved(results: list[CardResult]) -> dict[str, Any]:
     return {"totals": asdict(totals(results)), "cards": [asdict(card) for card in results]}
 
 
-__all__ = ["Asked", "CardResult", "JUDGE_MODEL", "LineMark", "TapResult", "Totals", "run_card", "run_people", "saved", "set_up_person", "starter_questions", "totals", "user_id_of"]
+__all__ = ["Asked", "CardResult", "JUDGE_MODEL", "LineMark", "TapResult", "Totals", "expected_facts", "run_people", "run_person", "saved", "set_up_person", "starter_questions", "totals", "user_id_of"]

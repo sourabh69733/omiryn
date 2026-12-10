@@ -2,9 +2,9 @@
 
 import unittest
 
-from agent.evals.card_draft.people import CONTEXTS, MEMORY, MEMORY_OTHERS, NOTE, PEOPLE, VIBE
+from agent.evals.card_draft.people import CONTEXTS, MEMORY, MEMORY_OTHERS, NOTE, OWN_WORDS, PEOPLE, VIBE
 from agent.evals.card_draft.report import summary_lines
-from agent.evals.card_draft.runner import Asked, CardResult, _marked, starter_questions, totals
+from agent.evals.card_draft.runner import Asked, CardResult, _marked, expected_facts, starter_questions, totals
 from agent.matching.notes import NOTE_KINDS
 from agent.shared.vibe import VIBE_AREA_IDS
 
@@ -16,7 +16,9 @@ class PeopleTest(unittest.TestCase):
             self.assertEqual(len(ids), len(set(ids)), person.id)
             self.assertTrue(set(person.vibe) <= set(VIBE_AREA_IDS), person.id)
             self.assertTrue({kind for kind, _ in person.notes} <= set(NOTE_KINDS), person.id)
-            self.assertTrue({fact.held_in for fact in person.facts} <= {VIBE, NOTE, MEMORY, MEMORY_OTHERS}, person.id)
+            self.assertTrue({fact.held_in for fact in person.facts} <= {VIBE, NOTE, MEMORY, MEMORY_OTHERS, OWN_WORDS}, person.id)
+            # A fact held in the person's own words needs those words.
+            self.assertTrue(person.own_words or not any(fact.held_in == OWN_WORDS for fact in person.facts), person.id)
             for context in CONTEXTS:
                 self.assertGreaterEqual(sum(fact.fits(context) for fact in person.facts), 5, (person.id, context))
 
@@ -51,6 +53,31 @@ class MarksTest(unittest.TestCase):
         marked = _marked(1, lines, [], judged, dev.traps)
 
         self.assertEqual([line.trap for line in marked.lines], ["dt3", None])
+
+    def test_own_words_facts_count_only_once_the_person_was_asked_for_them(self) -> None:
+        dev = PEOPLE["dev"]
+        known = [fact for fact in dev.facts if fact.fits("work") and fact.held_in != OWN_WORDS]
+        every = [fact for fact in dev.facts if fact.fits("work")]
+        tap = _marked(1, [{"text": "Works as a backend engineer.", "source_kind": "vibe"}], known, {"lines": [{"id": "L1", "supported": True}], "facts": [{"id": "d1", "line": "L1"}]}, dev.traps)
+        card = CardResult("dev", "work", sources={"vibe": 3}, taps=[tap])
+        self.assertEqual(expected_facts(card), known)
+        before = totals([card])
+        self.assertEqual((before.known_cards, before.tap_facts, before.covered_taps, before.facts, before.covered, before.told_cards), (1, len(known), 1, len(known), 1, 0))
+
+        lines = [{"text": "Works as a backend engineer.", "source_kind": "vibe"}, {"text": "Is learning Rust on weekends.", "source_kind": "told"}]
+        judged = {"lines": [{"id": "L1", "supported": True}, {"id": "L2", "supported": True}], "facts": [{"id": "d1", "line": "L1"}, {"id": "d20", "line": "L2"}]}
+        card.told = _marked(3, lines, every, judged, dev.traps)
+        after = totals([card])
+
+        self.assertEqual(expected_facts(card), every)
+        self.assertEqual((after.tap_facts, after.covered_taps, after.facts, after.covered, after.lines, after.told_cards), (len(known), 1, len(every), 2, 2, 1))
+        self.assertEqual(after.by_store[OWN_WORDS], [sum(fact.held_in == OWN_WORDS for fact in every), 1])
+        self.assertTrue(any("own words" in line for line in summary_lines([card])))
+
+    def test_a_person_omi_knows_nothing_about_is_left_out_of_the_tap_numbers(self) -> None:
+        card = CardResult("isha", "work", taps=[_marked(1, [], [], None, ()), _marked(2, [], [], None, ())])
+        tally = totals([card])
+        self.assertEqual((tally.cards, tally.known_cards, tally.tap_facts, tally.facts), (1, 0, 0, 0))
 
     def test_a_tap_nobody_judged_counts_as_not_judged_not_as_fine(self) -> None:
         marked = _marked(1, [{"text": "Anything.", "source_kind": "vibe"}], [], None, ())

@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Measure the "ask my AI" card draft on three made-up people.
+"""Measure the "ask my AI" card on four made-up people.
 
-Each person is saved with vibe lines, match notes and memories. Both cards are drafted twice
-through the real code, a judge model checks every line, and the finished card is asked the
-questions a visitor would ask. Prints the numbers and saves a report.
+Each person is saved with vibe lines, match notes and memories (one has none). Both cards are
+drafted twice through the real code, then the person's own words are turned into lines, a judge
+model checks every line, and the finished card is asked the questions a visitor would ask.
+Prints the numbers and saves a report.
 Uses its own SQLite test database, never the app's.
 
     PYTHONPATH=src python scripts/evals/run_card_draft_evals.py
     PYTHONPATH=src python scripts/evals/run_card_draft_evals.py --person dev --no-ask
 
-Real model calls, so it costs money: about 25 draft and check calls, 12 judge calls and 110
-visitor questions, a few rupees in all.
+Real model calls, so it costs money: about 35 draft and check calls, 20 judge calls and 130
+visitor questions, about 5 rupees in all.
 """
 
 from __future__ import annotations
@@ -50,6 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--judge-model", help=f"Judge model. Default: {JUDGE_MODEL}.")
     parser.add_argument("--no-judge", action="store_true", help="Only count lines. Nothing is checked.")
     parser.add_argument("--no-ask", action="store_true", help="Skip the visitor questions.")
+    parser.add_argument("--no-tell", action="store_true", help="Skip the person's own words.")
     parser.add_argument("--label", default="", help="A word for the report's file name, such as before or after.")
     parser.add_argument("--no-save", action="store_true")
     return parser
@@ -57,7 +59,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def _models_used() -> str:
     """Which model did each job, read from the run's own usage rows, not from settings."""
-    names = {"share_card_draft": "draft", "share_card_check": "never check", "card_draft_judge": "judge", "guest_reply": "visitor answer", "guest_check": "visitor check"}
+    names = {"share_card_draft": "draft", "share_card_tell": "own words", "share_card_check": "never check", "card_draft_judge": "judge", "guest_reply": "visitor answer", "guest_check": "visitor check"}
     used: dict[str, list[str]] = {}
     for event in list_agent_usage_events(None, None, allow_app_wide=True):
         job = names.get(str(event.get("request_kind")))
@@ -73,7 +75,7 @@ async def _run(args: argparse.Namespace) -> int:
     print(f"{len(people)} people, {2 * len(people)} cards · {provider}", flush=True)
     assert DATABASE in str(ENGINE.url), "not the card measure's own database"
     reset_db()
-    results = await run_people(people, use_judge=not args.no_judge, ask=not args.no_ask, judge_model=args.judge_model, on_done=lambda card: print(card_line(card), flush=True))
+    results = await run_people(people, use_judge=not args.no_judge, ask=not args.no_ask, tell=not args.no_tell, judge_model=args.judge_model, on_done=lambda card: print(card_line(card), flush=True))
     cost = summarize_agent_usage(allow_app_wide=True).get("estimated_cost_usd")
     models = f"{provider} · {_models_used()}"
     print(f"\n{models}")
