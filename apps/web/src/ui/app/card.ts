@@ -12,7 +12,7 @@ export type CardLine = {
   id: string;
   context: CardContext;
   text: string;
-  source_kind: "vibe" | "memory" | "note" | "owner" | "answer";
+  source_kind: "vibe" | "memory" | "note" | "told" | "owner" | "answer";
   status: "draft" | "approved";
 };
 
@@ -60,9 +60,12 @@ export type InboxQuestion = {
 };
 export const MAX_ANSWER = 500;
 
-export type Card = { lines: CardLine[]; maxLines: number; maxChars: number };
+export type Card = { lines: CardLine[]; maxLines: number; maxChars: number; maxOwnWords: number };
 export type Links = { links: OwnerLink[]; maxLive: number; openQuestions: number };
 export type Drafted = { added: number; reason: string | null; lines: CardLine[] };
+/** What came of the owner's own words. `added`: new drafts per card. `refused`: private topics
+ *  that kept something off a card, as the owner reads them. `lines`: both cards afterwards. */
+export type Told = { added: Record<CardContext, number>; refused: string[]; full: CardContext[]; lines: CardLine[] };
 
 /** `off`: the feature is not switched on for this server. */
 export type Result<T> = { ok: true; value: T } | { ok: false; message: string; off?: boolean };
@@ -78,15 +81,32 @@ export function linesOf(lines: CardLine[], context: CardContext) {
 export function sourceNote(line: Pick<CardLine, "source_kind">): string {
   if (line.source_kind === "owner") return "Your words";
   if (line.source_kind === "answer") return "From an answer you gave";
+  if (line.source_kind === "told") return "Written by Omi from what you told it";
   return "Written by Omi from what it knows about you";
 }
 
 /** What to say after asking Omi for drafts. */
 export function draftNote(drafted: Pick<Drafted, "added" | "reason">): { tone: "success" | "info"; text: string } {
   if (drafted.reason === "card_full") return { tone: "info", text: "This card is full. Remove a line to make room." };
-  if (drafted.reason === "no_sources") return { tone: "info", text: "Omi does not know enough about you yet. Chat with Omi a little, or write a line yourself." };
-  if (drafted.added < 1) return { tone: "info", text: "Omi had nothing new to add. You can write a line yourself." };
+  if (drafted.reason === "no_sources") return { tone: "info", text: "Omi does not know enough about you yet. Tell it about yourself below, or write a line yourself." };
+  if (drafted.added < 1) return { tone: "info", text: "Omi had nothing new to add. Tell it more about yourself below, or write a line yourself." };
   return { tone: "success", text: `Omi drafted ${drafted.added} ${drafted.added === 1 ? "line" : "lines"}. Nothing is on your card until you approve it.` };
+}
+
+const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+
+/** What to say after the owner told Omi about themselves. */
+export function toldNote(told: Pick<Told, "added" | "refused" | "full">): { tone: "success" | "info"; text: string } {
+  const parts = CARD_CONTEXTS.filter((context) => told.added[context] > 0).map(
+    (context) => `${told.added[context]} ${told.added[context] === 1 ? "line" : "lines"} for your ${contextLabel(context)} card`,
+  );
+  const leftOut = told.refused.length ? ` It left out what touches ${listed(told.refused)}: a card cannot hold that.` : "";
+  const full = told.full.length ? ` Your ${listed(told.full.map(contextLabel))} ${told.full.length === 1 ? "card is" : "cards are"} full, so nothing was added there.` : "";
+  if (!parts.length) {
+    if (told.full.length === CARD_CONTEXTS.length) return { tone: "info", text: "Both cards are full. Remove a line to make room." };
+    return { tone: "info", text: `Omi found nothing new to add from that.${leftOut}${full}` };
+  }
+  return { tone: "success", text: `Omi drafted ${listed(parts)}. Nothing is on a card until you approve it.${leftOut}${full}` };
 }
 
 /** Links that can still be opened. */
@@ -197,7 +217,7 @@ const list = <T>(value: unknown) => (Array.isArray(value) ? (value as T[]) : [])
 const count = (value: unknown, fallback: number) => (typeof value === "number" && value > 0 ? value : fallback);
 
 export const loadCard = (call: Call) =>
-  send<Card>(call, "/api/me/card", undefined, "Could not load your card.", (body) => ({ lines: list<CardLine>(body.lines), maxLines: count(body.max_lines, 30), maxChars: count(body.max_chars, 160) }));
+  send<Card>(call, "/api/me/card", undefined, "Could not load your card.", (body) => ({ lines: list<CardLine>(body.lines), maxLines: count(body.max_lines, 30), maxChars: count(body.max_chars, 160), maxOwnWords: count(body.max_own_words, 3000) }));
 
 export const loadLinks = (call: Call) =>
   send<Links>(call, "/api/me/links", undefined, "Could not load your links.", (body) => ({ links: list<OwnerLink>(body.links), maxLive: count(body.max_live, 10), openQuestions: count(body.open_questions, 0) }));
@@ -209,6 +229,18 @@ export const draftLines = (call: Call, context: CardContext) =>
     reason: typeof body.reason === "string" ? body.reason : null,
     lines: list<CardLine>(body.lines),
   }));
+
+/** The owner tells Omi about themselves; Omi turns it into drafts on both cards. The text is not kept. */
+export const tellOmi = (call: Call, text: string) =>
+  send<Told>(call, "/api/me/card/tell", json("POST", { text }), "Omi could not write lines right now. Try again in a minute.", (body) => {
+    const added = list<CardLine>(body.added);
+    return {
+      added: { work: added.filter((line) => line.context === "work").length, personal: added.filter((line) => line.context === "personal").length },
+      refused: list<string>(body.refused),
+      full: list<CardContext>(body.full),
+      lines: list<CardLine>(body.lines),
+    };
+  });
 
 /** `questionId`: the line is written from the owner's answer to that passed-on question. */
 export const addLine = (call: Call, context: CardContext, text: string, questionId?: string) =>

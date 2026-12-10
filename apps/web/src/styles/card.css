@@ -44,13 +44,17 @@
 
 .cd-line-edit { display: grid; gap: 8px; }
 .cd-line-edit textarea,
+.cd-tell textarea,
 .cd-add input,
 .cd-address input { width: 100%; min-width: 0; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); color: var(--ink); font: inherit; font-size: 15px; }
-.cd-line-edit textarea { padding: 10px 12px; line-height: 1.45; resize: vertical; }
+.cd-line-edit textarea,
+.cd-tell textarea { padding: 10px 12px; line-height: 1.45; resize: vertical; }
+.cd-tell textarea:disabled { background: var(--paper-2); }
 .cd-add input,
 .cd-address input { min-height: 42px; padding: 0 12px; }
 .cd-add input:disabled { background: var(--paper-2); }
 .cd-line-edit textarea:focus-visible,
+.cd-tell textarea:focus-visible,
 .cd-add input:focus-visible,
 .cd-address input:focus-visible { outline: 3px solid var(--brand-violet); outline-offset: 1px; }
 
@@ -58,6 +62,11 @@
 .cd-address { display: flex; gap: 8px; }
 .cd-add input,
 .cd-address input { flex: 1; }
+
+/* Tell Omi in your own words */
+.cd-tell { display: grid; gap: 8px; min-width: 0; padding-top: 14px; border-top: 1px solid var(--line); }
+.cd-tell label { color: var(--ink); font-size: 14px; font-weight: 700; }
+.cd-tell .cd-actions { justify-content: space-between; }
 
 /* Buttons */
 .cd .cd-btn { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 0 14px; border: 1px solid var(--ink); border-radius: 999px; background: var(--ink); color: var(--on-ink); font: inherit; font-size: 13px; font-weight: 700; line-height: 1; text-decoration: none; white-space: nowrap; cursor: pointer; }

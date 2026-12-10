@@ -25,6 +25,8 @@ import {
   sourceNote,
   stopAllLinks,
   stopLink,
+  tellOmi,
+  toldNote,
   type CardContext,
   type CardLine,
   type InboxQuestion,
@@ -46,12 +48,14 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
   const [questions, setQuestions] = useState<InboxQuestion[]>([]);
   // The link whose questions are open.
   const [logOf, setLogOf] = useState<string | null>(null);
-  const [limits, setLimits] = useState({ maxLines: 30, maxChars: 160, maxLive: 10 });
+  const [limits, setLimits] = useState({ maxLines: 30, maxChars: 160, maxLive: 10, maxOwnWords: 3000 });
   const [tab, setTab] = useState<CardContext>("work");
   // One thing runs at a time; `busy` names it, and a note shows next to what it was about.
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Note | null>(null);
   const [newLine, setNewLine] = useState("");
+  // What the owner writes about themselves for Omi to turn into lines. It is sent once and not kept.
+  const [ownWords, setOwnWords] = useState("");
   const [label, setLabel] = useState("");
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   // Removing a line and stopping a link take a second tap; this names the one being asked about.
@@ -72,7 +76,7 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
       setLines(card.value.lines);
       setLinks(owned.value.links);
       setQuestions(passed.value);
-      setLimits({ maxLines: card.value.maxLines, maxChars: card.value.maxChars, maxLive: owned.value.maxLive });
+      setLimits({ maxLines: card.value.maxLines, maxChars: card.value.maxChars, maxLive: owned.value.maxLive, maxOwnWords: card.value.maxOwnWords });
       setView("ready");
     });
   }
@@ -95,6 +99,18 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
       setLines((current) => [...current.filter((line) => line.context !== tab), ...drafted.lines]);
       setNote({ at: "draft", ...draftNote(drafted) });
     });
+
+  function tell(event: FormEvent) {
+    event.preventDefault();
+    const text = ownWords.trim();
+    if (!text) return;
+    void run("tell", tellOmi(apiFetch, text), (told) => {
+      setLines(told.lines);
+      // Kept when nothing came of it, so the owner can change it and try again.
+      if (told.added.work + told.added.personal > 0) setOwnWords("");
+      setNote({ at: "tell", ...toldNote(told) });
+    });
+  }
 
   function add(event: FormEvent) {
     event.preventDefault();
@@ -300,12 +316,30 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
         <div className="cd-head">
           <h2 id="cd-drafts-title">Drafts from Omi</h2>
         </div>
-        <p className="cd-hint">Omi can suggest lines from what it knows about you. A draft is not on your card until you approve it.</p>
+        <p className="cd-hint">Omi can suggest lines from what it knows about you, or from what you tell it below. A draft is not on your card until you approve it.</p>
         {drafts.length ? <ul className="cd-lines">{drafts.map(lineRow)}</ul> : null}
         <button type="button" className="cd-btn is-wide" onClick={() => void askDraft()} disabled={full || Boolean(busy)}>
           <Sparkles aria-hidden="true" />{busy === "draft" ? "Omi is writing…" : drafts.length ? "Ask Omi for more" : "Ask Omi to draft lines"}
         </button>
         {noteAt("draft")}
+        <form className="cd-tell" onSubmit={tell}>
+          <label htmlFor="cd-own-words">Tell Omi in your own words</label>
+          <textarea
+            id="cd-own-words"
+            value={ownWords}
+            maxLength={limits.maxOwnWords}
+            rows={4}
+            placeholder="Write or paste a few lines about yourself: what you do, what you enjoy, what you are looking for."
+            onChange={(event) => setOwnWords(event.target.value)}
+            disabled={busy === "tell"}
+          />
+          <div className="cd-actions">
+            <span className="cd-count">{ownWords.length}/{limits.maxOwnWords}</span>
+            <button type="submit" className="cd-btn" disabled={Boolean(busy) || !ownWords.trim()}>{busy === "tell" ? "Omi is writing…" : "Turn into lines"}</button>
+          </div>
+          <p className="cd-hint">Omi turns it into draft lines and puts each on the card it fits, Work or Personal. Omi does not keep what you write here, only the lines.</p>
+          {noteAt("tell")}
+        </form>
       </section>
 
       <section className="pf-panel cd-panel" aria-labelledby="cd-links-title">

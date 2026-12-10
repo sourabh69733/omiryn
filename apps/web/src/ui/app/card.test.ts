@@ -28,6 +28,8 @@ import {
   sourceNote,
   stopAllLinks,
   stopLink,
+  tellOmi,
+  toldNote,
   unansweredNote,
   type Call,
   type CardLine,
@@ -89,6 +91,16 @@ test("a line says whose words it is", () => {
   assert.equal(sourceNote(line("a", { source_kind: "owner" })), "Your words");
   assert.match(sourceNote(line("a", { source_kind: "memory" })), /Written by Omi/);
   assert.match(sourceNote(line("a", { source_kind: "vibe" })), /Written by Omi/);
+  assert.equal(sourceNote(line("a", { source_kind: "told" })), "Written by Omi from what you told it");
+});
+
+test("after own words the owner is told which card got what, what was left out and why", () => {
+  const both = toldNote({ added: { work: 5, personal: 1 }, refused: [], full: [] });
+  assert.deepEqual(both, { tone: "success", text: "Omi drafted 5 lines for your Work card and 1 line for your Personal card. Nothing is on a card until you approve it." });
+  assert.match(toldNote({ added: { work: 0, personal: 2 }, refused: ["health", "money"], full: ["work"] }).text, /^Omi drafted 2 lines for your Personal card\. .* It left out what touches health and money: a card cannot hold that\. Your Work card is full, so nothing was added there\.$/);
+  const none = toldNote({ added: { work: 0, personal: 0 }, refused: ["moods"], full: [] });
+  assert.deepEqual(none, { tone: "info", text: "Omi found nothing new to add from that. It left out what touches moods: a card cannot hold that." });
+  assert.match(toldNote({ added: { work: 0, personal: 0 }, refused: [], full: ["work", "personal"] }).text, /Both cards are full/);
 });
 
 test("after a draft the owner is told what happened, and that nothing is live yet", () => {
@@ -131,7 +143,9 @@ test("a link says where it stands", () => {
 
 test("the card and the links load with their limits", async () => {
   const card = await loadCard(fake(200, { lines: [line("a")], max_lines: 30, max_chars: 160 }).call);
-  assert.deepEqual(card, { ok: true, value: { lines: [line("a")], maxLines: 30, maxChars: 160 } });
+  assert.deepEqual(card, { ok: true, value: { lines: [line("a")], maxLines: 30, maxChars: 160, maxOwnWords: 3000 } });
+  const newer = await loadCard(fake(200, { lines: [], max_lines: 30, max_chars: 160, max_own_words: 2000 }).call);
+  assert.equal(newer.ok && newer.value.maxOwnWords, 2000);
   const owned = await loadLinks(fake(200, { links: [link("1")], max_live: 10, open_questions: 2 }).call);
   assert.equal(owned.ok && owned.value.maxLive, 10);
   assert.equal(owned.ok && owned.value.openQuestions, 2);
@@ -155,6 +169,15 @@ test("each change sends the right call", async () => {
   assert.equal(result.ok && result.value.lines.length, 2);
   assert.equal(drafted.sent[0].path, "/api/me/card/draft");
   assert.equal(drafted.sent[0].init?.body, JSON.stringify({ context: "work" }));
+
+  const drafts = [line("t1", { status: "draft", source_kind: "told" }), line("t2", { status: "draft", source_kind: "told", context: "personal" }), line("t3", { status: "draft", source_kind: "told", context: "personal" })];
+  const told = fake(200, { added: drafts, skipped: 1, refused: ["health"], full: [], lines: [line("a"), ...drafts] });
+  const written = await tellOmi(told.call, "I build robots and play the tabla.");
+  assert.deepEqual(written.ok && written.value.added, { work: 1, personal: 2 });
+  assert.deepEqual(written.ok && written.value.refused, ["health"]);
+  assert.equal(written.ok && written.value.lines.length, 4);
+  assert.equal(told.sent[0].path, "/api/me/card/tell");
+  assert.equal(told.sent[0].init?.body, JSON.stringify({ text: "I build robots and play the tabla." }));
 
   const added = fake(201, { line: line("c", { source_kind: "owner" }) });
   await addLine(added.call, "personal", "I run on weekends.");
