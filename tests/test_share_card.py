@@ -23,6 +23,10 @@ from agent.guest.card import (
     lines_from_own_words,
     lines_with_proof,
     tidy_card,
+    MAX_SECTION_CHARS,
+    change_line,
+    split_sentences,
+    write_sections,
 )
 from agent.guest.never import NeverCheckFailed, code_findings, never_topics_in, refusal_text
 from agent.providers import draft_card_lines, find_card_gaps
@@ -586,6 +590,228 @@ class ProofTest(unittest.TestCase):
         self.assertEqual([quote for line in left.values() for item in line.get("proof", []) for quote in item["quotes"]], [])
 
 
+def plant_chat() -> None:
+    """A chat with Omi: things said about oneself, a greeting, a contact detail and Omi's replies."""
+    said = [
+        "hi",
+        "I build data tools for small shops",
+        "you forgot what I said, CANARY-NOISE",
+        "mail me at someone@example.com CANARY-CONTACT",
+        "I am looking for a designer to work with",
+        "I play badminton on weekends",
+    ]
+    turns: list[dict] = []
+    for index, text in enumerate(said):
+        turns.append({"role": "user", "content": text, "created_at": f"2026-11-0{index + 1}T10:00:00+00:00"})
+        turns.append({"role": "assistant", "content": "CANARY-OMI-SAID ok"})
+    save_conversation({"id": "c9", "status": "active", "messages": turns}, OWNER)
+    save_conversation({"id": "c-temp", "status": "active", "temporary": True, "messages": [{"role": "user", "content": "CANARY-TEMPORARY I am a spy really"}]}, OWNER)
+
+
+def model(reply) -> AsyncMock:
+    """A model step that answers from what it was sent."""
+    return AsyncMock(side_effect=lambda text, **_: reply(json.loads(text)))
+
+
+def facts_from(*picks: tuple[str, list[str]]):
+    """A facts step that finds the given facts, each in the messages holding the given words."""
+
+    def reply(sent: dict) -> dict:
+        number = lambda words: next(message["n"] for message in sent["messages"] if words in message["text"])  # noqa: E731
+        return {"facts": [{"text": text, "from": [number(words) for words in held]} for text, held in picks]}
+
+    return model(reply)
+
+
+def sections_of(*sections: tuple[str, list[tuple[str, list[str]]]]):
+    return model(lambda _sent: {"sections": [{"title": title, "sentences": [{"text": text, "from": refs} for text, refs in sentences]} for title, sentences in sections]})
+
+
+def backs(*unbacked: str, adds: tuple[str, ...] = ()):
+    """A proof check that finds every sentence backed by all its messages, except the named ones."""
+
+    def reply(sent: dict) -> dict:
+        if sent["sentence"] in unbacked:
+            return {"means": "", "by": [], "extra": None}
+        return {"means": "", "by": [message["n"] for message in sent["messages"]], "extra": "something added" if sent["sentence"] in adds else None}
+
+    return model(reply)
+
+
+class SectionsTest(unittest.TestCase):
+    """The card as sections Omi writes from the owner's own messages, each sentence with proof."""
+
+    def setUp(self) -> None:
+        reset_db()
+        plant_chat()
+
+    def write(self, facts, sections, check=None, never=None, context: str = "work"):
+        with (
+            patch("agent.guest.card.find_card_facts", facts),
+            patch("agent.guest.card.write_card_sections", sections),
+            patch("agent.guest.card.check_card_sentence", check or backs()),
+            patch("agent.guest.never.check_card_lines", never or flags()),
+        ):
+            return run(write_sections(OWNER, context))
+
+    def two_sections(self, **steps):
+        return self.write(
+            facts_from(("Builds data tools for small shops.", ["data tools"]), ("Is looking for a designer.", ["designer"]), ("Plays badminton on weekends.", ["badminton"])),
+            sections_of(("Work right now", [("Builds data tools for small shops.", ["f1"]), ("Is looking for a designer to work with.", ["f2"])]), ("Outside work", [("Plays badminton on weekends.", ["f3"])])),
+            **steps,
+        )
+
+    def test_only_the_owners_own_telling_messages_are_read(self) -> None:
+        facts = facts_from(("Builds data tools for small shops.", ["data tools"]))
+        self.write(facts, sections_of(("Work", [("Builds data tools for small shops.", ["f1"])])))
+
+        sent = json.loads(facts.call_args.args[0])
+        self.assertEqual(
+            [message["text"] for message in sent["messages"]],
+            ["I build data tools for small shops", "you forgot what I said, CANARY-NOISE", "I am looking for a designer to work with", "I play badminton on weekends"],
+        )
+        # Not the greeting, not the contact detail, not Omi's replies, not the temporary chat.
+        self.assertFalse([word for word in ("CANARY-CONTACT", "CANARY-OMI-SAID", "CANARY-TEMPORARY") if word in facts.call_args.args[0]])
+        self.assertEqual(facts.call_args.kwargs["user_id"], OWNER)
+
+    def test_the_owners_side_of_a_shared_chat_is_read_too_and_its_proof_has_no_chat_to_open(self) -> None:
+        # An upload is stored as the owner's own lines only; the other person's are not there.
+        upload = [
+            {"role": "user", "content": "I take a guitar class every Wednesday", "created_at": "2026-10-01T18:00:00+00:00"},
+            {"role": "user", "content": "ok bro"},
+            {"role": "user", "content": "call me on 9876543210 CANARY-CONTACT"},
+        ]
+        save_conversation({"id": "c-up", "status": "active", "import_source_id": "src-1", "messages": upload}, OWNER)
+        guitar = {"text": "Takes a guitar class every Wednesday.", "from": [1]}
+        facts = model(lambda sent: {"facts": [guitar] if sent["source"] == "friend_chat" else []})
+
+        self.write(facts, sections_of(("Outside work", [("Takes a guitar class every Wednesday.", ["f1"])])), context="personal")
+
+        sent = [json.loads(call.args[0]) for call in facts.call_args_list]
+        # One call per source, what was said to Omi first; the model is told which is which.
+        self.assertEqual([part["source"] for part in sent], ["companion", "friend_chat"])
+        self.assertEqual([message["text"] for message in sent[1]["messages"]], ["I take a guitar class every Wednesday"])
+        (section,) = lines_with_proof(OWNER, list_card_lines(OWNER, "personal"))
+        self.assertEqual(section["sentences"][0]["quotes"], [{"quote": "I take a guitar class every Wednesday", "conversation_id": None, "message_index": None, "sent_at": "2026-10-01T18:00:00+00:00", "shared": True}])
+        # Deleting the upload's chat takes what was written from it.
+        delete_conversation("c-up", OWNER)
+        self.assertEqual(list_card_lines(OWNER, "personal"), [])
+
+    def test_sections_are_drafts_and_every_sentence_carries_the_messages_behind_it(self) -> None:
+        written = self.two_sections()
+
+        self.assertEqual((len(written.added), written.skipped, written.reason), (2, 0, None))
+        work, outside = lines_with_proof(OWNER, list_card_lines(OWNER, "work"))
+        self.assertEqual((work["title"], work["status"], work["source_kind"]), ("Work right now", "draft", "messages"))
+        self.assertEqual(work["text"], "Builds data tools for small shops. Is looking for a designer to work with.")
+        self.assertEqual(
+            [(sentence["text"], sentence["own"], [quote["quote"] for quote in sentence["quotes"]]) for sentence in work["sentences"]],
+            [("Builds data tools for small shops.", False, ["I build data tools for small shops"]), ("Is looking for a designer to work with.", False, ["I am looking for a designer to work with"])],
+        )
+        self.assertEqual(work["sentences"][0]["quotes"][0], {"quote": "I build data tools for small shops", "conversation_id": "c9", "message_index": 2, "sent_at": "2026-11-02T10:00:00+00:00"})
+        self.assertEqual(outside["title"], "Outside work")
+        # Where the proof is kept never leaves the server.
+        self.assertNotIn("detail", work)
+        self.assertEqual(approved_card_lines(OWNER, "work"), [])
+
+    def test_a_sentence_no_message_backs_or_that_adds_to_them_is_not_kept(self) -> None:
+        written = self.two_sections(check=backs("Plays badminton on weekends.", adds=("Is looking for a designer to work with.",)))
+
+        self.assertEqual((len(written.added), written.skipped), (1, 2))
+        (only,) = list_card_lines(OWNER, "work")
+        self.assertEqual(only["text"], "Builds data tools for small shops.")
+
+    def test_a_sentence_with_no_fact_or_on_a_never_topic_is_dropped_and_the_topic_is_named(self) -> None:
+        written = self.write(
+            facts_from(("Builds data tools for small shops.", ["data tools"]), ("Is looking for a designer.", ["designer"])),
+            sections_of(("Work", [("Builds data tools for small shops.", ["f1"]), ("Invented this one.", []), ("Cites a fact that is not there.", ["f9"]), ("Is looking for a designer.", ["f2"])])),
+            never=flags((1, ["money"])),
+        )
+
+        self.assertEqual((written.skipped, written.refused), (3, ["money"]))
+        self.assertEqual([line["text"] for line in list_card_lines(OWNER, "work")], ["Builds data tools for small shops."])
+
+    def test_writing_again_replaces_omis_drafts_and_keeps_what_the_owner_approved_or_wrote(self) -> None:
+        add_card_line(OWNER, "work", "Old tag from a note.", source_kind="note", source_id="n1", status="draft")
+        add_card_line(OWNER, "work", "My own line.", source_kind="owner", status="approved")
+        add_card_line(OWNER, "work", "From what I told Omi.", source_kind="told", status="draft")
+        self.two_sections()
+        first = list_card_lines(OWNER, "work")
+        update_card_line(OWNER, next(line["id"] for line in first if line["source_kind"] == "messages" and "badminton" in line["text"]), status="approved")
+
+        sections = sections_of(("Work again", [("Builds data tools for small shops.", ["f1"])]))
+        self.write(facts_from(("Builds data tools for small shops.", ["data tools"])), sections)
+
+        self.assertEqual(
+            sorted((line["source_kind"], line["status"], line["text"]) for line in list_card_lines(OWNER, "work")),
+            [
+                ("messages", "approved", "Plays badminton on weekends."),
+                ("messages", "draft", "Builds data tools for small shops."),
+                ("owner", "approved", "My own line."),
+                ("told", "draft", "From what I told Omi."),
+            ],
+        )
+        # The writer is told what is already on the card, not the drafts it is replacing.
+        self.assertEqual(sorted(json.loads(sections.call_args.args[0])["on_card"]), ["From what I told Omi.", "My own line.", "Plays badminton on weekends."])
+
+    def test_nothing_to_read_and_nothing_found_are_said_and_change_nothing(self) -> None:
+        self.assertEqual(self.write(model(lambda _sent: {"facts": []}), sections_of()).reason, "nothing_found")
+        reset_db()
+        self.assertEqual(self.write(facts_from(), sections_of()).reason, "no_messages")
+        self.assertEqual(list_card_lines(OWNER), [])
+
+    def test_a_failed_step_changes_nothing(self) -> None:
+        add_card_line(OWNER, "work", "Old draft.", source_kind="note", source_id="n1", status="draft")
+        with self.assertRaises(RuntimeError):
+            self.two_sections(check=AsyncMock(side_effect=RuntimeError("down")))
+        with self.assertRaises(NeverCheckFailed):
+            self.two_sections(never=AsyncMock(side_effect=RuntimeError("down")))
+        self.assertEqual([line["text"] for line in list_card_lines(OWNER, "work")], ["Old draft."])
+
+    def test_a_visitors_ai_gets_approved_sections_as_plain_sentences(self) -> None:
+        self.two_sections()
+        for line in list_card_lines(OWNER, "work"):
+            update_card_line(OWNER, line["id"], status="approved")
+
+        lines = approved_card_lines(OWNER, "work")
+
+        self.assertEqual([line["text"] for line in lines], ["Builds data tools for small shops.", "Is looking for a designer to work with.", "Plays badminton on weekends."])
+        self.assertFalse([key for line in lines for key in line if key in ("detail", "title", "sentences", "proof")])
+        self.assertFalse([word for word in ("conversation_id", "message_index", "I build") if word in json.dumps(lines)])
+
+    def test_an_edited_sentence_becomes_the_owners_words_and_the_rest_keep_their_proof(self) -> None:
+        self.two_sections()
+        work = list_card_lines(OWNER, "work")[0]
+
+        with patch("agent.guest.never.check_card_lines", flags()) as check:
+            run(change_line(OWNER, work["id"], text="Builds data tools for small shops. Wants a designer who codes too.", title="What I do"))
+            with self.assertRaises(ValueError):
+                run(change_line(OWNER, work["id"], text="x" * (MAX_SECTION_CHARS + 1)))
+        changed = lines_with_proof(OWNER, list_card_lines(OWNER, "work"))[0]
+
+        self.assertEqual(changed["title"], "What I do")
+        self.assertEqual([(sentence["text"], sentence["own"], len(sentence["quotes"])) for sentence in changed["sentences"]], [("Builds data tools for small shops.", False, 1), ("Wants a designer who codes too.", True, 0)])
+        # The new words and the new title were checked for private topics.
+        self.assertIn("What I do: Builds data tools", json.loads(check.call_args.args[0])["lines"][0]["text"])
+        self.assertEqual(split_sentences("One thing. Two things! Teen cheezein?"), ["One thing.", "Two things!", "Teen cheezein?"])
+
+    def test_deleting_a_message_takes_its_sentence_and_deleting_the_chat_takes_the_rest(self) -> None:
+        self.two_sections()
+        work = list_card_lines(OWNER, "work")[0]
+        with patch("agent.guest.never.check_card_lines", flags()):
+            run(change_line(OWNER, work["id"], text=work["text"] + " My own sentence."))
+
+        delete_conversation_messages(OWNER, "c9", [8])  # "I am looking for a designer to work with"
+
+        work, outside = list_card_lines(OWNER, "work")
+        self.assertEqual(work["text"], "Builds data tools for small shops. My own sentence.")
+
+        delete_conversation("c9", OWNER)
+
+        # Only the owner's own sentence is left; the section that was all Omi's is gone.
+        self.assertEqual([line["text"] for line in list_card_lines(OWNER, "work")], ["My own sentence."])
+
+
 class DeadSourceTest(unittest.TestCase):
     def setUp(self) -> None:
         reset_db()
@@ -642,22 +868,31 @@ class CardRoutesTest(unittest.TestCase):
                 self.assertEqual(response.status_code, 404)
         self.assertEqual(list_card_lines(OWNER), [])
 
-    def test_omi_drafts_the_owner_approves_and_only_then_is_a_line_live(self) -> None:
-        plant_owner()
+    def test_omi_writes_a_section_the_owner_approves_and_only_then_is_it_live(self) -> None:
+        self.assertEqual(self.client.post("/api/me/card/draft", json={"context": "work"}).json()["reason"], "no_messages")
+        plant_chat()
 
+        # The stand-in models: every message read is a fact, one section holds them all.
         body = self.client.post("/api/me/card/draft", json={"context": "work"}).json()
 
-        self.assertEqual((len(body["added"]), body["skipped"], body["reason"]), (2, 0, None))
+        self.assertEqual((len(body["added"]), body["skipped"], body["refused"], body["reason"]), (1, 0, [], None))
+        (section,) = body["lines"]
+        self.assertEqual((section["title"], section["status"], section["source_kind"]), ("About", "draft", "messages"))
+        self.assertEqual([sentence["quotes"][0]["quote"] for sentence in section["sentences"]], [sentence["text"] for sentence in section["sentences"]])
+        self.assertNotIn("detail", json.dumps(body))
+        self.assertEqual(body["max_section_chars"], MAX_SECTION_CHARS)
         self.assertEqual(approved_card_lines(OWNER, "work"), [])
-        line_id = body["added"][0]["id"]
         with patch("agent.guest.never.check_card_lines", flags()):
-            approved = self.client.patch(f"/api/me/card/lines/{line_id}", json={"status": "approved"}).json()["line"]
-        self.assertEqual(approved["status"], "approved")
-        self.assertEqual([line["id"] for line in approved_card_lines(OWNER, "work")], [line_id])
-        # The other context and the other draft stay out.
+            approved = self.client.patch(f"/api/me/card/lines/{section['id']}", json={"status": "approved", "title": "Work"}).json()["line"]
+            too_long = self.client.patch(f"/api/me/card/lines/{section['id']}", json={"text": "x" * (MAX_SECTION_CHARS + 1)})
+        self.assertEqual((approved["status"], approved["title"], len(approved["sentences"])), ("approved", "Work", 4))
+        self.assertEqual(too_long.status_code, 422)
+        self.assertEqual(len(approved_card_lines(OWNER, "work")), 4)
+        # The other card stays empty, and the visitor page shows no proof.
         self.assertEqual(approved_card_lines(OWNER, "personal"), [])
-        card = self.client.get("/api/me/card", params={"context": "work"}).json()
-        self.assertEqual(sorted(line["status"] for line in card["lines"]), ["approved", "draft"])
+        _link, token = create_share_link(self.user, "work", "test")
+        page = self.client.get(f"/api/public/s/{token}").text
+        self.assertFalse([word for word in ("quotes", "sentences", "data tools", "message_index") if word in page])
 
     def test_the_owner_tells_omi_and_gets_drafts_on_both_cards(self) -> None:
         writer = writes(("Builds robots for farms.", ["work"]), ("Plays the tabla.", ["personal"]), ("Has asthma.", ["personal"]))
@@ -791,8 +1026,9 @@ class CardRoutesTest(unittest.TestCase):
         self.assertEqual(self._add("One more.").status_code, 409)
 
     def test_opening_the_card_drops_lines_whose_vibe_line_the_owner_rejected(self) -> None:
-        plant_owner()
-        self.client.post("/api/me/card/draft", json={"context": "personal"})
+        memories = plant_owner()
+        add_card_line(OWNER, "personal", "Talks about trains.", source_kind="vibe", source_id="interests", status="draft")
+        add_card_line(OWNER, "personal", "Builds data tools.", source_kind="memory", source_id=memories["work"]["id"], status="draft")
         self.assertEqual(len(self.client.get("/api/me/card").json()["lines"]), 2)
 
         self.client.delete("/api/me/vibe/interests")

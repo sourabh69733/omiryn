@@ -6,26 +6,39 @@ guest agent never comes here and reads approved lines alone (storage.approved_ca
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent.matching.notes import PRIVATE_KINDS
+from agent.matching.notes import PRIVATE_KINDS, own_messages
 from agent.matching.touchpoints import _NAME_STAND_IN, memory_text, shareable
-from agent.providers import card_lines_from_own_words, draft_card_lines, find_card_gaps
+from agent.providers import (
+    card_lines_from_own_words,
+    check_card_sentence,
+    draft_card_lines,
+    find_card_facts,
+    find_card_gaps,
+    write_card_sections,
+)
 from agent.shared.memory_models import MemoryKind
 from agent.shared.vibe import PRIVATE_AREA_IDS, VIBE_AREAS, line_evidence, line_text
 from storage import (
     LINE_APPROVED,
     LINE_DRAFT,
     LINE_REMOVED,
+    OMI_DRAFT_SOURCES,
+    SECTION_SOURCE,
     SHARE_CONTEXTS,
     add_card_line,
     drop_card_lines_with_dead_sources,
+    drop_omi_drafts,
     get_conversation,
     get_vibe_card,
     list_agent_memories,
     list_card_lines,
+    list_conversations,
     unanswered_share_questions,
     update_card_line,
 )
@@ -53,6 +66,23 @@ MAX_GAP_ANSWER_CHARS = 500
 MAX_PROOF_SOURCES = 3
 MAX_PROOF_QUOTES = 3
 PROOF_QUOTE_CHARS = 200
+# A section: a title and a short paragraph Omi writes from the owner's own messages.
+MAX_SECTIONS = 5
+MAX_SECTION_SENTENCES = 5
+MAX_SENTENCE_CHARS = 220
+MAX_TITLE_CHARS = 48
+# The owner may edit a section up to this long.
+MAX_SECTION_CHARS = 900
+# What a write reads of the owner's messages: up to CARD_INPUT_CHARS, in parts one call can
+# read, each message cut at CARD_MESSAGE_CHARS. A message of fewer than MIN_MESSAGE_WORDS words
+# ("hi", "ok thanks") is not read: it can prove nothing.
+CARD_INPUT_CHARS = 96000
+CARD_PART_CHARS = 12000
+CARD_MESSAGE_CHARS = 400
+MIN_MESSAGE_WORDS = 3
+MAX_FACTS_PER_PART = 20
+MAX_FACT_PROOF = 4
+MAX_SENTENCE_PROOF = 6
 # The kinds of line Omi writes from what it already knows; each has a source that keeps proof.
 KNOWN_SOURCES = ("vibe", "note", "memory")
 # Why a visitor got "I don't know" when the cause was the card, not a rule or a failure.
@@ -88,6 +118,23 @@ class Drafted:
     skipped: int = 0
     # Why nothing was drafted, when nothing was: "no_sources" or "card_full".
     reason: str | None = None
+
+
+@dataclass
+class Written:
+    """What came of writing a card's sections."""
+
+    added: list[dict[str, Any]] = field(default_factory=list)
+    # Sentences that were written and dropped: no message backs them, a never topic, too long.
+    skipped: int = 0
+    # The never topics that kept a sentence off the card.
+    refused: list[str] = field(default_factory=list)
+    # Why nothing was written, when nothing was: "no_messages", "nothing_found" or "card_full".
+    reason: str | None = None
+    # For the measure only, never saved or sent anywhere: the facts found, and each dropped
+    # sentence with why.
+    facts: list[str] = field(default_factory=list)
+    dropped: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -152,16 +199,20 @@ def lines_with_proof(user_id: str, lines: list[dict[str, Any]]) -> list[dict[str
     own messages that source rests on, newest first, with where to find them in chat. So the
     owner can see why a line is there before they approve it.
     A visitor's path never calls this: it reads `approved_card_lines`, text only."""
-    if not any(line.get("source_kind") in KNOWN_SOURCES for line in lines):
+    if not any(line.get("source_kind") in KNOWN_SOURCES or line.get("detail") for line in lines):
         return lines
-    areas = get_vibe_card(user_id)["areas"]
-    notes = {str(note.get("id")): note for note in (get_match_notes(user_id) or {}).get("notes") or []}
+    known = any(line.get("source_kind") in KNOWN_SOURCES for line in lines)
+    areas = get_vibe_card(user_id)["areas"] if known else {}
+    notes = {str(note.get("id")): note for note in (get_match_notes(user_id) or {}).get("notes") or []} if known else {}
     memories = (
         {str(memory["id"]): memory for memory in list_agent_memories(user_id) if shareable(memory)}
         if any(line.get("source_kind") == "memory" for line in lines)
         else {}
     )
     chats: dict[str, list[dict[str, Any]]] = {}
+    # Chats the owner shared with Omi (uploads). They are not open in the app, so a message
+    # from one is shown without a place to open it.
+    shared: set[str] = set()
 
     def said(evidence: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The owner's own messages an evidence list points at. A message that is gone, or is
@@ -172,11 +223,15 @@ def lines_with_proof(user_id: str, lines: list[dict[str, Any]]) -> list[dict[str
             if not chat_id or not isinstance(index, int):
                 continue
             if chat_id not in chats:
-                chats[chat_id] = list((get_conversation(chat_id, user_id) or {}).get("messages") or [])
+                conversation = get_conversation(chat_id, user_id) or {}
+                chats[chat_id] = list(conversation.get("messages") or [])
+                if conversation.get("import_source_id"):
+                    shared.add(chat_id)
             messages = chats[chat_id]
             if not (0 <= index < len(messages)) or messages[index].get("role") != "user":
                 continue
-            quotes.append(_quote(messages[index].get("content"), chat_id, index, messages[index].get("created_at") or item.get("sent_at")))
+            quote = _quote(messages[index].get("content"), chat_id, index, messages[index].get("created_at") or item.get("sent_at"))
+            quotes.append({**quote, "conversation_id": None, "message_index": None, "shared": True} if chat_id in shared else quote)
             if len(quotes) >= MAX_PROOF_QUOTES:
                 break
         return quotes
@@ -184,6 +239,16 @@ def lines_with_proof(user_id: str, lines: list[dict[str, Any]]) -> list[dict[str
     out: list[dict[str, Any]] = []
     for line in lines:
         kind = line.get("source_kind")
+        if line.get("detail"):
+            # A section: its title, and each sentence with the messages that back it. Where the
+            # proof is stored never leaves the server, only the quoted messages do.
+            detail = line["detail"]
+            sentences = [
+                {"text": sentence["text"], "own": bool(sentence.get("own")), "quotes": said(sentence["proof"])}
+                for sentence in detail["sentences"]
+            ]
+            out.append({**{key: value for key, value in line.items() if key != "detail"}, "title": detail["title"], "sentences": sentences})
+            continue
         if kind not in KNOWN_SOURCES:
             out.append(line)
             continue
@@ -280,6 +345,196 @@ async def draft_card(user_id: str, context: str) -> Drafted:
         ids = [source.id for source in cited if source.kind == kind]
         result.added.append(
             add_card_line(user_id, context, text, source_kind=kind, source_id=",".join(ids), status=LINE_DRAFT)
+        )
+    return result
+
+
+def card_messages(user_id: str) -> list[dict[str, Any]]:
+    """The owner's own messages a card may be written from, each {"conversation_id",
+    "message_index", "sent_at", "text", "source"}:
+    - "companion": what they wrote to Omi (not temporary chats);
+    - "friend_chat": their own side of a chat they shared with Omi (an upload). The other
+      person's lines are not stored as theirs and are never read here.
+    What they wrote to Omi is read first, then the shared chats, newest first, up to
+    CARD_INPUT_CHARS in all. A message with a contact detail in it, or too short to say
+    anything, is left out. Oldest first within each source."""
+    conversations = list_conversations(user_id)
+    out: list[dict[str, Any]] = []
+    size = 0
+    for source, messages in (("companion", own_messages(conversations)), ("friend_chat", own_messages(conversations, uploads=True))):
+        picked: list[dict[str, Any]] = []
+        for message in reversed(messages):
+            text = message["text"][:CARD_MESSAGE_CHARS]
+            if len(text.split()) < MIN_MESSAGE_WORDS or code_findings(text):
+                continue
+            if size + len(text) > CARD_INPUT_CHARS:
+                break
+            picked.append({**message, "text": text, "source": source})
+            size += len(text)
+        out += reversed(picked)
+    return out
+
+
+def _parts(messages: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """The messages in parts one call can read. A part holds one source only."""
+    parts: list[list[dict[str, Any]]] = [[]]
+    size = 0
+    for message in messages:
+        if parts[-1] and (size + len(message["text"]) > CARD_PART_CHARS or parts[-1][-1]["source"] != message["source"]):
+            parts.append([])
+            size = 0
+        parts[-1].append(message)
+        size += len(message["text"])
+    return [part for part in parts if part]
+
+
+def _place(message: dict[str, Any]) -> tuple[str, int]:
+    return (str(message["conversation_id"]), int(message["message_index"]))
+
+
+async def _facts_in(user_id: str, context: str, part: list[dict[str, Any]], never: list[dict[str, str]]) -> list[tuple[str, list[dict[str, Any]]]]:
+    """What one part of the owner's messages says about them: (fact, the messages that say it)."""
+    numbered = dict(enumerate(part, start=1))
+    payload = {
+        "context": context,
+        "source": part[0]["source"],
+        "messages": [{"n": n, "day": (message.get("sent_at") or "")[:10], "text": message["text"]} for n, message in numbered.items()],
+        "never": never,
+        "max_facts": MAX_FACTS_PER_PART,
+    }
+    found = await find_card_facts(json.dumps(payload, ensure_ascii=False), user_id=user_id)
+    facts: list[tuple[str, list[dict[str, Any]]]] = []
+    for raw in (found.get("facts") if isinstance(found, dict) else None) or []:
+        text = _clean(raw.get("text")) if isinstance(raw, dict) else ""
+        cited = raw.get("from") if isinstance(raw, dict) and isinstance(raw.get("from"), list) else []
+        backing = [numbered[n] for n in dict.fromkeys(cited) if isinstance(n, int) and not isinstance(n, bool) and n in numbered]
+        if text and backing and len(facts) < MAX_FACTS_PER_PART:
+            facts.append((text, backing[:MAX_FACT_PROOF]))
+    return facts
+
+
+async def _backed(user_id: str, sentence: str, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The messages that back a sentence, as a second model reads them. Empty when none does or
+    when the sentence says more than they say."""
+    numbered = dict(enumerate(messages, start=1))
+    payload = {"sentence": sentence, "messages": [{"n": n, "text": message["text"]} for n, message in numbered.items()]}
+    ruling = await check_card_sentence(json.dumps(payload, ensure_ascii=False), user_id=user_id)
+    if not isinstance(ruling, dict) or str(ruling.get("extra") or "").strip().lower() not in ("", "null", "none"):
+        return []
+    by = ruling.get("by") if isinstance(ruling.get("by"), list) else []
+    return [numbered[n] for n in dict.fromkeys(by) if isinstance(n, int) and not isinstance(n, bool) and n in numbered]
+
+
+async def write_sections(user_id: str, context: str) -> Written:
+    """Omi writes one card as sections, from the owner's own messages. Three steps, the model
+    deciding the words and code deciding what counts:
+    1. what the messages say about the owner, each fact with the messages that say it;
+    2. sections written from those facts, each sentence naming its facts;
+    3. every sentence checked by a second model against the messages behind its facts. A
+       sentence stays only when messages back it and it says no more than they do, and it keeps
+       only those messages as its proof.
+    Sentences on a never topic are dropped. Sections are saved as drafts: nothing is live until
+    the owner approves it. Drafts Omi wrote before and the owner did not approve are replaced.
+    Raises NeverCheckFailed, or the model's error, when a step could not run; nothing changes
+    then."""
+    tidy_card(user_id)
+    known = [
+        line
+        for line in list_card_lines(user_id, context, include_removed=True)
+        if not (line["status"] == LINE_DRAFT and line["source_kind"] in OMI_DRAFT_SOURCES)
+    ]
+    room = MAX_LINES_PER_CONTEXT - sum(1 for line in known if line["status"] != LINE_REMOVED)
+    if room <= 0:
+        return Written(reason="card_full")
+    messages = card_messages(user_id)
+    if not messages:
+        return Written(reason="no_messages")
+    never = [{"id": topic.id, "meaning": topic.meaning} for topic in NEVER_TOPICS]
+
+    found = await asyncio.gather(*(_facts_in(user_id, context, part, never) for part in _parts(messages)), return_exceptions=True)
+    failed = [item for item in found if isinstance(item, BaseException)]
+    if failed and len(failed) == len(found):
+        raise failed[0]
+    facts: dict[str, tuple[str, list[dict[str, Any]]]] = {}
+    seen_facts: set[str] = set()
+    for part_facts in found:
+        for text, backing in [] if isinstance(part_facts, BaseException) else part_facts:
+            if _same(text) not in seen_facts:
+                seen_facts.add(_same(text))
+                facts[f"f{len(facts) + 1}"] = (text, backing)
+    if not facts:
+        return Written(reason="nothing_found")
+
+    payload = {
+        "context": context,
+        "facts": [{"id": ref, "text": text} for ref, (text, _) in facts.items()],
+        "on_card": [line["text"] for line in known if line["status"] != LINE_REMOVED],
+        "removed": [line["text"] for line in known if line["status"] == LINE_REMOVED],
+        "never": never,
+        "max_sections": min(MAX_SECTIONS, room),
+        "max_sentences": MAX_SECTION_SENTENCES,
+    }
+    written = await write_card_sections(json.dumps(payload, ensure_ascii=False), user_id=user_id)
+
+    result = Written(facts=[text for text, _ in facts.values()])
+    seen = {_same(line["text"]) for line in known}
+    drafts: list[tuple[str, list[tuple[str, list[dict[str, Any]]]]]] = []  # (title, [(sentence, messages)])
+    for raw in ((written.get("sections") if isinstance(written, dict) else None) or [])[: payload["max_sections"]]:
+        title = _clean(raw.get("title"))[:MAX_TITLE_CHARS] if isinstance(raw, dict) else ""
+        sentences: list[tuple[str, list[dict[str, Any]]]] = []
+        for item in (raw.get("sentences") if isinstance(raw, dict) and isinstance(raw.get("sentences"), list) else []):
+            text = _clean(item.get("text")) if isinstance(item, dict) else ""
+            refs = item.get("from") if isinstance(item, dict) and isinstance(item.get("from"), list) else []
+            behind: dict[tuple[str, int], dict[str, Any]] = {}
+            for ref in dict.fromkeys(map(str, refs)):
+                for message in facts.get(ref, ("", []))[1]:
+                    behind.setdefault(_place(message), message)
+            if not text or len(text) > MAX_SENTENCE_CHARS or not behind or _same(text) in seen or len(sentences) >= MAX_SECTION_SENTENCES:
+                result.skipped += 1
+                result.dropped.append((text, "no fact behind it, a repeat, or too long"))
+                continue
+            seen.add(_same(text))
+            sentences.append((text, list(behind.values())[:MAX_SENTENCE_PROOF]))
+        if title and sentences:
+            drafts.append((title, sentences))
+    flat = [(index, text, behind) for index, (_, sentences) in enumerate(drafts) for text, behind in sentences]
+    if not flat:
+        return result if result.skipped else Written(reason="nothing_found")
+
+    rulings = await asyncio.gather(*(_backed(user_id, text, behind) for _, text, behind in flat), return_exceptions=True)
+    errors = [ruling for ruling in rulings if isinstance(ruling, BaseException)]
+    if errors and len(errors) == len(rulings):
+        raise errors[0]
+    proven = [(index, text, ruling) for (index, text, _), ruling in zip(flat, rulings) if not isinstance(ruling, BaseException) and ruling]
+    result.skipped += len(flat) - len(proven)
+    result.dropped += [(text, "the messages do not back it") for (_, text, _), ruling in zip(flat, rulings) if isinstance(ruling, BaseException) or not ruling]
+    if not proven:
+        return result
+    topics_found = await never_topics_in([text for _, text, _ in proven], user_id=user_id)
+
+    sections: dict[int, list[dict[str, Any]]] = {}
+    for (index, text, proof), topics in zip(proven, topics_found):
+        if topics:
+            result.skipped += 1
+            result.refused.extend(topic for topic in topics if topic not in result.refused)
+            result.dropped.append((text, "never topic: " + ", ".join(topics)))
+            continue
+        sections.setdefault(index, []).append(
+            {"text": text, "proof": [{key: message[key] for key in ("conversation_id", "message_index", "sent_at") if message.get(key) is not None} for message in proof]}
+        )
+    if not sections:
+        return result
+    drop_omi_drafts(user_id, context)
+    for index in sorted(sections):
+        result.added.append(
+            add_card_line(
+                user_id,
+                context,
+                " ".join(sentence["text"] for sentence in sections[index]),
+                source_kind=SECTION_SOURCE,
+                status=LINE_DRAFT,
+                detail={"title": drafts[index][0], "sentences": sections[index]},
+            )
         )
     return result
 
@@ -410,22 +665,43 @@ async def add_owner_line(
 
 
 async def change_line(
-    user_id: str, line_id: str, *, text: str | None = None, status: str | None = None
+    user_id: str, line_id: str, *, text: str | None = None, status: str | None = None, title: str | None = None
 ) -> dict[str, Any] | None:
     """Edit, approve, un-approve or remove one line. A line is checked for never topics whenever
     it would be live with words that were not checked before: on approval and on every edit.
+    A section may be longer than a line and has a title. When its text is edited, a sentence the
+    owner left as it was keeps its proof; a sentence they wrote or changed is their own words.
     None when the line is not the owner's. Raises LineRefused or NeverCheckFailed."""
     current = next((line for line in list_card_lines(user_id) if line["id"] == line_id), None)
     if current is None:
         return None
+    section = current.get("detail")
     clean = _clean(text) if text is not None else None
-    if clean is not None and (not clean or len(clean) > MAX_LINE_CHARS):
+    if clean is not None and (not clean or len(clean) > (MAX_SECTION_CHARS if section else MAX_LINE_CHARS)):
         raise ValueError("A card line needs text, at most MAX_LINE_CHARS long.")
+    new_title = _clean(title)[:MAX_TITLE_CHARS] if title is not None and section else None
     final_text = clean if clean is not None else current["text"]
     final_status = status or current["status"]
-    if final_status != LINE_REMOVED and (clean is not None or final_status == LINE_APPROVED):
-        await _refuse_never_topics(user_id, final_text)
-    return update_card_line(user_id, line_id, text=clean, status=status)
+    if final_status != LINE_REMOVED and (clean is not None or new_title or final_status == LINE_APPROVED):
+        await _refuse_never_topics(user_id, f"{new_title}: {final_text}" if new_title else final_text)
+    detail = None
+    if section and (clean is not None or new_title):
+        was = {_same(sentence["text"]): sentence for sentence in section["sentences"]}
+        sentences = (
+            [was.get(_same(piece)) or {"text": piece, "proof": [], "own": True} for piece in split_sentences(clean)]
+            if clean is not None
+            else section["sentences"]
+        )
+        detail = {"title": new_title or section["title"], "sentences": sentences}
+    return update_card_line(user_id, line_id, text=clean, status=status, detail=detail)
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?।])\s+")
+
+
+def split_sentences(text: str) -> list[str]:
+    """A paragraph cut into its sentences, by code."""
+    return [piece.strip() for piece in _SENTENCE_END.split(text.strip()) if piece.strip()]
 
 
 async def _refuse_never_topics(user_id: str, text: str) -> None:
@@ -470,4 +746,11 @@ __all__ = [
     "lines_from_own_words",
     "lines_with_proof",
     "tidy_card",
+    "MAX_SECTION_CHARS",
+    "MAX_SECTIONS",
+    "MAX_TITLE_CHARS",
+    "Written",
+    "card_messages",
+    "split_sentences",
+    "write_sections",
 ]

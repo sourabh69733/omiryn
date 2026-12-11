@@ -28,6 +28,9 @@ from agent.guest.card import (
     draft_card,
     lines_from_own_words,
     lines_with_proof,
+    write_sections,
+    MAX_SECTION_CHARS,
+    MAX_TITLE_CHARS,
     tidy_card,
 )
 from agent.guest.never import NeverCheckFailed, refusal_text, topic_labels
@@ -124,7 +127,9 @@ class OwnerAnswer(BaseModel):
 
 
 class LineChange(BaseModel):
-    text: str | None = Field(default=None, min_length=1, max_length=MAX_LINE_CHARS)
+    # A section may be longer than a line; which limit applies is checked where the line is known.
+    text: str | None = Field(default=None, min_length=1, max_length=MAX_SECTION_CHARS)
+    title: str | None = Field(default=None, min_length=1, max_length=MAX_TITLE_CHARS)
     status: Literal["draft", "approved", "removed"] | None = None
 
 
@@ -138,20 +143,23 @@ async def get_card(context: Context | None = None, user: CurrentUser = Depends(r
 
 @router.post("/api/me/card/draft")
 async def draft_card_lines_route(payload: DraftRequest, user: CurrentUser = Depends(require_user)) -> dict[str, object]:
-    """Omi drafts a few lines for one context. They are saved as drafts for the owner to approve."""
+    """Omi writes one card as sections, from the owner's own messages, each sentence backed by
+    the messages shown as its proof. They are saved as drafts for the owner to approve, and
+    replace the drafts Omi wrote before."""
     owner = _owner(user)
     enforce_user_action_limit(owner.id, CARD_DRAFT_LIMIT)
     try:
-        drafted = await draft_card(owner.id, payload.context)
+        written = await write_sections(owner.id, payload.context)
     except NeverCheckFailed as error:
         raise _could_not_check(owner.id, error) from error
-    except Exception as error:  # the draft model failed; the card is unchanged
+    except Exception as error:  # a model failed; the card is unchanged
         logger.warning("share.card.draft_failed user_id=%s error=%s", owner.id, type(error).__name__)
-        raise HTTPException(status_code=503, detail="Omi could not draft lines right now. Try again in a minute.") from error
+        raise HTTPException(status_code=503, detail="Omi could not write your card right now. Try again in a minute.") from error
     return {
-        "added": drafted.added,
-        "skipped": drafted.skipped,
-        "reason": drafted.reason,
+        "added": lines_with_proof(owner.id, written.added),
+        "skipped": written.skipped,
+        "refused": topic_labels(written.refused),
+        "reason": written.reason,
         **_card_payload(owner.id, payload.context),
     }
 
@@ -246,18 +254,18 @@ async def add_line(payload: NewLine, user: CurrentUser = Depends(require_user)) 
 async def change_line_route(line_id: str, payload: LineChange, user: CurrentUser = Depends(require_user)) -> dict[str, object]:
     """Edit, approve, un-approve or remove one line."""
     owner = _owner(user)
-    if payload.text is None and payload.status is None:
+    if payload.text is None and payload.status is None and payload.title is None:
         raise HTTPException(status_code=422, detail="Nothing to change.")
     if payload.status != "removed":
         enforce_user_action_limit(owner.id, CARD_LINE_LIMIT)
     try:
-        line = await change_line(owner.id, line_id, text=payload.text, status=payload.status)
+        line = await change_line(owner.id, line_id, text=payload.text, status=payload.status, title=payload.title)
     except LineRefused as error:
         raise HTTPException(status_code=422, detail=refusal_text(error.topics)) from error
     except NeverCheckFailed as error:
         raise _could_not_check(owner.id, error) from error
     except ValueError as error:
-        raise HTTPException(status_code=422, detail="Write a line first.") from error
+        raise HTTPException(status_code=422, detail=f"Write something first. A line holds {MAX_LINE_CHARS} characters, a section {MAX_SECTION_CHARS}.") from error
     if line is None:
         raise HTTPException(status_code=404, detail="Line not found.")
     return {"line": lines_with_proof(owner.id, [line])[0]}
@@ -420,6 +428,7 @@ def _card_payload(user_id: str, context: str | None) -> dict[str, object]:
         # With the proof behind each line Omi wrote, for the owner to read.
         "lines": lines_with_proof(user_id, list_card_lines(user_id, context)),
         "max_lines": MAX_LINES_PER_CONTEXT,
+        "max_section_chars": MAX_SECTION_CHARS,
         "max_chars": MAX_LINE_CHARS,
         "max_own_words": MAX_OWN_WORDS_CHARS,
     }
