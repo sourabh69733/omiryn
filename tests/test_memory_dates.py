@@ -20,6 +20,8 @@ ZONE = ZoneInfo("Asia/Kolkata")
 # A Wednesday.
 NOW = datetime(2026, 11, 4, 9, 0, tzinfo=UTC)
 TODAY = date(2026, 11, 4)
+# Before NOW, for habits that must already be running in a test.
+HABIT_BEGAN = "2026-10-01T10:00:00+00:00"
 
 
 def _memory(statement: str, **fields) -> dict:
@@ -127,7 +129,9 @@ class StoredDatesTest(unittest.TestCase):
 
     def test_calendar_lists_coming_dates_soonest_first(self) -> None:
         _memory("Has an interview.", occurred_at="2026-11-06T11:30:00+00:00")
-        _memory("Goes to the gym.", kind="semantic", repeats="weekly:thu")
+        # A weekly habit counts from when it began. Without valid_from that is the day the memory
+        # was saved (the real today), which is after NOW, so the test says when it began.
+        _memory("Goes to the gym.", kind="semantic", repeats="weekly:thu", valid_from=HABIT_BEGAN)
         _memory("Sister's birthday is on 8 November.", kind="relationship", repeats="yearly:11-08")
         _memory("Went to Goa.", occurred_at="2026-10-20T06:30:00+00:00")
         _memory("Dad's birthday is on 1 February.", repeats="yearly:02-01")
@@ -144,7 +148,7 @@ class StoredDatesTest(unittest.TestCase):
         _memory("Went to Jaipur.", occurred_at="2026-10-28T06:30:00+00:00")
         _memory("Saw a concert.", occurred_at="2026-11-01T06:30:00+00:00")
         _memory("Went to Goa.", occurred_at="2026-09-01T06:30:00+00:00")
-        _memory("Goes to the gym.", kind="semantic", repeats="weekly:mon")
+        _memory("Goes to the gym.", kind="semantic", repeats="weekly:mon", valid_from=HABIT_BEGAN)
         lines = calendar_sources(USER_ID, NOW)[0]["content"].splitlines()[1:]
         self.assertEqual(len(lines), 3)
         self.assertIn("Wed 28 Oct 2026 (on Wednesday, 7 days ago)"[:15], lines[0])
