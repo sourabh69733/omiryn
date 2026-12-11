@@ -16,12 +16,16 @@ import {
   defaultLabel,
   draftLines,
   draftNote,
+  cardCount,
   findGaps,
   fromWhatOmiKnows,
   gapAnsweredNote,
   gapSource,
   gapsNote,
+  isSection,
   linesOf,
+  sectionProofToggle,
+  sentenceNote,
   proofLabel,
   proofSummary,
   proofToggle,
@@ -39,6 +43,7 @@ import {
   toldNote,
   type CardContext,
   type CardLine,
+  type ProofQuote,
   type Gap,
   type InboxQuestion,
   type OwnerLink,
@@ -60,7 +65,7 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
   const [questions, setQuestions] = useState<InboxQuestion[]>([]);
   // The link whose questions are open.
   const [logOf, setLogOf] = useState<string | null>(null);
-  const [limits, setLimits] = useState({ maxLines: 30, maxChars: 160, maxLive: 10, maxOwnWords: 3000 });
+  const [limits, setLimits] = useState({ maxLines: 30, maxChars: 160, maxLive: 10, maxOwnWords: 3000, maxSectionChars: 900 });
   const [tab, setTab] = useState<CardContext>("work");
   // One thing runs at a time; `busy` names it, and a note shows next to what it was about.
   const [busy, setBusy] = useState<string | null>(null);
@@ -74,7 +79,7 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
   const [gapAnswers, setGapAnswers] = useState<Record<string, string>>({});
   const [shownGaps, setShownGaps] = useState<Record<CardContext, string[]>>({ work: [], personal: [] });
   const [label, setLabel] = useState("");
-  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; text: string; title?: string } | null>(null);
   // Removing a line and stopping a link take a second tap; this names the one being asked about.
   const [asking, setAsking] = useState<string | null>(null);
   // The line whose proof is open.
@@ -95,7 +100,7 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
       setLines(card.value.lines);
       setLinks(owned.value.links);
       setQuestions(passed.value);
-      setLimits({ maxLines: card.value.maxLines, maxChars: card.value.maxChars, maxLive: owned.value.maxLive, maxOwnWords: card.value.maxOwnWords });
+      setLimits({ maxLines: card.value.maxLines, maxChars: card.value.maxChars, maxLive: owned.value.maxLive, maxOwnWords: card.value.maxOwnWords, maxSectionChars: card.value.maxSectionChars });
       setView("ready");
     });
   }
@@ -175,9 +180,11 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
     run(`line:${line.id}`, changeLine(apiFetch, line.id, { status: "removed" }), () => setLines((current) => current.filter((item) => item.id !== line.id)));
   function saveEdit(line: CardLine) {
     const text = editing?.text.trim();
-    if (!text) return;
-    if (text === line.text) { setEditing(null); return; }
-    void run(`line:${line.id}`, changeLine(apiFetch, line.id, { text }), (next) => {
+    const title = editing?.title?.trim();
+    if (!text || (isSection(line) && !title)) return;
+    const change = { ...(text !== line.text ? { text } : {}), ...(isSection(line) && title !== line.title ? { title } : {}) };
+    if (!Object.keys(change).length) { setEditing(null); return; }
+    void run(`line:${line.id}`, changeLine(apiFetch, line.id, change), (next) => {
       replaceLine(next);
       setEditing(null);
     });
@@ -225,6 +232,25 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
   const tabName = contextLabel(tab);
 
   // What a line of Omi's rests on: one message of the owner's right under it, the rest on a tap.
+  // The owner's own messages behind something Omi wrote, with where each was said.
+  const quoteList = (quotes: ProofQuote[]) => (
+    <ul className="cd-quotes" aria-label="What you said">
+      {quotes.map((quote, at) => {
+        const where = quote.conversation_id && quote.message_index !== null ? evidenceChatPath({ conversation_id: quote.conversation_id, message_index: quote.message_index }) : null;
+        return (
+          <li key={at}>
+            <span>“{quote.quote}”</span>
+            <small>
+              {quote.sent_at ? new Date(quote.sent_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : ""}
+              {where || quote.shared ? (quote.sent_at ? " · " : "") : ""}
+              {where ? <a href={where} onClick={(event) => { event.preventDefault(); openInChat(where); }}>Open in chat</a> : quote.shared ? "From a chat you shared with Omi" : null}
+            </small>
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   const proofBox = (line: CardLine) => {
     if (!fromWhatOmiKnows(line)) return null;
     const proof = line.proof ?? [];
@@ -240,22 +266,7 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
           <div key={index} className="cd-proof-item">
             <p className="cd-proof-source"><b>{proofLabel(item.kind)}:</b> {item.text}</p>
             {item.quotes.length ? (
-              <ul className="cd-quotes" aria-label="What you said">
-                {item.quotes.map((quote, at) => (
-                  <li key={at}>
-                    <span>“{quote.quote}”</span>
-                    <small>
-                      {quote.sent_at ? new Date(quote.sent_at).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : ""}
-                      {quote.conversation_id && quote.message_index !== null ? (
-                        <>
-                          {quote.sent_at ? " · " : ""}
-                          <a href={evidenceChatPath({ conversation_id: quote.conversation_id, message_index: quote.message_index })} onClick={(event) => { event.preventDefault(); openInChat(evidenceChatPath({ conversation_id: quote.conversation_id as string, message_index: quote.message_index as number })); }}>Open in chat</a>
-                        </>
-                      ) : null}
-                    </small>
-                  </li>
-                ))}
-              </ul>
+              quoteList(item.quotes)
             ) : (
               <p className="cd-no-proof">The messages behind this are no longer available.</p>
             )}
@@ -265,45 +276,79 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
     );
   };
 
+  // A section's proof: each sentence with the owner's own messages a second model found behind it.
+  const sectionProof = (line: CardLine) => {
+    const open = openProof === line.id;
+    return (
+      <div className="cd-proof">
+        <button type="button" className="cd-proof-toggle" aria-expanded={open} onClick={() => setOpenProof(open ? null : line.id)}>{sectionProofToggle(line, open)}<ChevronDown aria-hidden="true" /></button>
+        {open ? (
+          <ol className="cd-sentences">
+            {(line.sentences ?? []).map((sentence, index) => (
+              <li key={index}>
+                <p className="cd-proof-source">{sentence.text}</p>
+                {sentence.quotes.length ? (
+                  quoteList(sentence.quotes)
+                ) : (
+                  <p className="cd-no-proof">{sentenceNote(sentence)}</p>
+                )}
+              </li>
+            ))}
+          </ol>
+        ) : null}
+      </div>
+    );
+  };
+
   const lineRow = (line: CardLine) => {
     const key = `line:${line.id}`;
     const working = busy === key;
+    const section = isSection(line);
+    const maxChars = section ? limits.maxSectionChars : limits.maxChars;
     return (
-      <li key={line.id} className={`cd-line ${line.status === "draft" ? "is-draft" : ""}`}>
+      <li key={line.id} className={`cd-line ${section ? "cd-section" : ""} ${line.status === "draft" ? "is-draft" : ""}`}>
         {editing?.id === line.id ? (
           <form className="cd-line-edit" onSubmit={(event) => { event.preventDefault(); saveEdit(line); }}>
-            <label className="sr-only" htmlFor={`cd-edit-${line.id}`}>Edit this line</label>
+            {section ? (
+              <>
+                <label className="sr-only" htmlFor={`cd-edit-title-${line.id}`}>Title of this section</label>
+                <input id={`cd-edit-title-${line.id}`} className="cd-edit-title" value={editing.title ?? ""} maxLength={48} onChange={(event) => setEditing({ ...editing, title: event.target.value })} />
+              </>
+            ) : null}
+            <label className="sr-only" htmlFor={`cd-edit-${line.id}`}>{section ? "Edit this section" : "Edit this line"}</label>
             <textarea
               id={`cd-edit-${line.id}`}
               value={editing.text}
-              maxLength={limits.maxChars}
-              rows={2}
+              maxLength={maxChars}
+              rows={section ? 6 : 2}
               autoFocus
-              onChange={(event) => setEditing({ id: line.id, text: event.target.value })}
+              onChange={(event) => setEditing({ ...editing, text: event.target.value })}
               onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); saveEdit(line); } }}
             />
+            {section ? <p className="cd-hint">A sentence you change becomes your own words and no longer shows proof.</p> : null}
             <div className="cd-actions">
-              <span className="cd-count">{editing.text.length}/{limits.maxChars}</span>
+              <span className="cd-count">{editing.text.length}/{maxChars}</span>
               <button type="button" className="cd-btn is-quiet" onClick={() => setEditing(null)} disabled={working}>Cancel</button>
-              <button type="submit" className="cd-btn" disabled={working || !editing.text.trim()}>{working ? "Checking…" : "Save"}</button>
+              <button type="submit" className="cd-btn" disabled={working || !editing.text.trim() || (section && !editing.title?.trim())}>{working ? "Checking…" : "Save"}</button>
             </div>
           </form>
         ) : (
           <>
+            {section ? <h3 className="cd-section-title">{line.title}</h3> : null}
             <p className="cd-line-text">{line.text}</p>
-            {proofBox(line)}
+            {section ? sectionProof(line) : proofBox(line)}
             <div className="cd-line-foot">
               <span className="cd-source">{sourceNote(line)}</span>
               {asking === key ? (
                 <span className="cd-actions">
-                  <span className="cd-ask">Remove this line?</span>
+                  <span className="cd-ask">{section ? "Remove this section?" : "Remove this line?"}</span>
                   <button type="button" className="cd-btn is-quiet" onClick={() => setAsking(null)}>Keep</button>
                   <button type="button" className="cd-btn is-danger" onClick={() => void remove(line)}>Remove</button>
                 </span>
               ) : (
                 <span className="cd-actions">
                   <button type="button" className="cd-btn is-quiet" onClick={() => setAsking(key)} disabled={Boolean(busy)}>Remove</button>
-                  <button type="button" className="cd-btn is-quiet" onClick={() => { setEditing({ id: line.id, text: line.text }); setAsking(null); setNote(null); }} disabled={Boolean(busy)}><Pencil aria-hidden="true" />Edit</button>
+                  <button type="button" className="cd-btn is-quiet" onClick={() => { setEditing({ id: line.id, text: line.text, title: line.title }); setAsking(null); setNote(null); }} disabled={Boolean(busy)}><Pencil aria-hidden="true" />Edit</button>
                   {line.status === "draft" ? (
                     <button type="button" className="cd-btn" onClick={() => void approve(line)} disabled={Boolean(busy)}>{working ? "Checking…" : <><Check aria-hidden="true" />Approve</>}</button>
                   ) : null}
@@ -409,9 +454,9 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
       <section className="pf-panel cd-panel" aria-labelledby="cd-live-title">
         <div className="cd-head">
           <h2 id="cd-live-title">On your {tabName} card</h2>
-          <span className="cd-count">{live.length} {live.length === 1 ? "line" : "lines"}</span>
+          <span className="cd-count">{cardCount(live)}</span>
         </div>
-        {live.length ? <ul className="cd-lines">{live.map(lineRow)}</ul> : <p className="cd-empty">Nothing yet. Approve a draft below, or write a line.</p>}
+        {live.length ? <ul className="cd-lines">{live.map(lineRow)}</ul> : <p className="cd-empty">Nothing yet. Approve a section below, or write a line.</p>}
         <form className="cd-add" onSubmit={add}>
           <label className="sr-only" htmlFor="cd-new-line">Write a line for your {tabName} card</label>
           <input id="cd-new-line" value={newLine} maxLength={limits.maxChars} placeholder={tab === "work" ? "Like: I mentor first-time founders on weekends." : "Like: I am always up for a late chai and a long walk."} onChange={(event) => setNewLine(event.target.value)} disabled={full} />
@@ -425,11 +470,12 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
         <div className="cd-head">
           <h2 id="cd-drafts-title">Drafts from Omi</h2>
         </div>
-        <p className="cd-hint">Omi can suggest lines from what it knows about you, or from what you tell it below. A draft is not on your card until you approve it.</p>
+        <p className="cd-hint">Omi writes your {tabName} card from your own messages to it, as a few short sections. Every sentence shows the messages it is based on. A draft is not on your card until you approve it.</p>
         {drafts.length ? <ul className="cd-lines">{drafts.map(lineRow)}</ul> : null}
         <button type="button" className="cd-btn is-wide" onClick={() => void askDraft()} disabled={full || Boolean(busy)}>
-          <Sparkles aria-hidden="true" />{busy === "draft" ? "Omi is writing…" : drafts.length ? "Ask Omi for more" : "Ask Omi to draft lines"}
+          <Sparkles aria-hidden="true" />{busy === "draft" ? "Omi is reading your messages…" : drafts.some(isSection) ? "Write again" : "Ask Omi to write my card"}
         </button>
+        {busy === "draft" ? <p className="cd-hint" role="status">This can take up to a minute.</p> : drafts.some(isSection) ? <p className="cd-hint">Writing again replaces the drafts you have not approved.</p> : null}
         {noteAt("draft")}
         <form className="cd-tell" onSubmit={tell}>
           <label htmlFor="cd-own-words">Tell Omi in your own words</label>

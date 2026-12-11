@@ -91,6 +91,15 @@
 .cd-quotes a:hover { text-decoration: underline; }
 .cd-no-proof { margin: 0; color: var(--muted); font-size: 12px; }
 
+/* A section: a title and a short paragraph Omi wrote from the owner's own messages */
+.cd-section-title { margin: 0; color: var(--ink); font-family: var(--font-display); font-size: 17px; font-weight: 600; line-height: 1.25; }
+.cd-section .cd-line-text { line-height: 1.6; }
+.cd-sentences { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0 0 0 20px; }
+.cd-sentences li { min-width: 0; padding-left: 2px; }
+.cd-sentences > li { display: grid; gap: 4px; }
+.cd-sentences > li::marker { color: var(--muted); font-size: 12px; }
+.cd-line-edit .cd-edit-title { width: 100%; min-width: 0; min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; }
+
 /* A question the card cannot answer yet */
 .cd-gap { display: grid; gap: 8px; }
 .cd-gap .cd-add { flex-wrap: wrap; }

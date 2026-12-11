@@ -9,7 +9,8 @@ export const CARD_CONTEXTS: readonly CardContext[] = ["work", "personal"];
 export const contextLabel = (context: CardContext) => (context === "work" ? "Work" : "Personal");
 
 /** One of the owner's own messages behind a source. No place in chat when the index is null. */
-export type ProofQuote = { quote: string; conversation_id: string | null; message_index: number | null; sent_at: string | null };
+/** `shared`: said in a chat the owner shared with Omi (an upload), which cannot be opened in the app. */
+export type ProofQuote = { quote: string; conversation_id: string | null; message_index: number | null; sent_at: string | null; shared?: boolean };
 /** What a line was written from: the vibe line, Omi's note or the memory, and the messages behind it. */
 export type LineProof = { kind: "vibe" | "note" | "memory"; text: string; quotes: ProofQuote[] };
 
@@ -17,11 +18,16 @@ export type CardLine = {
   id: string;
   context: CardContext;
   text: string;
-  source_kind: "vibe" | "memory" | "note" | "told" | "owner" | "answer";
+  source_kind: "vibe" | "memory" | "note" | "told" | "owner" | "answer" | "messages";
   status: "draft" | "approved";
   /** Only on lines Omi wrote from what it knows; the owner's page shows it under the line. */
   proof?: LineProof[];
+  /** Only on a section (source "messages"): its title and its sentences. `text` is the paragraph. */
+  title?: string;
+  sentences?: SectionSentence[];
 };
+/** One sentence of a section. `own`: the owner wrote or changed it, so it has no proof to show. */
+export type SectionSentence = { text: string; own: boolean; quotes: ProofQuote[] };
 
 export type OwnerLink = {
   id: string;
@@ -67,9 +73,10 @@ export type InboxQuestion = {
 };
 export const MAX_ANSWER = 500;
 
-export type Card = { lines: CardLine[]; maxLines: number; maxChars: number; maxOwnWords: number };
+export type Card = { lines: CardLine[]; maxLines: number; maxChars: number; maxOwnWords: number; maxSectionChars: number };
 export type Links = { links: OwnerLink[]; maxLive: number; openQuestions: number };
-export type Drafted = { added: number; reason: string | null; lines: CardLine[] };
+/** What came of asking Omi to write a card. `refused`: private topics it left out, as the owner reads them. */
+export type Drafted = { added: number; reason: string | null; refused: string[]; lines: CardLine[] };
 /** What came of the owner's own words. `added`: new drafts per card. `refused`: private topics
  *  that kept something off a card, as the owner reads them. `lines`: both cards afterwards. */
 /** A question the card cannot answer yet. `asked`: how many visitors asked it; 0 when it is Omi's guess. */
@@ -85,12 +92,42 @@ export type Result<T> = { ok: true; value: T } | { ok: false; message: string; o
 // ---- What the page shows ----
 
 /** The lines of one card: what a visitor's AI may use, and Omi's drafts waiting for a yes. */
+/** A section: a title and a short paragraph Omi wrote from the owner's own messages. */
+export const isSection = (line: Pick<CardLine, "sentences">) => Array.isArray(line.sentences) && line.sentences.length > 0;
+
+/** One card's lines, approved and drafts, sections first in each. */
 export function linesOf(lines: CardLine[], context: CardContext) {
   const own = lines.filter((line) => line.context === context);
-  return { live: own.filter((line) => line.status === "approved"), drafts: own.filter((line) => line.status === "draft") };
+  const sectionsFirst = (items: CardLine[]) => [...items.filter(isSection), ...items.filter((line) => !isSection(line))];
+  return { live: sectionsFirst(own.filter((line) => line.status === "approved")), drafts: sectionsFirst(own.filter((line) => line.status === "draft")) };
+}
+
+/** How many things are on a card, in words. */
+export function cardCount(live: CardLine[]): string {
+  const sections = live.filter(isSection).length;
+  const single = live.length - sections;
+  const parts = [sections ? `${sections} ${sections === 1 ? "section" : "sections"}` : "", single ? `${single} ${single === 1 ? "line" : "lines"}` : ""].filter(Boolean);
+  return parts.join(", ") || "Empty";
+}
+
+/** How many of the owner's messages stand behind a section. */
+export const sectionMessages = (line: Pick<CardLine, "sentences">) => (line.sentences ?? []).reduce((sum, sentence) => sum + sentence.quotes.length, 0);
+
+/** The button that opens a section's proof. */
+export function sectionProofToggle(line: Pick<CardLine, "sentences">, open: boolean): string {
+  if (open) return "Hide proof";
+  const messages = sectionMessages(line);
+  return messages ? `See the proof (${messages} ${messages === 1 ? "message" : "messages"})` : "See the proof";
+}
+
+/** What to say under a sentence that has no message to show. */
+export function sentenceNote(sentence: Pick<SectionSentence, "own" | "quotes">): string | null {
+  if (sentence.quotes.length) return null;
+  return sentence.own ? "Your own words." : "The messages behind this are no longer available.";
 }
 
 export function sourceNote(line: Pick<CardLine, "source_kind">): string {
+  if (line.source_kind === "messages") return "Written by Omi from your own messages";
   if (line.source_kind === "owner") return "Your words";
   if (line.source_kind === "answer") return "From an answer you gave";
   if (line.source_kind === "told") return "Written by Omi from what you told it";
@@ -129,11 +166,12 @@ export function proofToggle(proof: LineProof[] | undefined, open: boolean): stri
 }
 
 /** What to say after asking Omi for drafts. */
-export function draftNote(drafted: Pick<Drafted, "added" | "reason">): { tone: "success" | "info"; text: string } {
-  if (drafted.reason === "card_full") return { tone: "info", text: "This card is full. Remove a line to make room." };
-  if (drafted.reason === "no_sources") return { tone: "info", text: "Omi does not know enough about you yet. Tell it about yourself below, or write a line yourself." };
-  if (drafted.added < 1) return { tone: "info", text: "Omi had nothing new to add. Tell it more about yourself below, or write a line yourself." };
-  return { tone: "success", text: `Omi drafted ${drafted.added} ${drafted.added === 1 ? "line" : "lines"}. Nothing is on your card until you approve it.` };
+export function draftNote(drafted: Pick<Drafted, "added" | "reason"> & { refused?: string[] }): { tone: "success" | "info"; text: string } {
+  if (drafted.reason === "card_full") return { tone: "info", text: "This card is full. Remove something to make room." };
+  if (drafted.reason === "no_messages" || drafted.reason === "no_sources") return { tone: "info", text: "Omi has not heard enough from you yet. Chat with Omi a little, or tell it about yourself below." };
+  if (drafted.added < 1) return { tone: "info", text: "Omi found nothing new in your messages that it could back with proof. Tell it more about yourself below, or write a line yourself." };
+  const left = drafted.refused?.length ? ` It left out what touches a private topic: ${drafted.refused.join(", ")}.` : "";
+  return { tone: "success", text: `Omi wrote ${drafted.added} ${drafted.added === 1 ? "section" : "sections"} from your own messages. Nothing is on your card until you approve it.${left}` };
 }
 
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
@@ -282,16 +320,17 @@ const list = <T>(value: unknown) => (Array.isArray(value) ? (value as T[]) : [])
 const count = (value: unknown, fallback: number) => (typeof value === "number" && value > 0 ? value : fallback);
 
 export const loadCard = (call: Call) =>
-  send<Card>(call, "/api/me/card", undefined, "Could not load your card.", (body) => ({ lines: list<CardLine>(body.lines), maxLines: count(body.max_lines, 30), maxChars: count(body.max_chars, 160), maxOwnWords: count(body.max_own_words, 3000) }));
+  send<Card>(call, "/api/me/card", undefined, "Could not load your card.", (body) => ({ lines: list<CardLine>(body.lines), maxLines: count(body.max_lines, 30), maxChars: count(body.max_chars, 160), maxOwnWords: count(body.max_own_words, 3000), maxSectionChars: count(body.max_section_chars, 900) }));
 
 export const loadLinks = (call: Call) =>
   send<Links>(call, "/api/me/links", undefined, "Could not load your links.", (body) => ({ links: list<OwnerLink>(body.links), maxLive: count(body.max_live, 10), openQuestions: count(body.open_questions, 0) }));
 
-/** Omi drafts lines for one card. `lines` is that card afterwards. */
+/** Omi writes one card as sections, from the owner's own messages. `lines` is that card afterwards. */
 export const draftLines = (call: Call, context: CardContext) =>
-  send<Drafted>(call, "/api/me/card/draft", json("POST", { context }), "Omi could not draft lines right now. Try again in a minute.", (body) => ({
+  send<Drafted>(call, "/api/me/card/draft", json("POST", { context }), "Omi could not write your card right now. Try again in a minute.", (body) => ({
     added: list(body.added).length,
     reason: typeof body.reason === "string" ? body.reason : null,
+    refused: list<string>(body.refused),
     lines: list<CardLine>(body.lines),
   }));
 
@@ -326,7 +365,7 @@ export const answerGap = (call: Call, context: CardContext, question: string, an
 export const addLine = (call: Call, context: CardContext, text: string, questionId?: string) =>
   send<CardLine>(call, "/api/me/card/lines", json("POST", questionId ? { context, text, question_id: questionId } : { context, text }), "Could not add this line.", (body) => body.line as CardLine);
 
-export const changeLine = (call: Call, id: string, change: { text?: string; status?: "approved" | "removed" }) =>
+export const changeLine = (call: Call, id: string, change: { text?: string; title?: string; status?: "approved" | "removed" }) =>
   send<CardLine>(call, `/api/me/card/lines/${encodeURIComponent(id)}`, json("PATCH", change), "Could not change this line.", (body) => body.line as CardLine);
 
 export const createLink = (call: Call, context: CardContext, label: string) =>

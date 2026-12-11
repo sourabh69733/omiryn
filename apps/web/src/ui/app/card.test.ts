@@ -13,7 +13,12 @@ import {
   dismissQuestion,
   draftLines,
   draftNote,
+  cardCount,
   findGaps,
+  isSection,
+  sectionMessages,
+  sectionProofToggle,
+  sentenceNote,
   firstQuote,
   fromWhatOmiKnows,
   gapAnsweredNote,
@@ -145,11 +150,31 @@ test("after own words the owner is told which card got what, what was left out a
 });
 
 test("after a draft the owner is told what happened, and that nothing is live yet", () => {
-  assert.match(draftNote({ added: 3, reason: null }).text, /drafted 3 lines\. Nothing is on your card until you approve/);
-  assert.match(draftNote({ added: 1, reason: null }).text, /drafted 1 line\./);
+  assert.match(draftNote({ added: 3, reason: null }).text, /wrote 3 sections from your own messages\. Nothing is on your card until you approve/);
+  assert.match(draftNote({ added: 1, reason: null }).text, /wrote 1 section /);
+  assert.match(draftNote({ added: 2, reason: null, refused: ["money", "health"] }).text, /left out what touches a private topic: money, health\./);
   assert.equal(draftNote({ added: 0, reason: null }).tone, "info");
-  assert.match(draftNote({ added: 0, reason: "no_sources" }).text, /does not know enough/);
+  assert.match(draftNote({ added: 0, reason: "nothing_found" }).text, /nothing new in your messages/);
+  assert.match(draftNote({ added: 0, reason: "no_messages" }).text, /has not heard enough/);
   assert.match(draftNote({ added: 0, reason: "card_full" }).text, /full/);
+});
+
+test("a section shows as a title and a paragraph, with the messages behind each sentence", () => {
+  const quote = { quote: "i build data tools", conversation_id: "c1", message_index: 2, sent_at: null };
+  const section = line("s", { source_kind: "messages", title: "Work right now", text: "Builds data tools. Likes tea.", sentences: [{ text: "Builds data tools.", own: false, quotes: [quote, quote] }, { text: "Likes tea.", own: true, quotes: [] }] });
+  const gone = { text: "Was a sailor.", own: false, quotes: [] };
+
+  assert.deepEqual([isSection(section), isSection(line("a"))], [true, false]);
+  assert.equal(sourceNote(section), "Written by Omi from your own messages");
+  assert.equal(sectionMessages(section), 2);
+  assert.equal(sectionProofToggle(section, false), "See the proof (2 messages)");
+  assert.equal(sectionProofToggle({ sentences: [gone] }, false), "See the proof");
+  assert.equal(sectionProofToggle(section, true), "Hide proof");
+  assert.deepEqual([sentenceNote(section.sentences![0]), sentenceNote(section.sentences![1]), sentenceNote(gone)], [null, "Your own words.", "The messages behind this are no longer available."]);
+  // Sections come first on a card, and the count says what is on it.
+  const { live } = linesOf([line("a"), section, line("b", { status: "draft" })], "work");
+  assert.deepEqual(live.map((item) => item.id), ["s", "a"]);
+  assert.deepEqual([cardCount(live), cardCount([line("a")]), cardCount([])], ["1 section, 1 line", "1 line", "Empty"]);
 });
 
 test("a link needs one live line on its own card, and there is a cap on running links", () => {
@@ -184,7 +209,7 @@ test("a link says where it stands", () => {
 
 test("the card and the links load with their limits", async () => {
   const card = await loadCard(fake(200, { lines: [line("a")], max_lines: 30, max_chars: 160 }).call);
-  assert.deepEqual(card, { ok: true, value: { lines: [line("a")], maxLines: 30, maxChars: 160, maxOwnWords: 3000 } });
+  assert.deepEqual(card, { ok: true, value: { lines: [line("a")], maxLines: 30, maxChars: 160, maxOwnWords: 3000, maxSectionChars: 900 } });
   const newer = await loadCard(fake(200, { lines: [], max_lines: 30, max_chars: 160, max_own_words: 2000 }).call);
   assert.equal(newer.ok && newer.value.maxOwnWords, 2000);
   const owned = await loadLinks(fake(200, { links: [link("1")], max_live: 10, open_questions: 2 }).call);
