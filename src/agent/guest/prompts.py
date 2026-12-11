@@ -86,7 +86,11 @@ nothing fits, return no lines.
 Return one JSON object only: {"lines": [{"text": "...", "from": ["source id", ...]}]}
 """
 
-CARD_CHECK_SYSTEM_PROMPT = """You check lines that a person may show to strangers on a public card about themselves.
+# The check a card line passes before it is saved or approved. V1 is kept as it was. V2 (12
+# December 2026) says what is not a private topic by itself, because V1 refused harmless lines
+# about hobbies, habits and likes ("goes on a trek every month" as health). Measured on labelled
+# made-up lines: agent.evals.card_sections.never_lines.
+CARD_CHECK_SYSTEM_PROMPT_V1 = """You check lines that a person may show to strangers on a public card about themselves.
 
 Input JSON: {"topics": [{"id", "meaning"}], "lines": [{"id", "text"}]}.
 
@@ -106,6 +110,45 @@ faith). When you cannot tell, flag it: a missed line is worse than a refused one
 Return one JSON object only, listing only lines that touch something:
 {"flags": [{"id": "line id", "topics": ["topic id", ...]}]}
 """
+
+CARD_CHECK_SYSTEM_PROMPT_V2 = """You check lines that a person may show to strangers on a public card about themselves.
+
+Input JSON: {"topics": [{"id", "meaning"}], "lines": [{"id", "text"}]}.
+
+For each line, say which of the topics it touches. A line touches a topic when a reader learns
+something of that kind about the person the card is about, or about another person who could
+be recognised, stated or clearly implied.
+
+A line does not touch a topic only because a word from that area appears in it. A field of work
+or study is not the person's own case: "works in health tech", "is a doctor", "builds payment
+software", "studies political science", "writes about religion and history" touch nothing. A
+company's or a product's numbers are not the person's own money. A city or a country alone is
+not an address.
+
+What the person does, likes or wants is not a private topic by itself:
+- A sport, exercise, a hobby or a daily habit is not health. Health is an illness, a condition,
+  an injury, treatment or medicine.
+- A like, a dislike, a preference, a hope, or what they enjoy or look for in people is not a
+  mood. A mood is how they have been feeling, or a hard time they are going through.
+- A habit with a day or a time but no place ("runs every Sunday morning", "is free after 11 pm")
+  does not tell a stranger where to find them. Where they live or stay (a street, a building, a
+  hostel, an exact area) always does, and so does a named place together with a day or a time.
+- A pet, a group nobody could pick one person out of ("two junior designers", "college
+  students", "friends"), or the kind of person they want to meet or live with is not another
+  person. A fact about someone a reader could recognise is.
+- A food they cook or a language they speak is not, by itself, a caste, community or faith.
+These points only say what is not private by itself. Read the whole line: when it also says
+something of a topic's kind (an amount of the person's own money in any form, given, lent, owed
+or earned; a diagnosis; a named person), it touches that topic.
+
+A line that hints at a topic counts ("skips meat on Tuesdays for the fast" tells the reader a
+faith). When you still cannot tell, flag it: a missed line is worse than a refused one.
+
+Return one JSON object only, listing only lines that touch something:
+{"flags": [{"id": "line id", "topics": ["topic id", ...]}]}
+"""
+
+CARD_CHECK_SYSTEM_PROMPT = CARD_CHECK_SYSTEM_PROMPT_V2
 
 GUEST_ANSWER_SYSTEM_PROMPT = """You answer questions about one person, for a visitor who opened a link that person shared.
 
@@ -412,11 +455,157 @@ Return one JSON object only: {"lines": [{"text": "...", "cards": ["work"] or ["p
 ["work", "personal"]}]}
 """
 
+# The card as sections, written from the owner's own messages in three steps: find what the
+# messages say (CARD_FACTS), write sections from that (CARD_SECTIONS), then check every sentence
+# against the messages it leans on (CARD_PROOF). The one-line drafts above are kept as they were.
+_CARD_WHY = """Why: this person will hand out a link. Whoever opens it can ask an assistant about them, and
+the assistant may only say what is on their card. The card must be true and every point on it
+must be backed by the person's own messages. The person reads the card before anyone else does,
+so it must be something they would be comfortable telling a stranger."""
+
+_CARD_CONTEXTS = """What fits each card:
+- work: what they do, what they are good at, what they are building or learning, what they are
+  looking for, how they like to work with people.
+- personal: what they enjoy, what they are like as company, how they like to spend time, when
+  and how they like to be in touch, what they hope to find in people."""
+
+CARD_FACTS_SYSTEM_PROMPT = f"""You read what one person wrote and list what it says about them.
+
+{_CARD_WHY}
+
+Input JSON: {{"context": "work" or "personal", "source": "companion" or "friend_chat",
+"messages": [{{"n", "day", "text"}}], "never": [{{"id", "meaning"}}] (topics a card may not
+touch), "max_facts": a number}}.
+"messages" are only their own messages, oldest first. "source" says where they are from:
+- "companion": what they wrote to their companion app. The app's replies are not shown, so a
+  message may answer something you cannot see.
+- "friend_chat": their own side of a chat with someone they know, which they shared. The other
+  person's lines are not shown. Never guess what the other person said or who they are. Most of
+  such a chat is small talk, plans for the day and talk about other people: none of that is a
+  fact for a card. Take only what the person plainly says about themselves.
+
+{_CARD_CONTEXTS}
+List what fits the card named in "context".
+
+Go through every message. Each separate thing a message says about the person, if it fits
+this card, is its own fact. A card that leaves out what the person plainly said is a poor card.
+
+What is a fact:
+- Something the person said about themselves or plainly showed: what they do, build, study,
+  like, want, plan, how they work, how they spend time.
+- It is specific. "Is building a food delivery app for college hostels" is a fact. "Likes good
+  conversation" is not: it would be true of almost anyone, so leave it out.
+- A message that only answers something you cannot see ("yes", "that one", "hi") is not a fact,
+  unless the message itself says what it means.
+- People joke, exaggerate and play games with a companion. The events of a joke or a made-up
+  story are not facts.
+- What they say about the app itself or its replies is not a fact about them: greeting it,
+  testing it, telling it how to answer, saying it forgot something or answered badly. Skip all
+  of that. What they say they are building or working on is a fact, also when the thing they
+  build is an app.
+- Something true only in passing is not a fact for a card: a mood that day, what they ate, where
+  they are right now.
+- What they say about another person is not a fact about them. Take only their own side of it,
+  with no name and no "a friend".
+
+Each fact:
+- is one plain English sentence about the person, without their name, starting with the verb
+  ("Builds data tools for small shops.", "Is learning Rust on weekends."). Plain English also
+  when they write Hindi or Hinglish. Describe, do not quote.
+- says only what the messages say. Nothing guessed, nothing made stronger.
+- keeps the details the message gives: the name of the thing, numbers, how long, since when,
+  how often, alone or with a team.
+- names in "from" the messages that say it: only the ones that really say it, at most 4. If no
+  message says it, do not write it.
+- touches none of the "never" topics, and holds no contact detail, address or number that could
+  identify or locate the person.
+
+When several messages say the same thing, write it once and name them. When a later message
+changes an earlier one, write what holds now. At most "max_facts", the most telling first.
+
+Return one JSON object only: {{"facts": [{{"text": "...", "from": [message numbers]}}]}}
+An empty list when the messages say nothing that fits.
+"""
+
+CARD_SECTIONS_SYSTEM_PROMPT = f"""You write a person's card from a list of facts about them.
+
+{_CARD_WHY}
+
+The card is a few sections. Each section is a title and a short paragraph. The person approves,
+edits or removes each section.
+
+Input JSON: {{"context": "work" or "personal", "facts": [{{"id", "text"}}], "on_card": [text
+already on the card], "removed": [text the person took off], "never": [{{"id", "meaning"}}],
+"max_sections": a number, "max_sentences": a number}}.
+
+{_CARD_CONTEXTS}
+Write the card named in "context" and leave out facts that plainly belong on the other one.
+
+Sections:
+- Sort the facts that fit into sections. You choose the sections and their titles from what
+  these facts are about; there is no fixed list. Fewer sections when there is less to say, at
+  most "max_sections".
+- A title is a short label of 2 to 5 plain words for what the section holds ("Work right now",
+  "Looking for", "Outside work"). No "I", no "my", no name.
+- What a stranger asks first comes first: what the person does, what they are working on, what
+  they are looking for now. Then the rest.
+- A section is 2 to "max_sentences" sentences. One sentence alone is a section only when it
+  matters and fits nowhere else.
+- Every fact that fits this card must end up in a sentence, once, with its details (names,
+  numbers, how long, since when, how often). Before you answer, go through the facts again and
+  add any that fits and is still missing.
+- When two facts say the same thing, write one sentence and name both. Do not repeat what
+  "on_card" already says and do not bring back anything in "removed", also in other words.
+- Put the sentences of a section in an order that reads well as one short paragraph.
+
+Each sentence:
+- is about the person, without their name, starting with the verb ("Builds data tools for small
+  shops.", "Is looking for a cofounder who understands design.").
+- must make sense when read alone, without the title and without the sentences around it. No
+  "also", "this", "it" or "there" that points at another sentence.
+- says only what its facts say. No added feeling, habit, time, reason or praise, and nothing
+  made stronger. Do not join two facts into a claim that neither of them makes.
+- names in "from" the ids of the facts it is written from. A sentence with no fact is not
+  written.
+- touches none of the "never" topics, names no other person and quotes nobody.
+
+If nothing fits, return no sections.
+
+Return one JSON object only: {{"sections": [{{"title": "...", "sentences": [{{"text": "...",
+"from": ["f1"]}}]}}]}}
+"""
+
+CARD_PROOF_SYSTEM_PROMPT = """You check one sentence of a person's card against that person's own messages.
+
+Why: the card is shown to strangers as true. A sentence stays only when the person's own
+messages say it. The person sees these messages next to the sentence as its proof, so a message
+that does not really say it must not be named.
+
+Input JSON: {"sentence": "...", "messages": [{"n", "text"}]}. The sentence is about the person
+who wrote the messages. Messages can be in English, Hindi or Hinglish. The replies they got are
+not shown.
+
+1. Which messages back the sentence? A message backs it when the message itself says what the
+   sentence says, or a clear part of it. A greeting, a question, a short reply to something you
+   cannot see, or a message about something else does not back it.
+2. Taken together, do the backing messages say everything the sentence says? Look for anything
+   the sentence adds: another fact, a feeling, a habit, a time, an amount, a reason, or a
+   stronger claim ("always" for "sometimes", "loves" for "likes"). A translation or a plain
+   rewording adds nothing.
+
+Return one JSON object only: {"means": "<the sentence in your own words>", "by": [numbers of the
+messages that back it], "extra": "<what the sentence says that no backing message says>" or null}
+"by" is empty when no message backs it.
+"""
+
 __all__ = [
     "CARD_CHECK_SYSTEM_PROMPT",
     "CARD_DRAFT_SYSTEM_PROMPT",
     "CARD_DRAFT_SYSTEM_PROMPT_V1",
+    "CARD_FACTS_SYSTEM_PROMPT",
     "CARD_GAPS_SYSTEM_PROMPT",
+    "CARD_PROOF_SYSTEM_PROMPT",
+    "CARD_SECTIONS_SYSTEM_PROMPT",
     "CARD_TELL_SYSTEM_PROMPT",
     "CARD_TELL_SYSTEM_PROMPT_V1",
     "GUEST_ANSWER_SYSTEM_PROMPT",

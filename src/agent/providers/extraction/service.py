@@ -582,6 +582,129 @@ async def draft_card_lines(
     return _parse_json_object(content)
 
 
+
+async def find_card_facts(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 60,
+) -> dict[str, Any]:
+    """What the owner's own messages say about them, for their card (agent.guest.card):
+    {"facts": [{"text", "from": [message numbers]}]}. Booked to the owner; there is no chat."""
+    from agent.guest.prompts import CARD_FACTS_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=SHARE_CARD_DRAFT, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            # The mock takes each message as one fact.
+            payload = json.loads(text)
+            messages = payload.get("messages", [])[: int(payload.get("max_facts") or 0)]
+            return {"facts": [{"text": message["text"], "from": [message["n"]]} for message in messages]}
+        content = await provider_chat(
+            provider=provider,
+            system_prompt=CARD_FACTS_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": text}],
+            temperature=0.1,
+            conversation_id=None,
+            request_kind=SHARE_CARD_DRAFT,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            response_format={"type": "json_object"},
+        )
+    return _parse_json_object(content)
+
+
+async def write_card_sections(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 60,
+) -> dict[str, Any]:
+    """The owner's card as sections, written from facts (agent.guest.card):
+    {"sections": [{"title", "sentences": [{"text", "from": [fact ids]}]}]}. Booked to the owner."""
+    from agent.guest.prompts import CARD_SECTIONS_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=SHARE_CARD_DRAFT, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            # The mock writes one section with every fact as its own sentence.
+            payload = json.loads(text)
+            facts = payload.get("facts", [])[: int(payload.get("max_sentences") or 0)]
+            sentences = [{"text": fact["text"], "from": [fact["id"]]} for fact in facts]
+            return {"sections": [{"title": "About", "sentences": sentences}] if sentences else []}
+        content = await provider_chat(
+            provider=provider,
+            system_prompt=CARD_SECTIONS_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": text}],
+            temperature=0.2,
+            conversation_id=None,
+            request_kind=SHARE_CARD_DRAFT,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            response_format={"type": "json_object"},
+        )
+    return _parse_json_object(content)
+
+
+async def check_card_sentence(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 20,
+) -> dict[str, Any]:
+    """Which of the owner's messages back one sentence of their card, and what the sentence adds
+    to them (agent.guest.card): {"means", "by": [message numbers], "extra": str or null}. A
+    failure goes to the next check model; the last one is raised, and the sentence is then not
+    kept."""
+    from agent.guest.prompts import CARD_PROOF_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=SHARE_CARD_CHECK, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            # The mock finds every message backs the sentence.
+            sent = _parse_json_object(text)
+            return {"means": sent.get("sentence"), "by": [message.get("n") for message in sent.get("messages") or []], "extra": None}
+        models = [model] if model else fact_check_models(provider)
+        for index, name in enumerate(models):
+            try:
+                content = await provider_chat(
+                    provider=provider,
+                    system_prompt=CARD_PROOF_SYSTEM_PROMPT,
+                    messages=[{"role": "user", "content": text}],
+                    temperature=0,
+                    conversation_id=None,
+                    request_kind=SHARE_CARD_CHECK,
+                    model=name,
+                    timeout_seconds=timeout_seconds,
+                    response_format={"type": "json_object"},
+                )
+                verdict = _parse_json_object(content)
+                if not isinstance(verdict.get("by"), list):
+                    raise AgentProviderError("The card proof check returned no ruling.")
+            except Exception as error:
+                if index == len(models) - 1:
+                    raise
+                logger.warning("share.card_proof.next_model model=%s error=%s", name, type(error).__name__)
+                continue
+            return verdict
+    raise AgentProviderError("The card proof check has no model.")
+
+
 async def card_lines_from_own_words(
     text: str,
     *,
