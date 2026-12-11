@@ -4,7 +4,7 @@ import json
 import os
 import unittest
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import datetime
 from unittest.mock import patch
 
 from agent.context_engine.assembly.sources import build_reply_context_sources
