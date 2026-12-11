@@ -19,7 +19,9 @@ def _client(handler):
 
 class WebSearchToolTest(unittest.IsolatedAsyncioTestCase):
     def test_on_only_with_a_key(self) -> None:
-        names = lambda: [spec["function"]["name"] for spec in tool_specs(CONTEXT)]
+        def names() -> list[str]:
+            return [spec["function"]["name"] for spec in tool_specs(CONTEXT)]
+
         with patch.dict("os.environ", {"TAVILY_API_KEY": ""}):
             self.assertNotIn("web_search", names())
         with patch.dict("os.environ", {"TAVILY_API_KEY": "k"}):

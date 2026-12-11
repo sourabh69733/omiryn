@@ -19,7 +19,9 @@ def _client(handler):
 
 class PlacesToolTest(unittest.IsolatedAsyncioTestCase):
     def test_on_only_with_a_key(self) -> None:
-        names = lambda: [spec["function"]["name"] for spec in tool_specs(CONTEXT)]
+        def names() -> list[str]:
+            return [spec["function"]["name"] for spec in tool_specs(CONTEXT)]
+
         with patch.dict("os.environ", {"GOOGLE_PLACES_API_KEY": ""}):
             self.assertNotIn("find_places", names())
         with patch.dict("os.environ", {"GOOGLE_PLACES_API_KEY": "k"}):

@@ -28,7 +28,9 @@ def _page(text: str, title: str = "GATE"):
 
 class ReadPageToolTest(unittest.IsolatedAsyncioTestCase):
     def test_on_only_with_a_key(self) -> None:
-        names = lambda: [spec["function"]["name"] for spec in tool_specs(CONTEXT)]
+        def names() -> list[str]:
+            return [spec["function"]["name"] for spec in tool_specs(CONTEXT)]
+
         with patch.dict(os.environ, {**ON, "TAVILY_API_KEY": ""}):
             self.assertNotIn("read_page", names())
         with patch.dict(os.environ, ON):
@@ -83,7 +85,9 @@ class ReadPageToolTest(unittest.IsolatedAsyncioTestCase):
         self.assertLess(len(result.note), PAGE_CHARS + 1200)
 
     async def test_a_page_that_cannot_be_opened_is_said_plainly(self) -> None:
-        failed = lambda request: httpx.Response(200, json={"results": [], "failed_results": [{"url": GATE, "error": "Failed to fetch url"}]})
+        def failed(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"results": [], "failed_results": [{"url": GATE, "error": "Failed to fetch url"}]})
+
         with patch.dict(os.environ, ON), patch("agent.tools.read_page.httpx.AsyncClient", _client(failed)):
             [result] = await run_calls([ToolCall("read_page", {"url": GATE})], CONTEXT)
         self.assertIn("could not be opened", result.note)
