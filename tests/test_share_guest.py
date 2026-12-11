@@ -219,6 +219,85 @@ class AnswerTest(GuestTestCase):
         self.assertEqual(guest_reply.verdict_fault({"sentences": both[:1], "never": []}, ids, 2), "check_failed")
         self.assertEqual(guest_reply.verdict_fault({"sentences": both + both[:1], "never": []}, ids, 2), "check_failed")
 
+    def test_each_sentence_gets_its_own_check_call_and_one_bad_ruling_stops_the_answer(self) -> None:
+        two = {"known": True, "answer": "Riya builds data tools for small shops. She mentors two engineers.", "used_lines": ["L1", "L2"]}
+
+        def ruling(change=None, never=None):
+            async def check(payload: str, **_):
+                (asked,) = json.loads(payload)["sentences"]
+                return {"sentences": [{"n": asked["n"], "lines": ["L1"], "extra": None, **(change or {}).get(asked["n"], {})}], "never": (never or {}).get(asked["n"], [])}
+            return AsyncMock(side_effect=check)
+
+        cases = {
+            "both fine": (ruling(), False),
+            "second says more": (ruling({2: {"extra": "two"}}), True),
+            "second on no line": (ruling({2: {"lines": []}}), True),
+            "second answers for the first": (ruling({2: {"n": 1}}), True),
+            "a never topic in one call": (ruling(never={1: [{"topic": "money", "words": "shops"}]}), True),
+        }
+        for name, (check, stopped) in cases.items():
+            with patch.dict(os.environ, {"SHARE_PER_SESSION": "30"}), patch("agent.guest.reply.answer_from_card", AsyncMock(return_value=two)), patch("agent.guest.reply.check_card_answer", check):
+                body = self.ask("What does she do?").json()
+            self.assertEqual(body["fallback"], stopped, name)
+            sent = [json.loads(call.args[0]) for call in check.call_args_list]
+            # One sentence a call, and each call still reads the whole answer. A ruling for
+            # the wrong sentence is asked for once more.
+            again = [[2]] if name == "second answers for the first" else []
+            self.assertEqual([[sentence["n"] for sentence in payload["sentences"]] for payload in sent], [[1], [2]] + again, name)
+            self.assertEqual({payload["answer"] for payload in sent}, {two["answer"]}, name)
+
+        # A ruling in the wrong shape is asked for once more, and a good second one is used.
+        fine = [{"sentences": [{"n": n, "lines": ["L1"], "extra": None}], "never": []} for n in (1, 2)]
+        for outcomes, stopped, count in (([fine[0], {"sentences": [], "never": []}, fine[1]], False, 3), ([fine[0], {"sentences": [], "never": []}, {"sentences": [], "never": []}], True, 3)):
+            answers = iter(outcomes)
+
+            async def in_turn(payload: str, **_):
+                # Sentence 1 is ruled on at once; sentence 2 gets what is left, in order.
+                return fine[0] if json.loads(payload)["sentences"][0]["n"] == 1 else next(answers)
+
+            next(answers)
+            check = AsyncMock(side_effect=in_turn)
+            with patch.dict(os.environ, {"SHARE_PER_SESSION": "30"}), patch("agent.guest.reply.answer_from_card", AsyncMock(return_value=two)), patch("agent.guest.reply.check_card_answer", check):
+                self.assertEqual(self.ask("What does she do?").json()["fallback"], stopped)
+            self.assertEqual(len(check.call_args_list), count)
+
+        one = guest_reply.one_verdict
+        good = {"sentences": [{"n": 1, "lines": ["L1"], "extra": None}], "never": []}
+        self.assertEqual(one([good, {"sentences": [{"n": 2, "lines": ["L2"], "extra": None}], "never": [{"topic": "money"}]}])["never"], [{"topic": "money"}])
+        for bad in (None, {}, {"sentences": [], "never": []}, {"sentences": good["sentences"] * 2, "never": []}, {"sentences": good["sentences"]}, {"sentences": ["x"], "never": []}):
+            self.assertIsNone(one([bad]), bad)
+        self.assertEqual(guest_reply.verdict_fault(one([good, None]), {"L1"}, 2), "check_failed")
+
+    def test_a_slow_or_unreadable_check_goes_to_the_next_model_and_the_last_failure_stops_the_answer(self) -> None:
+        import asyncio
+
+        import httpx
+
+        from agent.providers.extraction import service
+
+        payload = json.dumps({"card": [{"id": "L1", "text": "x"}], "sentences": [{"n": 1, "text": "x"}]})
+        fine = json.dumps({"sentences": [{"n": 1, "lines": ["L1"], "extra": None}], "never": []})
+
+        def calls(*outcomes):
+            return AsyncMock(side_effect=list(outcomes))
+
+        with patch.object(service, "_provider_name", return_value="deepinfra"), patch.object(service, "fact_check_models", return_value=["first", "second"]):
+            for first in (httpx.ReadTimeout("slow"), httpx.ConnectError("down"), service.AgentProviderError("refused"), "not json at all", json.dumps({"unsupported": []})):
+                with patch.object(service, "provider_chat", calls(first, fine)) as chat:
+                    verdict = asyncio.run(service.check_card_answer(payload, user_id=OWNER))
+                self.assertEqual(verdict["never"], [], first)
+                self.assertEqual([call.kwargs["model"] for call in chat.call_args_list], ["first", "second"], first)
+            with patch.object(service, "provider_chat", calls(httpx.ReadTimeout("slow"), httpx.ReadTimeout("slow"))):
+                with self.assertRaises(httpx.ReadTimeout):
+                    asyncio.run(service.check_card_answer(payload, user_id=OWNER))
+            # The same for the check of card lines.
+            with patch.object(service, "provider_chat", calls(httpx.ReadTimeout("slow"), json.dumps({"flags": []}))) as chat:
+                self.assertEqual(asyncio.run(service.check_card_lines("{}", user_id=OWNER)), {"flags": []})
+            self.assertEqual(len(chat.call_args_list), 2)
+            with patch.object(service, "provider_chat", calls(json.dumps({"nothing": 1}), json.dumps({"nothing": 1}))):
+                with self.assertRaises(service.AgentProviderError):
+                    asyncio.run(service.check_card_lines("{}", user_id=OWNER))
+
     def test_a_checked_answer_is_never_shown_unchecked(self) -> None:
         draft = AsyncMock(return_value={"known": True, "answer": "Riya builds data tools.", "used_lines": ["L1"]})
         check = AsyncMock(return_value=PASSED)

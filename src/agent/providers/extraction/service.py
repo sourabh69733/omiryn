@@ -684,11 +684,17 @@ async def check_card_lines(
                     timeout_seconds=timeout_seconds,
                     response_format={"type": "json_object"},
                 )
-            except AgentProviderError:
+                found = _parse_json_object(content)
+                if not isinstance(found.get("flags"), list):
+                    raise AgentProviderError("The card line check returned no flags list.")
+            except Exception as error:
+                # Any failure, a slow answer or one that cannot be read included, goes to the
+                # next model. The last failure is raised: nothing is approved unchecked.
                 if index == len(models) - 1:
                     raise
+                logger.warning("share.card_check.next_model model=%s error=%s", name, type(error).__name__)
                 continue
-            return _parse_json_object(content)
+            return found
     raise AgentProviderError("No model is set for the card line check.")
 
 
@@ -771,11 +777,17 @@ async def check_card_answer(
                     timeout_seconds=timeout_seconds,
                     response_format={"type": "json_object"},
                 )
-            except AgentProviderError:
+                verdict = _parse_json_object(content)
+                if not isinstance(verdict.get("sentences"), list) or not isinstance(verdict.get("never"), list):
+                    raise AgentProviderError("The guest answer check returned no rulings.")
+            except Exception as error:
+                # Any failure, a slow answer or one that cannot be read included, goes to the
+                # next model. The last failure is raised: an unchecked answer is not shown.
                 if index == len(models) - 1:
                     raise
+                logger.warning("share.guest_check.next_model model=%s error=%s", name, type(error).__name__)
                 continue
-            return _parse_json_object(content)
+            return verdict
     raise AgentProviderError("No model is set for the guest answer check.")
 
 

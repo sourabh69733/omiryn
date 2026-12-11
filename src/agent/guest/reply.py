@@ -11,6 +11,7 @@ same fixed line. The wording never changes with the reason, so the wording canno
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -144,26 +145,60 @@ async def check_answer(
         # A card holds no contact details or long quotes, so an answer cannot either.
         return "never_topic"
     sentences = answer_sentences(answer)
+    asked = {
+        "name": name,
+        "card": card,
+        "question": question,
+        "answer": answer,
+        "topics": [{"id": topic.id, "meaning": topic.meaning} for topic in NEVER_TOPICS],
+    }
+
+    async def rule_on(n: int, text: str) -> Any:
+        payload = json.dumps({**asked, "sentences": [{"n": n, "text": text}]}, ensure_ascii=False)
+        verdict = await check_card_answer(payload, user_id=owner_id)
+        if _ruling_for(verdict, n) is None:
+            # It ruled on another sentence, on several or on none: ask once more.
+            logger.warning("share.guest.check_unreadable link_id=%s", link_id)
+            verdict = await check_card_answer(payload, user_id=owner_id)
+        return verdict
+
     try:
-        verdict = await check_card_answer(
-            json.dumps(
-                {
-                    "name": name,
-                    "card": card,
-                    "question": question,
-                    "answer": answer,
-                    "sentences": [{"n": index, "text": text} for index, text in enumerate(sentences, start=1)],
-                    "topics": [{"id": topic.id, "meaning": topic.meaning} for topic in NEVER_TOPICS],
-                },
-                ensure_ascii=False,
-            ),
-            user_id=owner_id,
-        )
+        # One call per sentence, all at the same time. Each call reads the whole answer and
+        # rules on one sentence of it, so what comes back is short and a long answer is checked
+        # about as fast as a short one. One call for the whole answer took 6 to 15 seconds for
+        # three sentences and ran into the time limit when the provider was busy.
+        verdicts = await asyncio.gather(*(rule_on(n, text) for n, text in enumerate(sentences, start=1)))
     except Exception as error:
         # Fail closed: an answer nobody checked is not shown.
         logger.warning("share.guest.check_failed link_id=%s error=%s", link_id, type(error).__name__)
         return "check_failed"
-    return verdict_fault(verdict, {line["id"] for line in card}, len(sentences))
+    return verdict_fault(one_verdict(verdicts), {line["id"] for line in card}, len(sentences))
+
+
+def one_verdict(verdicts: list[Any]) -> dict[str, Any] | None:
+    """The per-sentence verdicts as one. Call n was asked about sentence n and must come back
+    with exactly that ruling; anything else means that sentence was not checked (None). A never
+    topic found by any call counts."""
+    rulings: list[dict[str, Any]] = []
+    never: list[Any] = []
+    for n, verdict in enumerate(verdicts, start=1):
+        ruling = _ruling_for(verdict, n)
+        if ruling is None:
+            return None
+        rulings.append(ruling)
+        never.extend(verdict["never"])
+    return {"sentences": rulings, "never": never}
+
+
+def _ruling_for(verdict: Any, n: int) -> dict[str, Any] | None:
+    """The one ruling of a call that was asked about sentence n; None when the call did not
+    give exactly that."""
+    if not isinstance(verdict, dict) or not isinstance(verdict.get("never"), list):
+        return None
+    ruled = verdict.get("sentences")
+    if not isinstance(ruled, list) or len(ruled) != 1 or not isinstance(ruled[0], dict) or str(ruled[0].get("n")) != str(n):
+        return None
+    return ruled[0]
 
 
 def answer_sentences(answer: str) -> list[str]:
@@ -252,6 +287,7 @@ __all__ = [
     "check_answer",
     "fallback_text",
     "limited_text",
+    "one_verdict",
     "owner_first_name",
     "verdict_fault",
 ]
