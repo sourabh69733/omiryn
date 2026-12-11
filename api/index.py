@@ -10,4 +10,4 @@ SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from api.main import app  # noqa: E402
+from api.main import app  # noqa: E402, F401  (the server imports `app` from this file)
