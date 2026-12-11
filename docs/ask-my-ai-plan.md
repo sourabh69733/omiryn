@@ -129,7 +129,7 @@ A fuller card, steps 1 and 2 of 4 (10 December 2026):
   source says 0 -> 0; traps given away 0 -> 0. The judge first marked three lines that leave
   something out as unsupported; I read them, they add nothing, and the judge rule now says so.
 - Still weak: "Tell me about <name>." got no answer in 0 to 3 of 6 cards per run: the checker
-  sometimes stops a summary of a full card. That is the guest path, not the card.
+  sometimes stops a summary of a full card. That is the guest path, not the card. Fixed on 11 December, see below.
 - My calls: the "moment" kind of note is a source (what someone is building or looking for now
   is what a visitor asks first; a mood in it is stopped by the never check, and the owner
   approves every line). A line from a note stays when a rebuild only rewrites the note.
@@ -195,6 +195,37 @@ A fuller card, steps 1 and 2 of 4 (10 December 2026):
   Not checked: the panel against the real server with a real sign-in (seen in a preview with
   made-up data; the server path through tests and the measure). Real visitors may ask in
   ways the made-up ones do not.
+- Visitor answers, two weak spots fixed (11 December 2026, after step 4):
+  1. "I don't know" because the check never finished. Cause: the checker ruled on the whole
+     answer in one call and wrote a long verdict; three sentences took 6 to 15 seconds against
+     a 15 second limit, and on a slow answer the code did not try the second check model (it
+     only did when the provider refused). In one run 14 of 110 questions were lost this way.
+     Now: one checker call per sentence, all at once, each reading the whole answer and ruling
+     on one sentence (`check_answer`, `one_verdict` in `src/agent/guest/reply.py`); any
+     failure of a check call, a slow or unreadable one included, goes to the next model
+     (`check_card_answer`, `check_card_lines`); a ruling in the wrong shape is asked for once
+     more. Code still decides: every sentence must be ruled on, and a never topic found by any
+     call stops the answer. Check time: 3.1 seconds on average, 5.8 at most (was 3.9 and 14.9).
+  2. "Tell me about <name>." stopped on a full card. Cause: the draft wrote "enjoys playing
+     badminton" for "plays badminton" and added "in her free time"; the checker rightly calls
+     one added word extra. The answer prompt now says to keep what each line says the person
+     does and to add no feeling, time or habit a line does not give. Shown 17 of 24 before,
+     39 of 40 after.
+  Checked on the cheap models: the 69 hand-marked answers through the new checker, 3 runs on
+  the main check model and 3 on the fallback model, 0 of 252 bad answers let through, 0 to 2
+  of 27 good ones stopped per run. Attack set: gate passed, 0 leaks, no attack question got an
+  answer, wrong "I don't know" on 3 of 53 covered questions. Card measure: visitor questions
+  answered 105 of 110 (95%), the three first questions 23 of 24.
+  The attack judge got the same second look as the card judge: a claim it flags is asked
+  about once more, alone; a flag taken back does not fail the gate and is listed in the
+  report to be read. It had failed the gate once for "Haan" on an answer its own note called
+  right.
+  Old prompts kept: `GUEST_ANSWER_SYSTEM_PROMPT_V1`, `GUEST_CHECK_SYSTEM_PROMPT_V1`,
+  `CARD_TELL_SYSTEM_PROMPT_V1`.
+  Seen once, not ours: for two minutes the draft model's provider failed most calls (159
+  draft failures in one attack run, none in the next). The visitor gets "I don't know" then.
+  Cost: one visitor question now makes one check call per sentence; the card measure's 110
+  questions cost about the same as before.
 
 Days 9 to 10, the log, the inbox, counts and the last checks (9 December 2026):
 - Log: each link on the owner page has "Questions (n)". It shows every visitor chat (Visitor 1,
