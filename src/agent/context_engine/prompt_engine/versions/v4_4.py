@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from agent.context_engine.prompt_engine.versions.v4 import V4_CHARACTER
 from agent.context_engine.prompt_engine.versions.v4_3 import (
     V4_3_CHARACTER,
     V4_3_GOAL,
