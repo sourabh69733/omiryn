@@ -12,6 +12,7 @@ import {
   heldChat,
   holdChat,
   LIMITED_TEXT,
+  nextQuestions,
   openLink,
   ownerName,
   ownerReplies,
@@ -219,22 +220,29 @@ export function SharePage({ token }: Props) {
         <p>An AI answers from what {name} chose to share here.</p>
       </header>
 
-      <section className={`sp-notice${needTick ? " is-asked" : ""}`} aria-label="Before you ask">
-        <ul>
-          <li>This is an AI, not {name}.</li>
-          <li>It only knows what {name} chose to share. It can be wrong.</li>
-          <li>{name === "this person" ? "They" : name} can read what you ask here.</li>
-        </ul>
-        {full ? null : (
-          <label className="sp-tick">
-            <input type="checkbox" checked={chat.adult} onChange={(event) => tick(event.target.checked)} />
-            <span>I am 18 or older</span>
-          </label>
-        )}
-        {needTick && !chat.adult && !full ? <p className="sp-tick-ask" role="alert">Tick this to ask a question.</p> : null}
-      </section>
+      {chat.adult && !full ? (
+        // Once they have said they are 18 or older, the same three facts in one quiet line.
+        <p className="sp-notice is-compact" aria-label="Before you ask">
+          An AI, not {name}. It knows only what {name} shared and can be wrong. {name === "this person" ? "They" : name} can read what you ask.
+        </p>
+      ) : (
+        <section className={`sp-notice${needTick ? " is-asked" : ""}`} aria-label="Before you ask">
+          <ul>
+            <li>This is an AI, not {name}.</li>
+            <li>It only knows what {name} chose to share. It can be wrong.</li>
+            <li>{name === "this person" ? "They" : name} can read what you ask here.</li>
+          </ul>
+          {full ? null : (
+            <label className="sp-tick">
+              <input type="checkbox" checked={chat.adult} onChange={(event) => tick(event.target.checked)} />
+              <span>I am 18 or older</span>
+            </label>
+          )}
+          {needTick && !chat.adult && !full ? <p className="sp-tick-ask" role="alert">Tick this to ask a question.</p> : null}
+        </section>
+      )}
 
-      <div className="sp-chat" role="log" aria-live="polite" aria-label={`Questions about ${name}`}>
+      <div className={`sp-chat${fresh ? " is-empty" : ""}`} role="log" aria-live="polite" aria-label={`Questions about ${name}`}>
         {earlier.map((reply) => (
           <div className="sp-turn" key={`reply-${reply.id}`}>
             <p className="sp-bubble is-visitor">{reply.question}</p>
@@ -244,22 +252,22 @@ export function SharePage({ token }: Props) {
         {chat.turns.map((turn) => (
           <div className="sp-turn" key={turn.id}>
             <p className="sp-bubble is-visitor">{turn.question}</p>
-            <p className="sp-bubble is-ai">{turn.answer}</p>
+            <div className="sp-answer"><span className="sp-who">AI</span><p className="sp-bubble is-ai">{turn.answer}</p></div>
             {turn.fallback ? <PassOn turn={turn} name={name} answer={answerFor(turn)} onPass={passOn} /> : null}
           </div>
         ))}
         {asking ? (
           <div className="sp-turn">
             <p className="sp-bubble is-visitor">{asking}</p>
-            <p className="sp-bubble is-ai sp-typing" role="status" aria-label="Writing an answer"><i /><i /><i /></p>
+            <div className="sp-answer"><span className="sp-who">AI</span><p className="sp-bubble is-ai sp-typing" role="status" aria-label="Writing an answer"><i /><i /><i /></p></div>
           </div>
         ) : null}
         <div ref={endRef} />
       </div>
 
-      {fresh && !full ? (
-        <div className="sp-starters" aria-label="Questions to start with">
-          {starterQuestions(page.link).map((question) => (
+      {!full && !asking ? (
+        <div className="sp-starters" aria-label={fresh ? "Questions to start with" : "Ask next"}>
+          {(fresh ? starterQuestions(page.link) : nextQuestions(page.link, asked)).map((question) => (
             <button type="button" key={question} onClick={() => void ask(question)}>{question}</button>
           ))}
         </div>
