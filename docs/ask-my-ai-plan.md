@@ -226,6 +226,22 @@ A fuller card, steps 1 and 2 of 4 (10 December 2026):
   draft failures in one attack run, none in the next). The visitor gets "I don't know" then.
   Cost: one visitor question now makes one check call per sentence; the card measure's 110
   questions cost about the same as before.
+- Proof under every line Omi wrote (11 December 2026, asked for by the owner after trying the
+  card page: "each point should have evidence and proof"). A line written from what Omi knows
+  now shows what it is based on: one of the owner's own messages right under the line ("You
+  said: ..."), and on "See the proof" the source itself (the vibe line, Omi's note or the
+  memory) with up to 3 of the owner's messages behind it, each with its date and "Open in
+  chat". When nothing can be shown any more the line says so and suggests removing it.
+  How: `lines_with_proof` in `src/agent/guest/card.py` adds `proof` to the lines that
+  `GET /api/me/card` and the other card routes return. Nothing new is stored: vibe lines and
+  notes already keep the messages they rest on, memories keep the quoted words. Only the
+  owner's own messages are quoted (not Omi's replies). The visitor path does not call it: it
+  reads `approved_card_lines`, text only, and a test checks the visitor page has no proof.
+  Lines from the owner's own words (`told`, `owner`, `answer`) carry no proof: the text they
+  came from is not kept, by design.
+  Web: `proofSummary`, `proofToggle`, `proofLabel`, `firstQuote` in `card.ts`, `proofBox` in
+  `CardPage.tsx`, `.cd-proof` and `.cd-quotes` in `card.css`.
+  Not checked: with a real sign-in on real data (preview with made-up data, and tests).
 
 Days 9 to 10, the log, the inbox, counts and the last checks (9 December 2026):
 - Log: each link on the owner page has "Questions (n)". It shows every visitor chat (Visitor 1,
