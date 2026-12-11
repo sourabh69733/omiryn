@@ -14,9 +14,14 @@ import {
   draftLines,
   draftNote,
   findGaps,
+  firstQuote,
+  fromWhatOmiKnows,
   gapAnsweredNote,
   gapSource,
   gapsNote,
+  proofLabel,
+  proofSummary,
+  proofToggle,
   flagAnswer,
   inboxOf,
   lineFromAnswer,
@@ -97,6 +102,24 @@ test("a line says whose words it is", () => {
   assert.match(sourceNote(line("a", { source_kind: "memory" })), /Written by Omi/);
   assert.match(sourceNote(line("a", { source_kind: "vibe" })), /Written by Omi/);
   assert.equal(sourceNote(line("a", { source_kind: "told" })), "Written by Omi from what you told it");
+});
+
+test("a line of Omi's shows what it is based on, and says so when that is gone", () => {
+  const quote = (text: string) => ({ quote: text, conversation_id: "c1", message_index: 3, sent_at: "2026-11-12T10:00:00Z" });
+  const note = { kind: "note" as const, text: "Wants a badminton partner.", quotes: [] };
+  const memory = { kind: "memory" as const, text: "Plays badminton twice a week.", quotes: [quote("played again today"), quote("badminton on tuesday")] };
+
+  assert.deepEqual(["vibe", "note", "memory", "told", "owner", "answer"].map((kind) => fromWhatOmiKnows({ source_kind: kind as never })), [true, true, true, false, false, false]);
+  assert.deepEqual([proofLabel("vibe"), proofLabel("note"), proofLabel("memory")], ["From your vibe", "Omi's note about you", "Omi remembers"]);
+  assert.equal(firstQuote([note, memory])?.quote, "played again today");
+  assert.equal(firstQuote([note]), null);
+  assert.deepEqual(proofSummary([note, memory]), { text: "You said: “played again today”", missing: false });
+  assert.deepEqual(proofSummary([note]), { text: "Omi's note about you: Wants a badminton partner.", missing: false });
+  assert.equal(proofSummary([]).missing, true);
+  assert.equal(proofSummary(undefined).missing, true);
+  assert.equal(proofToggle([note, memory], false), "See the proof (2 messages)");
+  assert.equal(proofToggle([note], false), "See the proof");
+  assert.equal(proofToggle([memory], true), "Hide proof");
 });
 
 test("a gap says who asked, and the owner is told what came of looking and of answering", () => {

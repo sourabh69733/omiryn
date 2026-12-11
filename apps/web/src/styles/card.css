@@ -68,6 +68,23 @@
 .cd-tell label { color: var(--ink); font-size: 14px; font-weight: 700; }
 .cd-tell .cd-actions { justify-content: space-between; }
 
+/* What a line of Omi's is based on */
+.cd-proof { display: grid; gap: 6px; min-width: 0; }
+.cd-proof-first { display: -webkit-box; overflow: hidden; margin: 0; color: var(--muted); font-size: 13px; font-style: italic; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.cd-proof-first.is-missing { font-style: normal; }
+.cd-proof-toggle { justify-self: start; min-height: 32px; padding: 0; border: 0; background: none; color: var(--primary); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
+.cd-proof-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
+.cd-proof-item { display: grid; gap: 4px; min-width: 0; }
+.cd-proof-source { margin: 0; color: var(--ink); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.cd-proof-source b { font-weight: 650; }
+.cd-quotes { display: grid; gap: 8px; margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--soft); list-style: none; }
+.cd-quotes li { display: grid; gap: 2px; min-width: 0; }
+.cd-quotes li span { color: var(--ink); font-size: 13px; font-style: italic; line-height: 1.45; overflow-wrap: anywhere; }
+.cd-quotes li small { color: var(--muted); font-size: 11px; }
+.cd-quotes a { color: var(--primary); font-weight: 650; text-decoration: none; }
+.cd-quotes a:hover { text-decoration: underline; }
+.cd-no-proof { margin: 0; color: var(--muted); font-size: 12px; }
+
 /* A question the card cannot answer yet */
 .cd-gap { display: grid; gap: 8px; }
 .cd-gap .cd-add { flex-wrap: wrap; }

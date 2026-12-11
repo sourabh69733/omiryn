@@ -8,12 +8,19 @@ export type CardContext = "work" | "personal";
 export const CARD_CONTEXTS: readonly CardContext[] = ["work", "personal"];
 export const contextLabel = (context: CardContext) => (context === "work" ? "Work" : "Personal");
 
+/** One of the owner's own messages behind a source. No place in chat when the index is null. */
+export type ProofQuote = { quote: string; conversation_id: string | null; message_index: number | null; sent_at: string | null };
+/** What a line was written from: the vibe line, Omi's note or the memory, and the messages behind it. */
+export type LineProof = { kind: "vibe" | "note" | "memory"; text: string; quotes: ProofQuote[] };
+
 export type CardLine = {
   id: string;
   context: CardContext;
   text: string;
   source_kind: "vibe" | "memory" | "note" | "told" | "owner" | "answer";
   status: "draft" | "approved";
+  /** Only on lines Omi wrote from what it knows; the owner's page shows it under the line. */
+  proof?: LineProof[];
 };
 
 export type OwnerLink = {
@@ -88,6 +95,37 @@ export function sourceNote(line: Pick<CardLine, "source_kind">): string {
   if (line.source_kind === "answer") return "From an answer you gave";
   if (line.source_kind === "told") return "Written by Omi from what you told it";
   return "Written by Omi from what it knows about you";
+}
+
+/** Lines Omi wrote from what it already knows: each must be able to show what it rests on. */
+export const fromWhatOmiKnows = (line: Pick<CardLine, "source_kind">) => line.source_kind === "vibe" || line.source_kind === "note" || line.source_kind === "memory";
+
+/** Where a piece of proof comes from, in the owner's words. */
+export function proofLabel(kind: LineProof["kind"]): string {
+  if (kind === "vibe") return "From your vibe";
+  if (kind === "note") return "Omi's note about you";
+  return "Omi remembers";
+}
+
+/** The newest message of the owner behind a line, shown right under it. */
+export function firstQuote(proof: LineProof[] | undefined): ProofQuote | null {
+  for (const item of proof ?? []) if (item.quotes.length) return item.quotes[0];
+  return null;
+}
+
+/** The one line shown under a line of Omi's before the proof is opened. */
+export function proofSummary(proof: LineProof[] | undefined): { text: string; missing: boolean } {
+  const quote = firstQuote(proof);
+  if (quote) return { text: `You said: “${quote.quote}”`, missing: false };
+  if (proof?.length) return { text: `${proofLabel(proof[0].kind)}: ${proof[0].text}`, missing: false };
+  return { text: "Omi cannot show what this line is based on any more. Remove it if it does not sound like you.", missing: true };
+}
+
+/** The button that opens the full proof. */
+export function proofToggle(proof: LineProof[] | undefined, open: boolean): string {
+  if (open) return "Hide proof";
+  const messages = (proof ?? []).reduce((sum, item) => sum + item.quotes.length, 0);
+  return messages > 1 ? `See the proof (${messages} messages)` : "See the proof";
 }
 
 /** What to say after asking Omi for drafts. */

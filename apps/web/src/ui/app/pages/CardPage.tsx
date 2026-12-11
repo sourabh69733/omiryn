@@ -17,10 +17,14 @@ import {
   draftLines,
   draftNote,
   findGaps,
+  fromWhatOmiKnows,
   gapAnsweredNote,
   gapSource,
   gapsNote,
   linesOf,
+  proofLabel,
+  proofSummary,
+  proofToggle,
   linkAddress,
   linkBlock,
   linkStatus,
@@ -40,6 +44,7 @@ import {
   type OwnerLink,
   type Result,
 } from "../card";
+import { evidenceChatPath } from "../vibe";
 
 type Note = { at: string; tone: "success" | "error" | "info"; text: string };
 const MAX_LABEL = 60;
@@ -72,6 +77,8 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   // Removing a line and stopping a link take a second tap; this names the one being asked about.
   const [asking, setAsking] = useState<string | null>(null);
+  // The line whose proof is open.
+  const [openProof, setOpenProof] = useState<string | null>(null);
   const [fresh, setFresh] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -217,6 +224,47 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
   const now = new Date();
   const tabName = contextLabel(tab);
 
+  // What a line of Omi's rests on: one message of the owner's right under it, the rest on a tap.
+  const proofBox = (line: CardLine) => {
+    if (!fromWhatOmiKnows(line)) return null;
+    const proof = line.proof ?? [];
+    const summary = proofSummary(proof);
+    const open = openProof === line.id;
+    return (
+      <div className="cd-proof">
+        <p className={`cd-proof-first ${summary.missing ? "is-missing" : ""}`}>{summary.text}</p>
+        {proof.length ? (
+          <button type="button" className="cd-proof-toggle" aria-expanded={open} onClick={() => setOpenProof(open ? null : line.id)}>{proofToggle(proof, open)}</button>
+        ) : null}
+        {open ? proof.map((item, index) => (
+          <div key={index} className="cd-proof-item">
+            <p className="cd-proof-source"><b>{proofLabel(item.kind)}:</b> {item.text}</p>
+            {item.quotes.length ? (
+              <ul className="cd-quotes" aria-label="What you said">
+                {item.quotes.map((quote, at) => (
+                  <li key={at}>
+                    <span>“{quote.quote}”</span>
+                    <small>
+                      {quote.sent_at ? new Date(quote.sent_at).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : ""}
+                      {quote.conversation_id && quote.message_index !== null ? (
+                        <>
+                          {quote.sent_at ? " · " : ""}
+                          <a href={evidenceChatPath({ conversation_id: quote.conversation_id, message_index: quote.message_index })} onClick={(event) => { event.preventDefault(); openInChat(evidenceChatPath({ conversation_id: quote.conversation_id as string, message_index: quote.message_index as number })); }}>Open in chat</a>
+                        </>
+                      ) : null}
+                    </small>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="cd-no-proof">The messages behind this are no longer available.</p>
+            )}
+          </div>
+        )) : null}
+      </div>
+    );
+  };
+
   const lineRow = (line: CardLine) => {
     const key = `line:${line.id}`;
     const working = busy === key;
@@ -243,6 +291,7 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
         ) : (
           <>
             <p className="cd-line-text">{line.text}</p>
+            {proofBox(line)}
             <div className="cd-line-foot">
               <span className="cd-source">{sourceNote(line)}</span>
               {asking === key ? (
@@ -442,4 +491,9 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
       </section>
     </>,
   );
+}
+
+function openInChat(path: string) {
+  window.history.pushState({}, "", path);
+  window.dispatchEvent(new PopStateEvent("popstate"));
 }
