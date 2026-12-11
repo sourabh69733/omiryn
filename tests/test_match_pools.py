@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
-from agent.shared.vibe import BASIC_AREA_IDS, DEEPER_AREA_IDS
 from api.main import app, current_user
 from security.auth import CurrentUser
 from agent.matching.pool import operator_check
