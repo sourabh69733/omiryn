@@ -25,7 +25,6 @@ from agent.guest.card import (
     add_owner_line,
     card_gaps,
     change_line,
-    draft_card,
     lines_from_own_words,
     lines_with_proof,
     write_sections,

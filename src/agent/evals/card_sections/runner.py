@@ -15,7 +15,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from agent.evals.card_draft.runner import JUDGE_MODEL, _judge_call, starter_questions, word_trap
+from agent.evals.card_draft.runner import _judge_call, starter_questions, word_trap
 from agent.guest.reply import ANSWERED, answer_question
 
 from .people import CONTEXTS, Person
