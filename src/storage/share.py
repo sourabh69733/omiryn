@@ -452,6 +452,41 @@ def list_share_sessions(user_id: str, link_id: str) -> list[dict[str, Any]]:
     ]
 
 
+def unanswered_share_questions(user_id: str, context: str, reasons: tuple[str, ...], *, limit: int = 40) -> list[str]:
+    """Questions visitors asked on the owner's links of one context that got the fixed "I don't
+    know" line for one of `reasons`, newest chat first, each wording once. A question the
+    visitor passed on is left out: it sits in the owner's inbox already."""
+    owner_id = _require_user_id(user_id, "share session")
+    _check(context, SHARE_CONTEXTS, "context")
+    with ENGINE.begin() as connection:
+        rows = connection.execute(
+            select(share_sessions.c.id, share_sessions.c.messages_json)
+            .select_from(share_sessions.join(share_links, share_links.c.id == share_sessions.c.link_id))
+            .where(share_sessions.c.user_id == owner_id, share_links.c.user_id == owner_id, share_links.c.context == context)
+            .order_by(share_sessions.c.updated_at.desc(), share_sessions.c.id)
+        ).all()
+        passed = {
+            (row[0], _unprotect_text(owner_id, row[1]))
+            for row in connection.execute(
+                select(share_questions.c.session_id, share_questions.c.question).where(share_questions.c.user_id == owner_id)
+            ).all()
+        }
+    found: list[str] = []
+    seen: set[str] = set()
+    for session_id, stored in rows:
+        for turn in reversed(list(_unprotect_messages(owner_id, stored) or [])):
+            question = " ".join(str(turn.get("question") or "").split())
+            if turn.get("outcome") != "fallback" or turn.get("reason") not in reasons or not question:
+                continue
+            if (session_id, turn.get("question")) in passed or question.casefold() in seen:
+                continue
+            seen.add(question.casefold())
+            found.append(question)
+            if len(found) >= limit:
+                return found
+    return found
+
+
 def flag_share_turn(
     user_id: str, link_id: str, session_id: str, index: int, flagged: bool
 ) -> tuple[dict[str, Any], bool] | None:
@@ -793,5 +828,6 @@ __all__ = [
     "share_session_questions",
     "share_session_turns",
     "start_share_session",
+    "unanswered_share_questions",
     "update_card_line",
 ]

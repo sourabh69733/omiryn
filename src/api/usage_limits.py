@@ -55,6 +55,13 @@ CARD_DRAFT_LIMIT = UserActionLimit(
     monthly_default=30,
     label="card drafts",
 )
+CARD_GAPS_LIMIT = UserActionLimit(
+    action="share_card_gaps",
+    event_name="quota.share_card_gaps",
+    monthly_env="USER_CARD_GAPS_MONTHLY_LIMIT",
+    monthly_default=30,
+    label="card gap checks",
+)
 CARD_LINE_LIMIT = UserActionLimit(
     action="share_card_line",
     event_name="quota.share_card_line",

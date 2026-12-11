@@ -33,6 +33,8 @@ SHARE_CARD_DRAFT = "share_card_draft"
 SHARE_CARD_CHECK = "share_card_check"
 # Card lines written from what the owner wrote about themselves.
 SHARE_CARD_TELL = "share_card_tell"
+# Questions a card cannot answer yet, for the owner to answer.
+SHARE_CARD_GAPS = "share_card_gaps"
 # A visitor's question answered from the card, and the check of that answer. Booked to the owner.
 GUEST_REPLY = "guest_reply"
 GUEST_CHECK = "guest_check"
