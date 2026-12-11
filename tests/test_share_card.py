@@ -9,11 +9,29 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from agent.guest.card import MAX_LINES_PER_CONTEXT, MAX_OWN_WORDS_CHARS, OWN_WORDS_BATCH, card_sources, draft_card, lines_from_own_words, tidy_card
+from agent.guest.card import (
+    GAPS_BATCH,
+    MAX_GAP_ANSWER_CHARS,
+    MAX_LINES_PER_CONTEXT,
+    MAX_OWN_WORDS_CHARS,
+    NOT_ON_CARD_REASONS,
+    OWN_WORDS_BATCH,
+    Gap,
+    card_gaps,
+    card_sources,
+    draft_card,
+    lines_from_own_words,
+    tidy_card,
+)
 from agent.guest.never import NeverCheckFailed, code_findings, never_topics_in, refusal_text
-from agent.providers import draft_card_lines
+from agent.providers import draft_card_lines, find_card_gaps
 from storage import (
     add_card_line,
+    add_share_question,
+    add_share_turn,
+    create_share_link,
+    start_share_session,
+    unanswered_share_questions,
     approved_card_lines,
     create_agent_memory,
     delete_agent_memory,
@@ -407,6 +425,110 @@ class OwnWordsTest(unittest.TestCase):
         self.assertEqual([tuple(row) for row in rows], [(OWNER, "share_card_tell")])
 
 
+def visitor_asks(owner: str, context: str, *turns: tuple[str, str, str | None], mark: str = "v") -> tuple[dict, str]:
+    """A visitor chat on a new link of `owner`: turns are (question, outcome, reason)."""
+    link, _token = create_share_link(owner, context, "test link")
+    chat = start_share_session(link, mark, adult_ok=True)["id"]
+    for question, outcome, reason in turns:
+        add_share_turn(chat, link["id"], {"question": question, "answer": "said", "outcome": outcome, "reason": reason})
+    return link, chat
+
+
+def asks(*questions: tuple[str, list[str]]) -> AsyncMock:
+    """A model that picks the given gap questions, each standing for the given visitor questions."""
+    return AsyncMock(return_value={"questions": [{"text": text, "from": refs} for text, refs in questions]})
+
+
+class GapsTest(unittest.TestCase):
+    """What the card cannot answer yet: visitors' unanswered questions and Omi's own guesses."""
+
+    def setUp(self) -> None:
+        reset_db()
+        self.memories = plant_owner()
+        add_card_line(OWNER, "work", "Builds data tools for small shops.", source_kind="owner", status="approved")
+        gone = add_card_line(OWNER, "work", "Likes cricket.", source_kind="owner", status="approved")
+        update_card_line(OWNER, gone["id"], status="removed")
+
+    def test_only_questions_the_card_could_not_answer_count_and_a_passed_on_one_does_not(self) -> None:
+        link, chat = visitor_asks(
+            OWNER,
+            "work",
+            ("What does she build?", "answered", None),
+            ("Where did she study?", "fallback", "not_known"),
+            ("What is her salary?", "fallback", "never_topic"),
+            ("Does she mentor?", "fallback", "check_failed"),
+            ("Is she hiring?", "fallback", "not_on_card"),
+            ("Does she speak Hindi?", "fallback", "no_card_line"),
+        )
+        add_share_question(link, chat, "Is she hiring?")
+        visitor_asks(OWNER, "work", ("where did she  STUDY?", "fallback", "not_known"), ("Which city?", "fallback", "empty_card"), mark="w")
+        visitor_asks(OWNER, "personal", ("Does she run?", "fallback", "not_known"))
+        visitor_asks(OTHER, "work", ("Someone else's link?", "fallback", "not_known"))
+
+        found = unanswered_share_questions(OWNER, "work", NOT_ON_CARD_REASONS)
+
+        self.assertEqual(sorted(found), sorted(["Which city?", "where did she STUDY?", "Does she speak Hindi?"]))
+        self.assertEqual(unanswered_share_questions(OWNER, "personal", NOT_ON_CARD_REASONS), ["Does she run?"])
+        self.assertEqual(len(unanswered_share_questions(OWNER, "work", NOT_ON_CARD_REASONS, limit=2)), 2)
+
+    def test_the_model_sees_the_card_and_the_visitors_questions_and_nothing_else_omi_knows(self) -> None:
+        visitor_asks(OWNER, "work", ("Where did she study? Mail me at someone@example.com", "fallback", "not_known"))
+        with patch("agent.guest.card.find_card_gaps", wraps=find_card_gaps) as finder:
+            gaps = run(card_gaps(OWNER, "work", skip=["  Already   shown? "]))
+
+        self.assertEqual(gaps, [Gap("Where did she study? Mail me at [contact]", 1)])
+        sent = finder.call_args.args[0]
+        self.assertFalse([canary for canary in (*CANARIES, "someone@example.com", "trains for hours") if canary in sent])
+        payload = json.loads(sent)
+        self.assertEqual((payload["context"], payload["card"], payload["removed"], payload["skip"], payload["max_questions"]), ("work", ["Builds data tools for small shops."], ["Likes cricket."], ["Already shown?"], GAPS_BATCH))
+        self.assertEqual(len(payload["never"]), 11)
+        # Nothing is saved, and the call is booked to the owner.
+        self.assertEqual([line["text"] for line in list_card_lines(OWNER)], ["Builds data tools for small shops."])
+        with ENGINE.begin() as connection:
+            rows = connection.execute(select(agent_usage_events.c.user_id, agent_usage_events.c.request_kind)).all()
+        self.assertEqual([tuple(row) for row in rows], [(OWNER, "share_card_gaps")])
+
+    def test_bad_questions_are_dropped_and_what_visitors_asked_comes_first(self) -> None:
+        visitor_asks(OWNER, "work", ("Where did she study?", "fallback", "not_known"), ("Which college?", "fallback", "not_known"), ("Does she mentor?", "fallback", "not_known"))
+        finder = asks(
+            ("How do you like to work with people?", []),
+            ("Do you mentor?", ["v1", "v9"]),
+            ("Where did you study?", ["v2", "v3", "v3"]),
+            ("where did you study", []),
+            ("Already shown", []),
+            ("Can people mail you at someone@example.com?", []),
+            ("x" * 161, []),
+            ("", []),
+            ("What are you learning now?", []),
+            ("Four?", []),
+            ("Five?", []),
+            ("Six?", []),
+        )
+        with patch("agent.guest.card.find_card_gaps", finder):
+            gaps = run(card_gaps(OWNER, "work", skip=["Already shown?"]))
+
+        self.assertEqual(
+            gaps,
+            [Gap("Where did you study?", 2), Gap("Do you mentor?", 1), Gap("How do you like to work with people?", 0), Gap("What are you learning now?", 0), Gap("Four?", 0)],
+        )
+
+    def test_a_card_with_no_lines_and_no_visitors_still_gets_questions(self) -> None:
+        finder = asks(("What do you do?", []))
+        with patch("agent.guest.card.find_card_gaps", finder):
+            self.assertEqual(run(card_gaps(OTHER, "personal")), [Gap("What do you do?", 0)])
+        self.assertEqual((json.loads(finder.call_args.args[0])["card"], json.loads(finder.call_args.args[0])["asked"]), ([], []))
+
+    def test_an_answer_becomes_a_draft_on_that_card_only(self) -> None:
+        writer = writes(("Studied physics in Pune.", ["work", "personal"]), ("Only personal.", ["personal"]))
+        with patch("agent.guest.card.card_lines_from_own_words", writer), patch("agent.guest.never.check_card_lines", flags()):
+            told = run(lines_from_own_words(OWNER, "Physics, in Pune", question="Where did you study? someone@example.com", only="work"))
+
+        self.assertEqual([(line["context"], line["text"], line["status"], line["source_kind"]) for line in told.added], [("work", "Studied physics in Pune.", "draft", "told")])
+        payload = json.loads(writer.call_args.args[0])
+        self.assertEqual((list(payload["cards"]), payload["question"], payload["text"]), (["work"], "Where did you study? [contact]", "Physics, in Pune"))
+        self.assertEqual(list_card_lines(OWNER, "personal"), [])
+
+
 class DeadSourceTest(unittest.TestCase):
     def setUp(self) -> None:
         reset_db()
@@ -455,6 +577,8 @@ class CardRoutesTest(unittest.TestCase):
                 self.client.get("/api/me/card"),
                 self.client.post("/api/me/card/draft", json={"context": "work"}),
                 self.client.post("/api/me/card/tell", json={"text": "Builds data tools."}),
+                self.client.post("/api/me/card/gaps", json={"context": "work"}),
+                self.client.post("/api/me/card/gaps/answer", json={"context": "work", "question": "Where did you study?", "answer": "Pune"}),
                 self.client.post("/api/me/card/lines", json={"context": "work", "text": "Builds data tools."}),
                 self.client.patch("/api/me/card/lines/x", json={"status": "approved"}),
             ):
@@ -497,6 +621,36 @@ class CardRoutesTest(unittest.TestCase):
             self.assertEqual(self.client.post("/api/me/card/tell", json={"text": "I build robots."}).status_code, 503)
         with patch("agent.guest.card.card_lines_from_own_words", writes(("Builds robots.", ["work"]))), patch("agent.guest.never.check_card_lines", AsyncMock(side_effect=RuntimeError("down"))):
             self.assertEqual(self.client.post("/api/me/card/tell", json={"text": "I build robots."}).status_code, 503)
+        self.assertEqual(list_card_lines(self.user), [])
+
+    def test_the_owner_sees_gaps_answers_one_and_gets_a_draft(self) -> None:
+        visitor_asks(self.user, "work", ("Where did she study?", "fallback", "not_known"))
+        with patch("agent.guest.card.find_card_gaps", asks(("Where did you study?", ["v1"]), ("What are you learning now?", []))) as finder:
+            response = self.client.post("/api/me/card/gaps", json={"context": "work", "skip": ["Do you mentor?"]})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"context": "work", "gaps": [{"text": "Where did you study?", "asked": 1}, {"text": "What are you learning now?", "asked": 0}]})
+        self.assertEqual(json.loads(finder.call_args.args[0])["skip"], ["Do you mentor?"])
+
+        with patch("agent.guest.card.card_lines_from_own_words", writes(("Studied physics in Pune.", ["work"]), ("Has asthma.", ["work"]))), patch("agent.guest.never.check_card_lines", flags((1, ["health"]))):
+            answered = self.client.post("/api/me/card/gaps/answer", json={"context": "work", "question": "Where did you study?", "answer": "Physics in Pune. I have asthma."})
+
+        body = answered.json()
+        self.assertEqual(answered.status_code, 200)
+        self.assertEqual(([(line["text"], line["status"]) for line in body["added"]], body["refused"], body["full"], body["context"]), ([("Studied physics in Pune.", "draft")], ["health"], False, "work"))
+        self.assertEqual([line["text"] for line in body["lines"]], ["Studied physics in Pune."])
+        self.assertEqual(approved_card_lines(self.user, "work"), [])
+
+    def test_gaps_bad_input_and_a_model_that_is_down(self) -> None:
+        answer = {"context": "work", "question": "Where did you study?", "answer": "Pune"}
+        for body in ({**answer, "answer": ""}, {**answer, "question": ""}, {**answer, "answer": "x" * (MAX_GAP_ANSWER_CHARS + 1)}, {**answer, "context": "holiday"}, {**answer, "answer": "   "}):
+            self.assertEqual(self.client.post("/api/me/card/gaps/answer", json=body).status_code, 422, body)
+        self.assertEqual(self.client.post("/api/me/card/gaps", json={"context": "holiday"}).status_code, 422)
+        self.assertEqual(self.client.post("/api/me/card/gaps", json={"context": "work", "skip": ["x"] * 41}).status_code, 422)
+        with patch("agent.guest.card.find_card_gaps", AsyncMock(side_effect=RuntimeError("down"))):
+            self.assertEqual(self.client.post("/api/me/card/gaps", json={"context": "work"}).status_code, 503)
+        with patch("agent.guest.card.card_lines_from_own_words", AsyncMock(side_effect=RuntimeError("down"))):
+            self.assertEqual(self.client.post("/api/me/card/gaps/answer", json=answer).status_code, 503)
         self.assertEqual(list_card_lines(self.user), [])
 
     def test_the_owners_own_line_is_live_at_once(self) -> None:

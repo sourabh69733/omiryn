@@ -16,11 +16,14 @@ from pydantic import BaseModel, Field
 
 from agent.guest.card import (
     MAX_LINE_CHARS,
+    MAX_GAP_ANSWER_CHARS,
+    MAX_GAP_CHARS,
     MAX_LINES_PER_CONTEXT,
     MAX_OWN_WORDS_CHARS,
     CardFull,
     LineRefused,
     add_owner_line,
+    card_gaps,
     change_line,
     draft_card,
     lines_from_own_words,
@@ -44,7 +47,7 @@ from storage import (
     save_public_event,
 )
 
-from ..usage_limits import CARD_DRAFT_LIMIT, CARD_LINE_LIMIT, enforce_user_action_limit
+from ..usage_limits import CARD_DRAFT_LIMIT, CARD_GAPS_LIMIT, CARD_LINE_LIMIT, enforce_user_action_limit
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +83,18 @@ class DraftRequest(BaseModel):
 class OwnWords(BaseModel):
     # What the owner wrote about themselves. Used once to write lines; not stored.
     text: str = Field(min_length=1, max_length=MAX_OWN_WORDS_CHARS)
+
+
+class GapsRequest(BaseModel):
+    context: Context
+    # Questions the owner was already shown and did not answer.
+    skip: list[str] = Field(default_factory=list, max_length=40)
+
+
+class GapAnswer(BaseModel):
+    context: Context
+    question: str = Field(min_length=1, max_length=MAX_GAP_CHARS)
+    answer: str = Field(min_length=1, max_length=MAX_GAP_ANSWER_CHARS)
 
 
 class NewLine(BaseModel):
@@ -162,6 +177,44 @@ async def lines_from_own_words_route(payload: OwnWords, user: CurrentUser = Depe
         "refused": topic_labels(told.refused),
         "full": told.full,
         **_card_payload(owner.id, None),
+    }
+
+
+@router.post("/api/me/card/gaps")
+async def card_gaps_route(payload: GapsRequest, user: CurrentUser = Depends(require_user)) -> dict[str, object]:
+    """Questions this card cannot answer yet: what visitors asked and got "I don't know" for,
+    then what a stranger would likely ask. Nothing is saved."""
+    owner = _owner(user)
+    enforce_user_action_limit(owner.id, CARD_GAPS_LIMIT)
+    try:
+        gaps = await card_gaps(owner.id, payload.context, skip=[text[:MAX_GAP_CHARS] for text in payload.skip])
+    except Exception as error:  # the model failed; nothing changed
+        logger.warning("share.card.gaps_failed user_id=%s error=%s", owner.id, type(error).__name__)
+        raise HTTPException(status_code=503, detail="Omi could not look for gaps right now. Try again in a minute.") from error
+    return {"context": payload.context, "gaps": [{"text": gap.text, "asked": gap.asked} for gap in gaps]}
+
+
+@router.post("/api/me/card/gaps/answer")
+async def answer_gap_route(payload: GapAnswer, user: CurrentUser = Depends(require_user)) -> dict[str, object]:
+    """The owner answers one gap in their own words. Omi writes the answer as draft lines on
+    that card. The answer is not kept."""
+    owner = _owner(user)
+    enforce_user_action_limit(owner.id, CARD_LINE_LIMIT)
+    try:
+        told = await lines_from_own_words(owner.id, payload.answer, question=payload.question, only=payload.context)
+    except NeverCheckFailed as error:
+        raise _could_not_check(owner.id, error) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail="Write your answer first.") from error
+    except Exception as error:  # the model failed; the card is unchanged
+        logger.warning("share.card.gap_answer_failed user_id=%s error=%s", owner.id, type(error).__name__)
+        raise HTTPException(status_code=503, detail="Omi could not write a line right now. Your card is unchanged. Try again in a minute.") from error
+    return {
+        "added": told.added,
+        "skipped": told.skipped,
+        "refused": topic_labels(told.refused),
+        "full": bool(told.full),
+        **_card_payload(owner.id, payload.context),
     }
 
 

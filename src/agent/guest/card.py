@@ -12,7 +12,7 @@ from typing import Any
 
 from agent.matching.notes import PRIVATE_KINDS
 from agent.matching.touchpoints import _NAME_STAND_IN, memory_text, shareable
-from agent.providers import card_lines_from_own_words, draft_card_lines
+from agent.providers import card_lines_from_own_words, draft_card_lines, find_card_gaps
 from agent.shared.memory_models import MemoryKind
 from agent.shared.vibe import PRIVATE_AREA_IDS, VIBE_AREAS, line_text
 from storage import (
@@ -25,6 +25,7 @@ from storage import (
     get_vibe_card,
     list_agent_memories,
     list_card_lines,
+    unanswered_share_questions,
     update_card_line,
 )
 from storage.match_notes import get_match_notes
@@ -40,6 +41,14 @@ MAX_SOURCES = 60
 # What the owner may write about themselves in one go, and how many lines per card come of it.
 MAX_OWN_WORDS_CHARS = 3000
 OWN_WORDS_BATCH = 20
+# Questions the card cannot answer yet: how many Omi shows in one go, how long one may be, how
+# many unanswered visitor questions it reads, and how long the owner's answer may be.
+GAPS_BATCH = 5
+MAX_GAP_CHARS = 160
+MAX_VISITOR_QUESTIONS = 40
+MAX_GAP_ANSWER_CHARS = 500
+# Why a visitor got "I don't know" when the cause was the card, not a rule or a failure.
+NOT_ON_CARD_REASONS = ("not_known", "no_card_line", "not_on_card", "empty_card")
 
 
 class LineRefused(ValueError):
@@ -84,6 +93,15 @@ class Told:
     refused: list[str] = field(default_factory=list)
     # Cards that had no room for a new line.
     full: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Gap:
+    """A question the card cannot answer yet. `asked`: how many unanswered visitor questions it
+    stands for; 0 when it is Omi's own guess at what a stranger would ask."""
+
+    text: str
+    asked: int = 0
 
 
 def card_sources(user_id: str) -> list[Source]:
@@ -184,10 +202,48 @@ async def draft_card(user_id: str, context: str) -> Drafted:
     return result
 
 
-async def lines_from_own_words(user_id: str, text: str) -> Told:
+async def card_gaps(user_id: str, context: str, *, skip: list[str] | None = None) -> list[Gap]:
+    """Questions this card cannot answer yet, for the owner to answer: first what visitors
+    really asked and got "I don't know" for, then what a stranger would likely ask next. The
+    model picks them; there is no fixed list. It sees the card's lines and the visitors'
+    questions, nothing else Omi knows. `skip`: questions the owner was already shown.
+    Nothing is saved."""
+    tidy_card(user_id)
+    known = list_card_lines(user_id, context, include_removed=True)
+    asked = unanswered_share_questions(user_id, context, NOT_ON_CARD_REASONS, limit=MAX_VISITOR_QUESTIONS)
+    by_ref = {f"v{index}": question for index, question in enumerate(asked, start=1)}
+    shown = [_clean(question) for question in skip or [] if _clean(question)]
+    payload = {
+        "context": context,
+        "card": [line["text"] for line in known if line["status"] != LINE_REMOVED],
+        "removed": [line["text"] for line in known if line["status"] == LINE_REMOVED],
+        # A visitor's words are a stranger's: contact details are taken out, like everywhere.
+        "asked": [{"id": ref, "text": without_contact_details(question)} for ref, question in by_ref.items()],
+        "skip": shown,
+        "never": [{"id": topic.id, "meaning": topic.meaning} for topic in NEVER_TOPICS],
+        "max_questions": GAPS_BATCH,
+    }
+    written = await find_card_gaps(json.dumps(payload, ensure_ascii=False), user_id=user_id)
+    raw = written.get("questions") if isinstance(written, dict) else None
+    gaps: list[Gap] = []
+    seen = {_same_question(question) for question in shown}
+    for item in raw if isinstance(raw, list) else []:
+        text = _clean(item.get("text")) if isinstance(item, dict) else ""
+        refs = item.get("from") if isinstance(item, dict) and isinstance(item.get("from"), list) else []
+        if not text or len(text) > MAX_GAP_CHARS or _same_question(text) in seen or code_findings(text) or len(gaps) >= GAPS_BATCH:
+            continue
+        seen.add(_same_question(text))
+        gaps.append(Gap(text, len({ref for ref in map(str, refs) if ref in by_ref})))
+    # What visitors asked comes first, the most asked on top; Omi's own guesses keep their order.
+    return sorted(gaps, key=lambda gap: -gap.asked)
+
+
+async def lines_from_own_words(user_id: str, text: str, *, question: str | None = None, only: str | None = None) -> Told:
     """The owner wrote about themselves in their own words; Omi turns it into lines and sorts
     each onto the card it fits. Every line is saved as a draft, like any line Omi writes: the
     words are now Omi's, so the owner approves them. The text itself is used once and not kept.
+    With `question`, the text is the owner's answer to that question (a gap in the card), and
+    with `only` the lines go on that one card.
     Raises NeverCheckFailed when the lines could not be checked; nothing is saved then."""
     told = " ".join(str(text or "").split())
     if not told or len(told) > MAX_OWN_WORDS_CHARS:
@@ -196,7 +252,7 @@ async def lines_from_own_words(user_id: str, text: str) -> Told:
     result = Told()
     cards: dict[str, dict[str, Any]] = {}
     seen: dict[str, set[str]] = {}
-    for context in SHARE_CONTEXTS:
+    for context in SHARE_CONTEXTS if only is None else (only,):
         known = list_card_lines(user_id, context, include_removed=True)
         room = MAX_LINES_PER_CONTEXT - sum(1 for line in known if line["status"] != LINE_REMOVED)
         if room <= 0:
@@ -215,6 +271,7 @@ async def lines_from_own_words(user_id: str, text: str) -> Told:
         "text": without_contact_details(told),
         "cards": cards,
         "never": [{"id": topic.id, "meaning": topic.meaning} for topic in NEVER_TOPICS],
+        **({"question": without_contact_details(_clean(question))} if question and _clean(question) else {}),
     }
     written = await card_lines_from_own_words(json.dumps(payload, ensure_ascii=False), user_id=user_id)
     raw_lines = written.get("lines") if isinstance(written, dict) else None
@@ -304,18 +361,27 @@ def _same(text: str) -> str:
     return " ".join(text.casefold().split()).rstrip(".!")
 
 
+def _same_question(text: str) -> str:
+    return " ".join(text.casefold().split()).rstrip(".!? ")
+
+
 __all__ = [
     "CardFull",
     "DRAFT_BATCH",
+    "GAPS_BATCH",
+    "Gap",
     "Drafted",
     "LineRefused",
     "MAX_LINES_PER_CONTEXT",
+    "MAX_GAP_ANSWER_CHARS",
+    "MAX_GAP_CHARS",
     "MAX_LINE_CHARS",
     "MAX_OWN_WORDS_CHARS",
     "OWN_WORDS_BATCH",
     "Source",
     "Told",
     "add_owner_line",
+    "card_gaps",
     "card_sources",
     "change_line",
     "draft_card",
