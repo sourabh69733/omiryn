@@ -14,7 +14,7 @@ from agent.matching.notes import PRIVATE_KINDS
 from agent.matching.touchpoints import _NAME_STAND_IN, memory_text, shareable
 from agent.providers import card_lines_from_own_words, draft_card_lines, find_card_gaps
 from agent.shared.memory_models import MemoryKind
-from agent.shared.vibe import PRIVATE_AREA_IDS, VIBE_AREAS, line_text
+from agent.shared.vibe import PRIVATE_AREA_IDS, VIBE_AREAS, line_evidence, line_text
 from storage import (
     LINE_APPROVED,
     LINE_DRAFT,
@@ -22,6 +22,7 @@ from storage import (
     SHARE_CONTEXTS,
     add_card_line,
     drop_card_lines_with_dead_sources,
+    get_conversation,
     get_vibe_card,
     list_agent_memories,
     list_card_lines,
@@ -47,6 +48,13 @@ GAPS_BATCH = 5
 MAX_GAP_CHARS = 160
 MAX_VISITOR_QUESTIONS = 40
 MAX_GAP_ANSWER_CHARS = 500
+# Proof shown to the owner under a line Omi wrote: how many sources, how many of the owner's own
+# messages per source, and how long a quoted message may be.
+MAX_PROOF_SOURCES = 3
+MAX_PROOF_QUOTES = 3
+PROOF_QUOTE_CHARS = 200
+# The kinds of line Omi writes from what it already knows; each has a source that keeps proof.
+KNOWN_SOURCES = ("vibe", "note", "memory")
 # Why a visitor got "I don't know" when the cause was the card, not a rule or a failure.
 NOT_ON_CARD_REASONS = ("not_known", "no_card_line", "not_on_card", "empty_card")
 
@@ -136,6 +144,80 @@ def card_sources(user_id: str) -> list[Source]:
         if not code_findings(text):
             sources.append(Source("memory", str(memory["id"]), text, others=bool(memory.get("about"))))
     return sources
+
+
+def lines_with_proof(user_id: str, lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """For the owner's own page only. Every line Omi wrote from what it knows gets "proof": what
+    it was written from (the vibe line, Omi's note or the memory) and, under each, the owner's
+    own messages that source rests on, newest first, with where to find them in chat. So the
+    owner can see why a line is there before they approve it.
+    A visitor's path never calls this: it reads `approved_card_lines`, text only."""
+    if not any(line.get("source_kind") in KNOWN_SOURCES for line in lines):
+        return lines
+    areas = get_vibe_card(user_id)["areas"]
+    notes = {str(note.get("id")): note for note in (get_match_notes(user_id) or {}).get("notes") or []}
+    memories = (
+        {str(memory["id"]): memory for memory in list_agent_memories(user_id) if shareable(memory)}
+        if any(line.get("source_kind") == "memory" for line in lines)
+        else {}
+    )
+    chats: dict[str, list[dict[str, Any]]] = {}
+
+    def said(evidence: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The owner's own messages an evidence list points at. A message that is gone, or is
+        not the owner's, is skipped."""
+        quotes: list[dict[str, Any]] = []
+        for item in reversed(evidence):
+            chat_id, index = str(item.get("conversation_id") or ""), item.get("message_index")
+            if not chat_id or not isinstance(index, int):
+                continue
+            if chat_id not in chats:
+                chats[chat_id] = list((get_conversation(chat_id, user_id) or {}).get("messages") or [])
+            messages = chats[chat_id]
+            if not (0 <= index < len(messages)) or messages[index].get("role") != "user":
+                continue
+            quotes.append(_quote(messages[index].get("content"), chat_id, index, messages[index].get("created_at") or item.get("sent_at")))
+            if len(quotes) >= MAX_PROOF_QUOTES:
+                break
+        return quotes
+
+    out: list[dict[str, Any]] = []
+    for line in lines:
+        kind = line.get("source_kind")
+        if kind not in KNOWN_SOURCES:
+            out.append(line)
+            continue
+        proof: list[dict[str, Any]] = []
+        for source_id in [part for part in str(line.get("source_id") or "").split(",") if part][:MAX_PROOF_SOURCES]:
+            if kind == "vibe":
+                value = None if source_id in PRIVATE_AREA_IDS else areas.get(source_id)
+                text, quotes = line_text(value), said(line_evidence(value))
+            elif kind == "note":
+                note = notes.get(source_id) or {}
+                text, quotes = " ".join(str(note.get("text") or "").split()), said(list(note.get("evidence") or []))
+            else:
+                memory = memories.get(source_id) or {}
+                # The owner reads their own memory as it is, names included.
+                text = " ".join(str(memory.get("statement") or memory.get("value") or "").split())
+                quotes = [
+                    _quote(item.get("exact_quote"), str(item.get("conversation_id") or ""), item.get("message_index"), item.get("observed_at"))
+                    for item in reversed(list(memory.get("evidence") or []))
+                    if str(item.get("exact_quote") or "").strip()
+                ][:MAX_PROOF_QUOTES]
+            if text:
+                proof.append({"kind": kind, "text": text, "quotes": quotes})
+        out.append({**line, "proof": proof})
+    return out
+
+
+def _quote(text: Any, chat_id: str, index: Any, at: Any) -> dict[str, Any]:
+    said = " ".join(str(text or "").split())
+    return {
+        "quote": said if len(said) <= PROOF_QUOTE_CHARS else said[: PROOF_QUOTE_CHARS - 1] + "…",
+        "conversation_id": chat_id or None,
+        "message_index": index if isinstance(index, int) else None,
+        "sent_at": at.isoformat() if hasattr(at, "isoformat") else (str(at) if at else None),
+    }
 
 
 def tidy_card(user_id: str) -> int:
@@ -386,5 +468,6 @@ __all__ = [
     "change_line",
     "draft_card",
     "lines_from_own_words",
+    "lines_with_proof",
     "tidy_card",
 ]

@@ -27,6 +27,7 @@ from agent.guest.card import (
     change_line,
     draft_card,
     lines_from_own_words,
+    lines_with_proof,
     tidy_card,
 )
 from agent.guest.never import NeverCheckFailed, refusal_text, topic_labels
@@ -259,7 +260,7 @@ async def change_line_route(line_id: str, payload: LineChange, user: CurrentUser
         raise HTTPException(status_code=422, detail="Write a line first.") from error
     if line is None:
         raise HTTPException(status_code=404, detail="Line not found.")
-    return {"line": line}
+    return {"line": lines_with_proof(owner.id, [line])[0]}
 
 
 @router.get("/api/me/links")
@@ -416,7 +417,8 @@ def _owner(user: CurrentUser | None) -> CurrentUser:
 def _card_payload(user_id: str, context: str | None) -> dict[str, object]:
     return {
         "context": context,
-        "lines": list_card_lines(user_id, context),
+        # With the proof behind each line Omi wrote, for the owner to read.
+        "lines": lines_with_proof(user_id, list_card_lines(user_id, context)),
         "max_lines": MAX_LINES_PER_CONTEXT,
         "max_chars": MAX_LINE_CHARS,
         "max_own_words": MAX_OWN_WORDS_CHARS,

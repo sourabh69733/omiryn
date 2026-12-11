@@ -21,6 +21,7 @@ from agent.guest.card import (
     card_sources,
     draft_card,
     lines_from_own_words,
+    lines_with_proof,
     tidy_card,
 )
 from agent.guest.never import NeverCheckFailed, code_findings, never_topics_in, refusal_text
@@ -529,6 +530,62 @@ class GapsTest(unittest.TestCase):
         self.assertEqual(list_card_lines(OWNER, "personal"), [])
 
 
+class ProofTest(unittest.TestCase):
+    """The owner sees what each of Omi's lines is based on; nobody else does."""
+
+    def setUp(self) -> None:
+        reset_db()
+        save_conversation(
+            {
+                "id": "c1",
+                "status": "active",
+                "messages": [
+                    {"role": "user", "content": "i   build data tools for small shops"},
+                    {"role": "assistant", "content": "CANARY-OMI-SAID nice"},
+                    {"role": "user", "content": "x" * 300},
+                ],
+            },
+            OWNER,
+        )
+        proof = lambda index: {"conversation_id": "c1", "message_index": index, "sent_at": "2026-09-10T10:00:00+00:00"}  # noqa: E731
+        update_vibe_card(OWNER, {"interests": {"text": "Could talk about trains for hours.", "evidence": [proof(0), proof(1), proof(2), proof(9)]}})
+        set_match_notes(OWNER, {"version": 1, "notes": [{"id": "n1", "kind": "wants", "text": "Wants a badminton partner.", "evidence": [proof(0)]}]})
+        self.memory = memory("work.role", "Builds data tools with Farhan.", about=["Farhan"])
+
+    def lines(self) -> dict[str, dict]:
+        add_card_line(OWNER, "work", "Talks about trains.", source_kind="vibe", source_id="interests", status="draft")
+        add_card_line(OWNER, "work", "Wants a badminton partner.", source_kind="note", source_id="n1,gone", status="draft")
+        add_card_line(OWNER, "work", "Builds data tools.", source_kind="memory", source_id=self.memory["id"], status="approved")
+        add_card_line(OWNER, "work", "Told line.", source_kind="told", status="draft")
+        add_card_line(OWNER, "work", "My own line.", source_kind="owner", status="approved")
+        add_card_line(OWNER, "work", "Source is gone.", source_kind="note", source_id="gone", status="draft")
+        return {line["text"]: line for line in lines_with_proof(OWNER, list_card_lines(OWNER))}
+
+    def test_each_line_of_omis_carries_its_source_and_the_owners_own_messages(self) -> None:
+        lines = self.lines()
+
+        vibe = lines["Talks about trains."]["proof"]
+        self.assertEqual([(item["kind"], item["text"]) for item in vibe], [("vibe", "Could talk about trains for hours.")])
+        # Newest first; Omi's own message and a message that does not exist are not proof.
+        self.assertEqual([quote["message_index"] for quote in vibe[0]["quotes"]], [2, 0])
+        self.assertEqual(len(vibe[0]["quotes"][0]["quote"]), 200)
+        self.assertEqual(vibe[0]["quotes"][1], {"quote": "i build data tools for small shops", "conversation_id": "c1", "message_index": 0, "sent_at": "2026-09-10T10:00:00+00:00"})
+        self.assertEqual([(item["kind"], item["text"], len(item["quotes"])) for item in lines["Wants a badminton partner."]["proof"]], [("note", "Wants a badminton partner.", 1)])
+        # The owner reads their own memory as it is, with the words they said.
+        self.assertEqual(lines["Builds data tools."]["proof"], [{"kind": "memory", "text": "Builds data tools with Farhan.", "quotes": [{"quote": "hi", "conversation_id": "c1", "message_index": 0, "sent_at": "2026-10-01T10:00:00Z"}]}])
+        self.assertEqual(lines["Source is gone."]["proof"], [])
+        self.assertNotIn("proof", lines["Told line."])
+        self.assertNotIn("proof", lines["My own line."])
+        self.assertNotIn("CANARY-OMI-SAID", json.dumps(list(lines.values())))
+
+    def test_proof_goes_when_the_chat_goes_and_never_reaches_a_visitor(self) -> None:
+        self.lines()
+        self.assertFalse([key for line in approved_card_lines(OWNER, "work") for key in line if key == "proof"])
+        delete_conversation("c1", OWNER)
+        left = {line["text"]: line for line in lines_with_proof(OWNER, list_card_lines(OWNER))}
+        self.assertEqual([quote for line in left.values() for item in line.get("proof", []) for quote in item["quotes"]], [])
+
+
 class DeadSourceTest(unittest.TestCase):
     def setUp(self) -> None:
         reset_db()
@@ -622,6 +679,21 @@ class CardRoutesTest(unittest.TestCase):
         with patch("agent.guest.card.card_lines_from_own_words", writes(("Builds robots.", ["work"]))), patch("agent.guest.never.check_card_lines", AsyncMock(side_effect=RuntimeError("down"))):
             self.assertEqual(self.client.post("/api/me/card/tell", json={"text": "I build robots."}).status_code, 503)
         self.assertEqual(list_card_lines(self.user), [])
+
+    def test_the_card_page_gets_the_proof_and_the_visitor_page_does_not(self) -> None:
+        update_vibe_card(self.user, {"interests": vibe_line("Could talk about trains for hours.")})
+        made = add_card_line(self.user, "work", "Talks about trains.", source_kind="vibe", source_id="interests", status="draft")
+
+        (line,) = self.client.get("/api/me/card", params={"context": "work"}).json()["lines"]
+        self.assertEqual([(item["kind"], item["text"]) for item in line["proof"]], [("vibe", "Could talk about trains for hours.")])
+        approved = self.client.patch(f"/api/me/card/lines/{made['id']}", json={"status": "approved"}).json()["line"]
+        self.assertEqual((approved["status"], approved["proof"][0]["kind"]), ("approved", "vibe"))
+
+        _link, token = create_share_link(self.user, "work", "test")
+        with patch.dict(os.environ, {"SHARE_LINKS_ENABLED": "true"}):
+            page = self.client.get(f"/api/public/s/{token}")
+        self.assertEqual(page.status_code, 200)
+        self.assertFalse([word for word in ("proof", "trains for hours", "quotes") if word in page.text])
 
     def test_the_owner_sees_gaps_answers_one_and_gets_a_draft(self) -> None:
         visitor_asks(self.user, "work", ("Where did she study?", "fallback", "not_known"))
