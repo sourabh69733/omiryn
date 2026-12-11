@@ -72,8 +72,14 @@
 .cd-proof { display: grid; gap: 6px; min-width: 0; }
 .cd-proof-first { display: -webkit-box; overflow: hidden; margin: 0; color: var(--muted); font-size: 13px; font-style: italic; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .cd-proof-first.is-missing { font-style: normal; }
-.cd-proof-toggle { justify-self: start; min-height: 32px; padding: 0; border: 0; background: none; color: var(--primary); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; }
-.cd-proof-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
+/* A quiet text link, not a pill: the app's base button rule (chat.css) paints every button dark
+   and ember on hover, so each state is set here under .cd to win over it. */
+.cd .cd-proof-toggle,
+.cd .cd-proof-toggle:hover { display: inline-flex; align-items: center; gap: 4px; justify-self: start; min-height: 32px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; font-size: 12px; font-weight: 650; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; cursor: pointer; }
+.cd .cd-proof-toggle:hover { text-decoration-color: var(--ink); }
+.cd .cd-proof-toggle:focus-visible { outline: 3px solid var(--brand-violet); outline-offset: 2px; }
+.cd .cd-proof-toggle svg { width: 14px; height: 14px; transition: transform 0.15s ease; }
+.cd .cd-proof-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 .cd-proof-item { display: grid; gap: 4px; min-width: 0; }
 .cd-proof-source { margin: 0; color: var(--ink); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .cd-proof-source b { font-weight: 650; }

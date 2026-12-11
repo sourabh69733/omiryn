@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
-import { Check, ChevronLeft, Copy, ExternalLink, MessagesSquare, Pencil, Search, Sparkles } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, Copy, ExternalLink, MessagesSquare, Pencil, Search, Sparkles } from "lucide-react";
 import { apiFetch } from "../../../lib/api";
 import { Notice, StateView } from "../StateView";
 import { CardInbox } from "./CardInbox";
@@ -234,7 +234,7 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
       <div className="cd-proof">
         <p className={`cd-proof-first ${summary.missing ? "is-missing" : ""}`}>{summary.text}</p>
         {proof.length ? (
-          <button type="button" className="cd-proof-toggle" aria-expanded={open} onClick={() => setOpenProof(open ? null : line.id)}>{proofToggle(proof, open)}</button>
+          <button type="button" className="cd-proof-toggle" aria-expanded={open} onClick={() => setOpenProof(open ? null : line.id)}>{proofToggle(proof, open)}<ChevronDown aria-hidden="true" /></button>
         ) : null}
         {open ? proof.map((item, index) => (
           <div key={index} className="cd-proof-item">
