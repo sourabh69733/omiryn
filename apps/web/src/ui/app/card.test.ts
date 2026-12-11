@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   addLine,
+  answerGap,
   agoText,
   answerQuestion,
   askedBy,
@@ -12,6 +13,10 @@ import {
   dismissQuestion,
   draftLines,
   draftNote,
+  findGaps,
+  gapAnsweredNote,
+  gapSource,
+  gapsNote,
   flagAnswer,
   inboxOf,
   lineFromAnswer,
@@ -92,6 +97,19 @@ test("a line says whose words it is", () => {
   assert.match(sourceNote(line("a", { source_kind: "memory" })), /Written by Omi/);
   assert.match(sourceNote(line("a", { source_kind: "vibe" })), /Written by Omi/);
   assert.equal(sourceNote(line("a", { source_kind: "told" })), "Written by Omi from what you told it");
+});
+
+test("a gap says who asked, and the owner is told what came of looking and of answering", () => {
+  assert.equal(gapSource({ asked: 3 }), "3 visitors asked this");
+  assert.equal(gapSource({ asked: 1 }), "A visitor asked this");
+  assert.equal(gapSource({ asked: 0 }), "People may ask this");
+  assert.equal(gapsNote(2, 0), null);
+  assert.match(gapsNote(0, 0)?.text ?? "", /nothing your card leaves open/);
+  assert.match(gapsNote(0, 4)?.text ?? "", /no more questions/);
+  assert.deepEqual(gapAnsweredNote({ added: 1, refused: [], full: false }), { tone: "success", text: "Omi drafted 1 line from your answer. It waits in Drafts from Omi until you approve." });
+  assert.match(gapAnsweredNote({ added: 2, refused: ["health"], full: false }).text, /2 lines from your answer\. They wait .* It left out what touches health/);
+  assert.deepEqual(gapAnsweredNote({ added: 0, refused: ["money"], full: false }), { tone: "info", text: "Omi could not make a line from that answer. It left out what touches money: a card cannot hold that." });
+  assert.match(gapAnsweredNote({ added: 0, refused: [], full: true }).text, /card is full/);
 });
 
 test("after own words the owner is told which card got what, what was left out and why", () => {
@@ -178,6 +196,19 @@ test("each change sends the right call", async () => {
   assert.equal(written.ok && written.value.lines.length, 4);
   assert.equal(told.sent[0].path, "/api/me/card/tell");
   assert.equal(told.sent[0].init?.body, JSON.stringify({ text: "I build robots and play the tabla." }));
+
+  const looked = fake(200, { context: "work", gaps: [{ text: "Where did you study?", asked: 2 }, { text: "What are you learning now?" }] });
+  const found = await findGaps(looked.call, "work", ["Do you mentor?"]);
+  assert.deepEqual(found.ok && found.value, [{ text: "Where did you study?", asked: 2 }, { text: "What are you learning now?", asked: 0 }]);
+  assert.equal(looked.sent[0].path, "/api/me/card/gaps");
+  assert.equal(looked.sent[0].init?.body, JSON.stringify({ context: "work", skip: ["Do you mentor?"] }));
+
+  const gapDraft = line("g1", { status: "draft", source_kind: "told" });
+  const answered = fake(200, { added: [gapDraft], skipped: 0, refused: [], full: false, lines: [line("a"), gapDraft] });
+  const wrote = await answerGap(answered.call, "work", "Where did you study?", "Physics in Pune");
+  assert.deepEqual(wrote.ok && [wrote.value.added, wrote.value.full, wrote.value.lines.length], [1, false, 2]);
+  assert.equal(answered.sent[0].path, "/api/me/card/gaps/answer");
+  assert.equal(answered.sent[0].init?.body, JSON.stringify({ context: "work", question: "Where did you study?", answer: "Physics in Pune" }));
 
   const added = fake(201, { line: line("c", { source_kind: "owner" }) });
   await addLine(added.call, "personal", "I run on weekends.");

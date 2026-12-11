@@ -65,6 +65,11 @@ export type Links = { links: OwnerLink[]; maxLive: number; openQuestions: number
 export type Drafted = { added: number; reason: string | null; lines: CardLine[] };
 /** What came of the owner's own words. `added`: new drafts per card. `refused`: private topics
  *  that kept something off a card, as the owner reads them. `lines`: both cards afterwards. */
+/** A question the card cannot answer yet. `asked`: how many visitors asked it; 0 when it is Omi's guess. */
+export type Gap = { text: string; asked: number };
+/** What came of answering one gap: new drafts on that card. `lines` is that card afterwards. */
+export type GapAnswered = { added: number; refused: string[]; full: boolean; lines: CardLine[] };
+export const MAX_GAP_ANSWER = 500;
 export type Told = { added: Record<CardContext, number>; refused: string[]; full: CardContext[]; lines: CardLine[] };
 
 /** `off`: the feature is not switched on for this server. */
@@ -107,6 +112,28 @@ export function toldNote(told: Pick<Told, "added" | "refused" | "full">): { tone
     return { tone: "info", text: `Omi found nothing new to add from that.${leftOut}${full}` };
   }
   return { tone: "success", text: `Omi drafted ${listed(parts)}. Nothing is on a card until you approve it.${leftOut}${full}` };
+}
+
+/** Who asked: "2 visitors asked this", "A visitor asked this", or Omi's own guess. */
+export function gapSource(gap: Pick<Gap, "asked">): string {
+  if (gap.asked > 1) return `${gap.asked} visitors asked this`;
+  if (gap.asked === 1) return "A visitor asked this";
+  return "People may ask this";
+}
+
+/** What to say after asking Omi for gaps. */
+export function gapsNote(found: number, alreadyShown: number): { tone: "success" | "info"; text: string } | null {
+  if (found > 0) return null;
+  if (alreadyShown > 0) return { tone: "info", text: "Omi has no more questions for this card right now." };
+  return { tone: "info", text: "Omi found nothing your card leaves open right now. It looks again as visitors ask more." };
+}
+
+/** What to say after the owner answered a gap. */
+export function gapAnsweredNote(answered: Pick<GapAnswered, "added" | "refused" | "full">): { tone: "success" | "info"; text: string } {
+  const leftOut = answered.refused.length ? ` It left out what touches ${listed(answered.refused)}: a card cannot hold that.` : "";
+  if (answered.full) return { tone: "info", text: "This card is full. Remove a line to make room." };
+  if (answered.added < 1) return { tone: "info", text: `Omi could not make a line from that answer.${leftOut}` };
+  return { tone: "success", text: `Omi drafted ${answered.added} ${answered.added === 1 ? "line" : "lines"} from your answer. ${answered.added === 1 ? "It waits" : "They wait"} in Drafts from Omi until you approve.${leftOut}` };
 }
 
 /** Links that can still be opened. */
@@ -241,6 +268,21 @@ export const tellOmi = (call: Call, text: string) =>
       lines: list<CardLine>(body.lines),
     };
   });
+
+/** Questions this card cannot answer yet. `skip`: questions already shown and not answered. */
+export const findGaps = (call: Call, context: CardContext, skip: string[] = []) =>
+  send<Gap[]>(call, "/api/me/card/gaps", json("POST", { context, skip: skip.slice(-40) }), "Omi could not look for gaps right now. Try again in a minute.", (body) =>
+    list<Gap>(body.gaps).map((gap) => ({ text: String(gap.text), asked: typeof gap.asked === "number" ? gap.asked : 0 })),
+  );
+
+/** The owner answers one gap; Omi writes the answer as drafts on that card. The answer is not kept. */
+export const answerGap = (call: Call, context: CardContext, question: string, answer: string) =>
+  send<GapAnswered>(call, "/api/me/card/gaps/answer", json("POST", { context, question, answer }), "Omi could not write a line right now. Try again in a minute.", (body) => ({
+    added: list(body.added).length,
+    refused: list<string>(body.refused),
+    full: body.full === true,
+    lines: list<CardLine>(body.lines),
+  }));
 
 /** `questionId`: the line is written from the owner's answer to that passed-on question. */
 export const addLine = (call: Call, context: CardContext, text: string, questionId?: string) =>

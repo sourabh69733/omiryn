@@ -68,6 +68,11 @@
 .cd-tell label { color: var(--ink); font-size: 14px; font-weight: 700; }
 .cd-tell .cd-actions { justify-content: space-between; }
 
+/* A question the card cannot answer yet */
+.cd-gap { display: grid; gap: 8px; }
+.cd-gap .cd-add { flex-wrap: wrap; }
+.cd-gap .cd-add input { flex: 1 1 220px; }
+
 /* Buttons */
 .cd .cd-btn { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 0 14px; border: 1px solid var(--ink); border-radius: 999px; background: var(--ink); color: var(--on-ink); font: inherit; font-size: 13px; font-weight: 700; line-height: 1; text-decoration: none; white-space: nowrap; cursor: pointer; }
 .cd .cd-btn:hover { border-color: var(--ember-deep); background: var(--ember-deep); color: var(--on-ember); }

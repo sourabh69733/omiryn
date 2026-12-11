@@ -1,12 +1,14 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
-import { Check, ChevronLeft, Copy, ExternalLink, MessagesSquare, Pencil, Sparkles } from "lucide-react";
+import { Check, ChevronLeft, Copy, ExternalLink, MessagesSquare, Pencil, Search, Sparkles } from "lucide-react";
 import { apiFetch } from "../../../lib/api";
 import { Notice, StateView } from "../StateView";
 import { CardInbox } from "./CardInbox";
 import { CardLog } from "./CardLog";
 import {
   CARD_CONTEXTS,
+  MAX_GAP_ANSWER,
   addLine,
+  answerGap,
   changeLine,
   contextLabel,
   copyText,
@@ -14,6 +16,10 @@ import {
   defaultLabel,
   draftLines,
   draftNote,
+  findGaps,
+  gapAnsweredNote,
+  gapSource,
+  gapsNote,
   linesOf,
   linkAddress,
   linkBlock,
@@ -29,6 +35,7 @@ import {
   toldNote,
   type CardContext,
   type CardLine,
+  type Gap,
   type InboxQuestion,
   type OwnerLink,
   type Result,
@@ -56,6 +63,11 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
   const [newLine, setNewLine] = useState("");
   // What the owner writes about themselves for Omi to turn into lines. It is sent once and not kept.
   const [ownWords, setOwnWords] = useState("");
+  // Questions each card cannot answer yet, as Omi last found them; the answers being typed; and
+  // the questions already shown, so asking again brings other ones. Kept on this page only.
+  const [gaps, setGaps] = useState<Record<CardContext, Gap[]>>({ work: [], personal: [] });
+  const [gapAnswers, setGapAnswers] = useState<Record<string, string>>({});
+  const [shownGaps, setShownGaps] = useState<Record<CardContext, string[]>>({ work: [], personal: [] });
   const [label, setLabel] = useState("");
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   // Removing a line and stopping a link take a second tap; this names the one being asked about.
@@ -109,6 +121,35 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
       // Kept when nothing came of it, so the owner can change it and try again.
       if (told.added.work + told.added.personal > 0) setOwnWords("");
       setNote({ at: "tell", ...toldNote(told) });
+    });
+  }
+
+  const dropGap = (context: CardContext, text: string) => {
+    setGaps((current) => ({ ...current, [context]: current[context].filter((gap) => gap.text !== text) }));
+    setShownGaps((current) => ({ ...current, [context]: [...current[context], text] }));
+  };
+  function askGaps() {
+    const context = tab;
+    const skip = [...shownGaps[context], ...gaps[context].map((gap) => gap.text)];
+    void run("gaps", findGaps(apiFetch, context, skip), (found) => {
+      setShownGaps((current) => ({ ...current, [context]: skip }));
+      setGaps((current) => ({ ...current, [context]: found }));
+      const said = gapsNote(found.length, skip.length);
+      if (said) setNote({ at: "gaps", ...said });
+    });
+  }
+  function answer(gap: Gap) {
+    const context = tab;
+    const text = (gapAnswers[gap.text] ?? "").trim();
+    if (!text) return;
+    void run(`gap:${gap.text}`, answerGap(apiFetch, context, gap.text, text), (answered) => {
+      setLines((current) => [...current.filter((line) => line.context !== context), ...answered.lines]);
+      if (answered.added > 0) {
+        dropGap(context, gap.text);
+        setGapAnswers((current) => ({ ...current, [gap.text]: "" }));
+      }
+      // A line was made: say so under the list. None: say why next to the question.
+      setNote({ at: answered.added > 0 ? "gaps" : `gap:${gap.text}`, ...gapAnsweredNote(answered) });
     });
   }
 
@@ -227,6 +268,25 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
     );
   };
 
+  const gapRow = (gap: Gap) => {
+    const key = `gap:${gap.text}`;
+    const working = busy === key;
+    const typed = gapAnswers[gap.text] ?? "";
+    return (
+      <li key={gap.text} className="cd-line cd-gap">
+        <p className="cd-line-text">{gap.text}</p>
+        <span className="cd-source">{gapSource(gap)}</span>
+        <form className="cd-add" onSubmit={(event) => { event.preventDefault(); answer(gap); }}>
+          <label className="sr-only" htmlFor={`cd-gap-${gap.text}`}>Your answer to: {gap.text}</label>
+          <input id={`cd-gap-${gap.text}`} value={typed} maxLength={MAX_GAP_ANSWER} placeholder="Your answer, in your own words" onChange={(event) => setGapAnswers((current) => ({ ...current, [gap.text]: event.target.value }))} disabled={working || full} />
+          <button type="button" className="cd-btn is-quiet" onClick={() => { dropGap(tab, gap.text); setNote(null); }} disabled={Boolean(busy)}>Skip</button>
+          <button type="submit" className="cd-btn" disabled={Boolean(busy) || full || !typed.trim()}>{working ? "Omi is writing…" : "Add"}</button>
+        </form>
+        {noteAt(key)}
+      </li>
+    );
+  };
+
   const linkRow = (link: OwnerLink) => {
     const key = `link:${link.id}`;
     const status = linkStatus(link, now);
@@ -340,6 +400,18 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
           <p className="cd-hint">Omi turns it into draft lines and puts each on the card it fits, Work or Personal. Omi does not keep what you write here, only the lines.</p>
           {noteAt("tell")}
         </form>
+      </section>
+
+      <section className="pf-panel cd-panel" aria-labelledby="cd-gaps-title">
+        <div className="cd-head">
+          <h2 id="cd-gaps-title">What your {tabName} card cannot answer</h2>
+        </div>
+        <p className="cd-hint">Omi can look for questions visitors asked, or would ask, that this card has no answer for. Answer one in your own words and Omi writes it as a draft line. Your answer is not kept, only the line.</p>
+        {gaps[tab].length ? <ul className="cd-lines">{gaps[tab].map(gapRow)}</ul> : null}
+        <button type="button" className="cd-btn is-wide" onClick={askGaps} disabled={Boolean(busy)}>
+          <Search aria-hidden="true" />{busy === "gaps" ? "Omi is looking…" : gaps[tab].length ? "Show other questions" : shownGaps[tab].length ? "Look again" : "Find what is missing"}
+        </button>
+        {noteAt("gaps")}
       </section>
 
       <section className="pf-panel cd-panel" aria-labelledby="cd-links-title">
