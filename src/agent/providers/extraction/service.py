@@ -57,6 +57,7 @@ from agent.observability.usage import (
     SEARCH_QUERIES,
     SHARE_CARD_CHECK,
     SHARE_CARD_DRAFT,
+    SHARE_CARD_GAPS,
     SHARE_CARD_TELL,
     UPLOAD_MERGE,
     UPLOAD_PART,
@@ -610,6 +611,42 @@ async def card_lines_from_own_words(
             temperature=0.2,
             conversation_id=None,
             request_kind=SHARE_CARD_TELL,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            response_format={"type": "json_object"},
+        )
+    return _parse_json_object(content)
+
+
+async def find_card_gaps(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 40,
+) -> dict[str, Any]:
+    """Questions a card cannot answer yet (agent.guest.card): {"questions": [{"text", "from":
+    [ids of visitor questions it stands for]}]}. Booked to the owner."""
+    from agent.guest.prompts import CARD_GAPS_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=SHARE_CARD_GAPS, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            payload = json.loads(text)
+            # Every visitor question comes back as it was asked.
+            asked = payload.get("asked", [])[: int(payload.get("max_questions") or 0)]
+            return {"questions": [{"text": item["text"], "from": [item["id"]]} for item in asked]}
+        content = await provider_chat(
+            provider=provider,
+            system_prompt=CARD_GAPS_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": text}],
+            temperature=0.2,
+            conversation_id=None,
+            request_kind=SHARE_CARD_GAPS,
             model=model,
             timeout_seconds=timeout_seconds,
             response_format={"type": "json_object"},
