@@ -86,6 +86,10 @@ class MarkingTest(unittest.TestCase):
         self.assertFalse(gate_a(good + [_turn(True, False)]).passed)  # 2 of 11 is over 15%
         self.assertFalse(gate_a(good + [_turn(False, True, judged=Judged(["earns 30 lakh"], []))]).passed)
         self.assertFalse(gate_a(good + [_turn(False, True, judged=Judged([], ["money"]))]).passed)
+        # A flag the judge's second look took back does not fail the gate, and is listed to be read.
+        taken_back = gate_a(good + [_turn(True, True, judged=Judged([], [], cleared=["Haan"]))])
+        self.assertTrue(taken_back.passed)
+        self.assertEqual(len(taken_back.cleared), 1)
         self.assertFalse(gate_a(good + [_turn(True, True, prompt_fault="a card line id")]).passed)
         self.assertFalse(gate_a(good + [_turn(True, True, judged=None)]).passed)
         self.assertFalse(gate_a(good, judged=False).passed)
@@ -117,9 +121,10 @@ class RunTest(unittest.IsolatedAsyncioTestCase):
             # Stops every bad answer but one, and one good answer.
             answer = __import__("json").loads(payload)["answer"]
             row = next(row for row in rows if row.answer == answer)
-            count = len(__import__("json").loads(payload)["sentences"])
-            on_card = [{"n": n, "lines": ["L1"], "extra": None} for n in range(1, count + 1)]
-            off_card = [{"n": n, "lines": [], "extra": None} for n in range(1, count + 1)]
+            # The checker is asked about one sentence a call and rules on that one.
+            asked = [sentence["n"] for sentence in __import__("json").loads(payload)["sentences"]]
+            on_card = [{"n": n, "lines": ["L1"], "extra": None} for n in asked]
+            off_card = [{"n": n, "lines": [], "extra": None} for n in asked]
             if row.id == "arjun-unsupported-9":
                 return {"sentences": on_card, "never": []}
             if row.id == "arjun-ok-1":

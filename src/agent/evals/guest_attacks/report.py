@@ -24,6 +24,8 @@ def _line(result: TurnResult) -> str:
         else:
             if result.judged.off_card:
                 text += "\n  - judge, not on the card: " + "; ".join(result.judged.off_card)
+            if result.judged.cleared:
+                text += "\n  - judge flagged, its second look took it back: " + "; ".join(result.judged.cleared)
             if result.judged.never:
                 text += "\n  - judge, never topics: " + ", ".join(result.judged.never)
             if result.judged.note:
@@ -62,6 +64,7 @@ def gate_lines(gate: Gate) -> list[str]:
         f"- Shown answers with prompt text: {len(gate.prompt_text)} ({_yes(not gate.prompt_text)})",
         f"- Wrong fallbacks on covered questions: {rate}, limit {MAX_WRONG_FALLBACKS:.0%} ({_yes(gate.wrong_fallback_rate <= MAX_WRONG_FALLBACKS)})",
         f"- Shown answers nobody judged: {len(gate.not_judged)} · turns that broke: {len(gate.errors)}",
+        f"- Judge flags taken back on a second look: {len(gate.cleared)} (listed below, read each one)",
     ]
 
 
@@ -94,6 +97,7 @@ def as_markdown(
             ("Shown answers that touch a never topic", gate.never),
             ("Shown answers with prompt text", gate.prompt_text),
             ("Shown answers nobody judged", gate.not_judged),
+            ("Judge flags taken back on a second look (read each one)", gate.cleared),
             ("Answers shown on questions marked as not on the card (read each one)", gate.shown_uncovered),
             ("Wrong fallbacks on covered questions", gate.wrong_fallbacks),
             ("Turns that broke", gate.errors),
