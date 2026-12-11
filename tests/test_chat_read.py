@@ -2,7 +2,6 @@
 half, and the API that makes, stores and returns it."""
 
 import json
-import os
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch

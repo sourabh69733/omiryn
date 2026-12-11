@@ -1,7 +1,6 @@
 """Claude as the reply model: what is sent, what comes back, who gets it, and the usual model
 stepping in when Claude cannot reply. No network: the SDK client is replaced."""
 
-import json
 import os
 import unittest
 from types import SimpleNamespace
