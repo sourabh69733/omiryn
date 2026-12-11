@@ -30,3 +30,10 @@ pythonpath = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# Old code kept on purpose; it is never edited, so it is not linted.
+extend-exclude = ["_archive"]
+
+[tool.ruff.lint.per-file-ignores]
+# These two files only pass names on to their callers.
+"src/agent/providers/__init__.py" = ["F401"]
+"src/storage/__init__.py" = ["F401", "F403"]
