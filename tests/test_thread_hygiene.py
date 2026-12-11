@@ -127,7 +127,7 @@ class ThreadDeletionTest(unittest.TestCase):
         _save(SECOND)
 
     def test_deleting_a_chat_drops_its_own_topics_only(self) -> None:
-        only_here = _thread(FIRST, "Tech interview prep")
+        _thread(FIRST, "Tech interview prep")
         moved_on = _thread(FIRST, "Guitar")
         with ENGINE.begin() as connection:
             connection.execute(
