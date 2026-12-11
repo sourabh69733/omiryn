@@ -12,6 +12,7 @@ import {
   ownerReplies,
   passOnQuestion,
   shareTokenFromPath,
+  nextQuestions,
   starterQuestions,
   type Stores,
 } from "./share";
@@ -156,4 +157,12 @@ test("no storage, or broken storage, still gives a working empty chat", () => {
   holdChat(TOKEN, { session: "old", adult: true, turns: [{ id: "1", question: "q", answer: "a", fallback: false }] }, stores);
   holdChat(TOKEN, { session: "new", adult: true, turns: [] }, { tab: store(), browser: stores.browser });
   assert.deepEqual(heldChat(TOKEN, stores).turns, []);
+});
+
+
+test("after an answer two questions not yet asked are offered, starters first", () => {
+  const link = { name: "Riya", context: "work" } as const;
+  assert.deepEqual(nextQuestions(link, ["Tell me about Riya."]), ["What does Riya do?", "What is Riya looking for right now?"]);
+  assert.deepEqual(nextQuestions(link, ["tell me about riya.", "What does Riya do?", "What is Riya looking for right now?"]), ["What is Riya good at?", "What is Riya working on now?"]);
+  assert.deepEqual(nextQuestions({ name: "", context: "personal" }, ["Tell me about this person."]).length, 2);
 });

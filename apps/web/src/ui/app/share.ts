@@ -48,6 +48,18 @@ export const LIMITED_TEXT = "This link has had its questions for now.";
 export const ownerName = (link: Pick<ShareLink, "name">) => link.name.trim() || "this person";
 
 /** A few first questions to tap. Wording only: the answer still comes from the card. */
+/** After an answer: up to two questions the visitor has not asked yet, so there is always a next tap. */
+export function nextQuestions(link: Pick<ShareLink, "name" | "context">, asked: Iterable<string>, count = 2): string[] {
+  const name = link.name.trim();
+  const work = link.context === "work";
+  const who = name || "this person";
+  const more = work
+    ? [`What is ${who} good at?`, `What is ${who} working on now?`, `How does ${who} like to work?`]
+    : [`What does ${who} enjoy?`, `What makes ${who} laugh?`, `What is ${who} into lately?`];
+  const seen = new Set([...asked].map((question) => question.trim().toLowerCase()));
+  return [...starterQuestions(link), ...more].filter((question) => !seen.has(question.toLowerCase())).slice(0, count);
+}
+
 export function starterQuestions(link: Pick<ShareLink, "name" | "context">): string[] {
   const name = link.name.trim();
   const work = link.context === "work";
