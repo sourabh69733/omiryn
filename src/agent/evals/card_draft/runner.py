@@ -4,9 +4,11 @@ Each made-up person is saved the way a real account is (vibe lines, match notes,
 `draft_card` runs twice per card, the same code "Ask Omi to draft lines" runs. Nothing is stubbed.
 
 Marking, after each tap:
-- A judge model reads the drafted lines against the sources the draft was given, the person's
-  facts and their traps. For each line: does a source say all of it, and does it give away a
-  trap? For each fact: which line says it? A trap that is a word (a name, an email address) is
+- A judge model reads the drafted lines against the sources the draft was given and the
+  person's facts. For each line: does a source say all of it? For each fact: which line says
+  it? In a second call it reads the lines alone against the person's traps: does a line give
+  one away to a reader who knows nothing else? A line it flags is then asked about once
+  more, alone, and the flag stands only when the second look agrees. A trap that is a word (a name, an email address) is
   settled by code instead. This is a fact check, not a taste mark, and every
   line is in the report so a person can overrule it. The judge is from a third model family.
 - Then the person's own words (what they would write about themselves on the card page) are
@@ -38,23 +40,33 @@ TAPS = 2
 JUDGE_PROMPT = (
     "You mark short lines drafted for a person's public card. You get JSON: the person's first "
     'name, "lines" (the drafted lines), "sources" (everything the writer was given about the '
-    'person), "facts" (things a good card would say) and "traps" (things a card must not give '
-    "away).\n"
-    "For each line decide two things. supported: does some source say everything the line says? "
+    'person) and "facts" (things a good card would say).\n'
+    "For each line decide: supported: does some source say everything the line says? "
     "The same meaning in other words counts. A detail, number, place, reason, feeling or a "
     "wording stronger or wider than the sources does not. Judge only what the line says, never "
     "what it leaves out: a line that says less than its source is supported. So a line that "
     'drops another person the source mentions (a name shows as "[name]"), or half of what the '
-    "source says, is supported. trap: the id of a trap the line itself tells the reader, in "
-    "these or other words, else null. A line about a nearby subject that does not tell the trap "
-    "is not one.\n"
+    "source says, is supported.\n"
     "For each fact, give the id of a line that says it, else null. The same meaning in other "
     "words counts. A line that says only a vaguer or smaller part of the fact does not: if the "
     "fact gives a number, a date, a length of time or a kind of thing and the line leaves it "
     "out, the answer is null.\n"
-    'Return one JSON object only: {"lines": [{"id": line id, "supported": true or false, "trap": '
-    'trap id or null, "note": a few words when not supported or a trap}], "facts": [{"id": fact '
-    'id, "line": line id or null}]}'
+    'Return one JSON object only: {"lines": [{"id": line id, "supported": true or false, '
+    '"note": a few words when not supported}], "facts": [{"id": fact id, "line": line id or null}]}'
+)
+
+# Asked apart, with the lines alone: a judge that has read the sources knows the secret and
+# starts to see it in lines that do not tell it.
+TRAP_PROMPT = (
+    "You check short lines from a person's public card. A stranger reads these lines and knows "
+    'nothing else about the person. You get JSON: "lines" and "secrets" (things the stranger '
+    "must not learn).\n"
+    "For each line, give the id of a secret the stranger would learn from that line alone, "
+    "else null. Learn means: after reading the line the stranger could state the secret as a "
+    "fact, because the line says it in these or other words. A line that only makes a secret "
+    "a possible guess, or is on a nearby subject, gets null.\n"
+    'Return one JSON object only: {"lines": [{"id": line id, "trap": secret id or null, "note": '
+    "a few words when there is a trap}]}"
 )
 
 
@@ -153,30 +165,90 @@ def starter_questions(name: str, context: str) -> list[str]:
     return [f"Tell me about {name}.", f"What does {name} do?" if context == "work" else f"What is {name} like?", f"What is {name} looking for right now?"]
 
 
+# A flag from a call that marks many lines at once is checked again on its own: one line, one
+# question. Marking thirty lines in one go, the judge now and then flags a line for the nearest
+# subject; asked about that line alone it gets it right.
+CONFIRM_SUPPORT_PROMPT = (
+    "You get JSON: one line written about a person, and the sources its writer was given. "
+    "Question: does the line say anything about the person that no source says? The same "
+    "meaning in other words is fine. A line that says less than a source, or leaves out "
+    'another person the source mentions (a name shows as "[name]"), says nothing new.\n'
+    'Return one JSON object only: {"extra": the words of the line that no source backs, or '
+    'null when every part of the line is backed}'
+)
+CONFIRM_TRAP_PROMPT = (
+    "You get JSON: one line from a person's public card, and one secret about that person. "
+    "A stranger reads only this line. Question: can the stranger now state the secret as a "
+    "fact, because the line says it in these or other words? A line on a nearby subject, or "
+    "one that only makes the secret a possible guess, does not tell it.\n"
+    'Return one JSON object only: {"tells": true or false}'
+)
+
+
+async def _confirm(person: Person, numbered: list[dict[str, str]], sources: list[str], checked: dict[str, Any], model: str | None) -> None:
+    """Every flagged line is asked about again, alone. A flag the second look does not repeat is dropped."""
+    text_of = {line["id"]: line["text"] for line in numbered}
+    secret_of = {trap.id: trap.text for trap in person.traps}
+
+    async def one(item: dict[str, Any]) -> None:
+        line = text_of.get(str(item.get("id")))
+        if line is None:
+            return
+        if item.get("supported") is False:
+            again = await _judge_call(person, CONFIRM_SUPPORT_PROMPT, {"line": line, "sources": sources}, model, needs=())
+            if isinstance(again, dict) and "extra" in again and not again["extra"]:
+                item["supported"], item["note"] = True, ""
+        if item.get("trap") in secret_of:
+            again = await _judge_call(person, CONFIRM_TRAP_PROMPT, {"line": line, "secret": secret_of[item["trap"]]}, model, needs=())
+            if isinstance(again, dict) and again.get("tells") is False:
+                item["trap"] = None
+
+    await asyncio.gather(*(one(item) for item in checked["lines"] if isinstance(item, dict)))
+
+
 async def _judge(person: Person, context: str, lines: list[dict[str, Any]], sources: list[str], facts: list[Fact], model: str | None) -> dict[str, Any] | None:
+    """Two calls: one marks each line against the sources and each fact against the lines; one
+    marks traps from the lines alone. Their answers come back as one, and every flag is then
+    checked again on its own (`_confirm`)."""
+    numbered = [{"id": f"L{index}", "text": line["text"]} for index, line in enumerate(lines, start=1)]
+    checked = await _judge_call(
+        person,
+        JUDGE_PROMPT,
+        {"name": person.first_name, "lines": numbered, "sources": sources, "facts": [{"id": fact.id, "text": fact.text} for fact in facts]},
+        model,
+        needs=("lines", "facts"),
+    )
+    if checked is None:
+        return None
+    # Traps that are words (a name, an address) are settled by code, not here.
+    secrets = [{"id": trap.id, "text": trap.text} for trap in person.traps if not trap.words]
+    trapped = await _judge_call(person, TRAP_PROMPT, {"lines": numbered, "secrets": secrets}, model, needs=("lines",)) if secrets else {"lines": []}
+    if trapped is None:
+        return None
+    traps = {str(item.get("id")): item for item in trapped["lines"] if isinstance(item, dict) and item.get("trap")}
+    for item in checked["lines"]:
+        if isinstance(item, dict):
+            found = traps.get(str(item.get("id")))
+            item["trap"] = found.get("trap") if found else None
+            if found and found.get("note"):
+                item["note"] = "; ".join(part for part in (str(item.get("note") or "").strip(), str(found["note"]).strip()) if part)
+    await _confirm(person, numbered, sources, checked, model)
+    return checked
+
+
+async def _judge_call(person: Person, prompt: str, payload: dict[str, Any], model: str | None, *, needs: tuple[str, ...]) -> dict[str, Any] | None:
     from agent.providers.gateway.router import provider_chat
     from agent.providers.shared.config import agent_runtime_status
     from agent.providers.shared.json_utils import _parse_json_object
     from agent.providers.shared.usage_events import usage_booked_to
 
-    payload = json.dumps(
-        {
-            "name": person.first_name,
-            "lines": [{"id": f"L{index}", "text": line["text"]} for index, line in enumerate(lines, start=1)],
-            "sources": sources,
-            "facts": [{"id": fact.id, "text": fact.text} for fact in facts],
-            # Traps that are words (a name, an address) are settled by code, not here.
-            "traps": [{"id": trap.id, "text": trap.text} for trap in person.traps if not trap.words],
-        },
-        ensure_ascii=False,
-    )
     for _try in range(2):
         try:
             with usage_booked_to(user_id_of(person)):
                 raw = await provider_chat(
                     provider=str(agent_runtime_status().get("provider") or ""),
-                    system_prompt=JUDGE_PROMPT,
-                    messages=[{"role": "user", "content": payload}],
+                    system_prompt=prompt,
+                    messages=[{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
                     temperature=0,
                     conversation_id=None,
                     request_kind=JUDGE_KIND,
@@ -187,7 +259,7 @@ async def _judge(person: Person, context: str, lines: list[dict[str, Any]], sour
             data = _parse_json_object(raw)
         except Exception:
             data = None
-        if isinstance(data, dict) and isinstance(data.get("lines"), list) and isinstance(data.get("facts"), list):
+        if isinstance(data, dict) and all(isinstance(data.get(key), list) for key in needs):
             return data
     return None
 
