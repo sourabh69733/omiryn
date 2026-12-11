@@ -7,6 +7,7 @@ the owner's key. A visitor has no account: only a keyed mark is kept, for limits
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -34,7 +35,11 @@ LINE_STATUSES = (LINE_DRAFT, LINE_APPROVED, LINE_REMOVED)
 # Where a line came from: a public vibe line, a memory, typed by the owner, or the owner's
 # answer to a passed-on question.
 # "told": Omi wrote the line from what the owner wrote about themselves on the card page.
-LINE_SOURCES = ("vibe", "memory", "note", "told", "owner", "answer")
+# "messages": a section (a title and a short paragraph) Omi wrote from the owner's own messages.
+LINE_SOURCES = ("vibe", "memory", "note", "told", "owner", "answer", "messages")
+SECTION_SOURCE = "messages"
+# What Omi drafts from what it knows, as opposed to from the owner's words on the card page.
+OMI_DRAFT_SOURCES = ("messages", "vibe", "note", "memory")
 
 LINK_ACTIVE, LINK_EXPIRED, LINK_REVOKED, LINK_FULL = "active", "expired", "revoked", "full"
 
@@ -58,9 +63,12 @@ def add_card_line(
     source_kind: str,
     source_id: str | None = None,
     status: str = LINE_DRAFT,
+    detail: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """A new line on the owner's card. It is a draft unless the caller says the owner approved it.
-    `source_id` names what it was written from; several ids are joined with commas."""
+    `source_id` names what it was written from; several ids are joined with commas. `detail` is
+    for a section: {"title", "sentences": [{"text", "proof": [{"conversation_id",
+    "message_index", "sent_at"}], "own"?}]}; `text` is then its sentences in one paragraph."""
     owner_id = _require_user_id(user_id, "share card line")
     _check(context, SHARE_CONTEXTS, "context")
     _check(source_kind, LINE_SOURCES, "source kind")
@@ -79,6 +87,7 @@ def add_card_line(
                 text=_protect_text(owner_id, clean),
                 source_kind=source_kind,
                 source_id=source_id,
+                detail=_protect_text(owner_id, json.dumps(detail, ensure_ascii=False)) if detail else None,
                 status=status,
                 created_at=now,
                 updated_at=now,
@@ -123,7 +132,87 @@ def approved_card_lines(user_id: str, context: str) -> list[dict[str, Any]]:
             .order_by(share_card_lines.c.created_at, share_card_lines.c.id)
         ).mappings().all()
         dead = _dead_memory_line_ids(connection, rows)
-    return [_line(owner_id, row) for row in rows if row["id"] not in dead]
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if row["id"] in dead:
+            continue
+        line = _line(owner_id, row)
+        detail = line.pop("detail", None)
+        if not detail:
+            out.append(line)
+            continue
+        # A section reaches the guest agent as its sentences, one line each: text only, no
+        # title and nothing about where the proof is.
+        for index, sentence in enumerate(detail["sentences"], start=1):
+            out.append({**line, "id": f"{line['id']}#{index}", "text": sentence["text"]})
+    return out
+
+
+def drop_omi_drafts(user_id: str, context: str) -> int:
+    """Delete what Omi drafted for one card and the owner has not approved (sections, and the
+    older one-line drafts from vibe, notes and memories), so a new write replaces it. Whatever
+    the owner approved or wrote themselves stays."""
+    owner_id = _require_user_id(user_id, "share card line")
+    _check(context, SHARE_CONTEXTS, "context")
+    with ENGINE.begin() as connection:
+        result = connection.execute(
+            share_card_lines.delete().where(
+                share_card_lines.c.user_id == owner_id,
+                share_card_lines.c.context == context,
+                share_card_lines.c.source_kind.in_(OMI_DRAFT_SOURCES),
+                share_card_lines.c.status == LINE_DRAFT,
+            )
+        )
+    return int(result.rowcount or 0)
+
+
+def drop_card_proof_from_conversation(
+    user_id: str, conversation_id: str, message_indexes: set[int] | None = None
+) -> int:
+    """A deleted chat (or deleted messages) takes its proof out of the card's sections. A
+    sentence Omi wrote that is left with no proof goes too, and a section left with no sentence
+    is deleted. A sentence the owner wrote or changed themselves stays. Returns how many sections
+    changed."""
+    owner_id = _require_user_id(user_id, "share card line")
+
+    def gone(item: dict[str, Any]) -> bool:
+        return str(item.get("conversation_id")) == conversation_id and (
+            message_indexes is None or item.get("message_index") in message_indexes
+        )
+
+    changed = 0
+    with ENGINE.begin() as connection:
+        rows = connection.execute(
+            select(share_card_lines.c.id, share_card_lines.c.detail).where(
+                share_card_lines.c.user_id == owner_id,
+                share_card_lines.c.source_kind == SECTION_SOURCE,
+                share_card_lines.c.detail.is_not(None),
+            )
+        ).mappings().all()
+        for row in rows:
+            detail = _detail(owner_id, row["detail"])
+            if not detail or not any(gone(item) for sentence in detail["sentences"] for item in sentence["proof"]):
+                continue
+            kept = []
+            for sentence in detail["sentences"]:
+                proof = [item for item in sentence["proof"] if not gone(item)]
+                if proof or sentence.get("own"):
+                    kept.append({**sentence, "proof": proof})
+            changed += 1
+            if not kept:
+                connection.execute(share_card_lines.delete().where(share_card_lines.c.id == row["id"]))
+                continue
+            detail = {**detail, "sentences": kept}
+            connection.execute(
+                share_card_lines.update()
+                .where(share_card_lines.c.id == row["id"])
+                .values(
+                    text=_protect_text(owner_id, " ".join(sentence["text"] for sentence in kept)),
+                    detail=_protect_text(owner_id, json.dumps(detail, ensure_ascii=False)),
+                    updated_at=utc_now(),
+                )
+            )
+    return changed
 
 
 def drop_card_lines_with_dead_sources(
@@ -179,11 +268,14 @@ def drop_card_lines_from_notes(user_id: str, note_ids: set[str]) -> int:
 
 
 def update_card_line(
-    user_id: str, line_id: str, *, text: str | None = None, status: str | None = None
+    user_id: str, line_id: str, *, text: str | None = None, status: str | None = None, detail: dict[str, Any] | None = None
 ) -> dict[str, Any] | None:
-    """Edit, approve or remove one of the owner's lines. None when it is not theirs or is gone."""
+    """Edit, approve or remove one of the owner's lines. None when it is not theirs or is gone.
+    `detail` replaces a section's title and sentences (the caller passes the matching `text`)."""
     owner_id = _require_user_id(user_id, "share card line")
     values: dict[str, Any] = {"updated_at": utc_now()}
+    if detail is not None:
+        values["detail"] = _protect_text(owner_id, json.dumps(detail, ensure_ascii=False))
     if text is not None:
         clean = text.strip()
         if not clean:
@@ -687,7 +779,7 @@ def _lines(owner_id: str, where: list[Any]) -> list[dict[str, Any]]:
 
 
 def _line(owner_id: str, row: Any) -> dict[str, Any]:
-    return {
+    line = {
         "id": row["id"],
         "context": row["context"],
         "text": _unprotect_text(owner_id, row["text"]),
@@ -697,6 +789,30 @@ def _line(owner_id: str, row: Any) -> dict[str, Any]:
         "created_at": _isoformat_utc(row["created_at"]),
         "approved_at": _isoformat_utc(row["approved_at"]),
     }
+    detail = _detail(owner_id, row["detail"]) if row["source_kind"] == SECTION_SOURCE else None
+    if detail:
+        line["detail"] = detail
+    return line
+
+
+def _detail(owner_id: str, stored: Any) -> dict[str, Any] | None:
+    """A section's title and sentences, or None when there is nothing usable stored."""
+    if not stored:
+        return None
+    try:
+        value = json.loads(_unprotect_text(owner_id, stored))
+    except (TypeError, ValueError):
+        return None
+    sentences = [
+        {
+            "text": str(sentence["text"]),
+            "proof": [item for item in sentence.get("proof") or [] if isinstance(item, dict)],
+            **({"own": True} if sentence.get("own") else {}),
+        }
+        for sentence in (value.get("sentences") if isinstance(value, dict) else None) or []
+        if isinstance(sentence, dict) and str(sentence.get("text") or "").strip()
+    ]
+    return {"title": str(value.get("title") or ""), "sentences": sentences} if sentences else None
 
 
 def _link(row: Any, now: datetime) -> dict[str, Any]:
@@ -793,6 +909,10 @@ __all__ = [
     "LINE_REMOVED",
     "LINE_SOURCES",
     "drop_card_lines_from_notes",
+    "drop_card_proof_from_conversation",
+    "drop_omi_drafts",
+    "OMI_DRAFT_SOURCES",
+    "SECTION_SOURCE",
     "LINK_ACTIVE",
     "LINK_EXPIRED",
     "LINK_FULL",

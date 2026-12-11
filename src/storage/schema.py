@@ -1147,6 +1147,9 @@ share_card_lines = Table(
     # vibe, memory, owner or answer (an answer the owner gave to a passed-on question)
     Column("source_kind", String, nullable=False),
     Column("source_id", String, nullable=True),
+    # Only for a section Omi wrote from the owner's messages: its title and its sentences, each
+    # with where its proof is (chat and message position, never the message text). Encrypted JSON.
+    Column("detail", Text, nullable=True),
     # draft, approved or removed
     Column("status", String, nullable=False),
     Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),

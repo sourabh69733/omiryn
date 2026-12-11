@@ -196,6 +196,7 @@ def _ensure_runtime_columns() -> None:
             "import_source_id",
             "channel",
         ),
+        "share_card_lines": ("detail",),
     }
     with ENGINE.begin() as connection:
         for table_name, column_names in required_columns.items():
