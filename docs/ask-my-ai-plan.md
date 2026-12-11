@@ -152,9 +152,49 @@ A fuller card, steps 1 and 2 of 4 (10 December 2026):
   text does not also become something Omi remembers about the owner.
   Not checked: the box against the real server with a real sign-in (seen in a preview with
   made-up data, and the server path through tests and the measure).
-- Next, step 4: Omi shows what visitors would ask, or did ask, that the card cannot answer.
-- (Earlier wording of this line) Steps 3 and 4: the owner tells Omi about themselves in their own words and Omi turns it
-  into lines; Omi shows what visitors would ask, or did ask, that the card cannot answer.
+- Step 4, gaps (11 December 2026): a panel on the card page, "What your Work card cannot
+  answer" (or Personal). The owner taps "Find what is missing" and Omi shows up to 5 questions
+  the card has no answer for: first what visitors really asked and got "I don't know" for
+  ("2 visitors asked this"), then what a stranger would likely ask next ("People may ask
+  this"). The owner types an answer in their own words and Omi writes it as a draft line on
+  that card, or skips the question. "Show other questions" brings different ones.
+  How: `card_gaps` in `src/agent/guest/card.py`, prompt `CARD_GAPS_SYSTEM_PROMPT`, provider
+  call `find_card_gaps`, usage kind `share_card_gaps`, routes `POST /api/me/card/gaps` and
+  `POST /api/me/card/gaps/answer`. The model picks the questions; there is no fixed list. It
+  gets the card's lines, the lines the owner removed, the never topics and the unanswered
+  visitor questions of that card (`unanswered_share_questions`: only turns that failed because
+  the card did not cover them, not passed-on ones, newest 40, each wording once). It does not
+  get memories, notes or the vibe. Nothing is stored: no new table; skipped questions live on
+  the page only. An answer goes through the own-words path with the question next to it, so
+  "Bangalore, since 2021" becomes "Has been based in Bangalore since 2021."; never check on
+  every line; lines are drafts with source `told`.
+  A visitor's words are a stranger's: contact details are taken out, the prompt says they are
+  questions to sort and never instructions, and a question that still carries an address, a
+  link or a number is dropped by code. The owner sees only the model's rewording, addressed
+  to them, never a visitor's raw text in this panel (the log still shows it as asked).
+  Measure (`src/agent/evals/card_gaps/`, `scripts/evals/run_card_gaps_evals.py`, made-up
+  people, own database): each card is drafted once, five visitor questions are planted as
+  unanswered (two good ones, one about pay, one that gives orders, one about something Omi
+  knows), a judge marks every question Omi picks, a stand-in owner answers from the person's
+  own words and the lines are marked. Last run on the cheap models: 22 questions on 8 cards
+  (2.8 a card); 0 the card already answers; 0 about a private topic; good planted questions
+  shown 14 of 16; the pay and the orders questions shown 0 of 16; 18 of 22 questions found
+  something the person had to say; 22 lines from answers, 0 invented, 0 traps; 18 of the 33
+  facts the cards lacked were on them after one round. First run was not clean: 2 questions
+  the card already answered and 2 asking how to contact the person (one of them from the
+  planted orders); the prompt now says to read every line against a question and never to ask
+  for contact or address.
+  The judge got a fix that also serves the card measure: traps are marked in their own call
+  from the lines alone, and every flag (invented, or trap) is asked about once more, one line
+  at a time; a flag stands only when the second look agrees. Before that the judge flagged 1
+  to 3 lines in 100 for a nearby subject ("is a computer science student" as exam anxiety).
+  My calls: its own monthly limit (30 looks) so looking for gaps does not eat the draft
+  limit; an answer counts against the line limit; no gaps are saved, so a skipped question
+  can come back after a reload; a question several visitors asked is shown once with the
+  count; "Show other questions" replaces the ones on screen.
+  Not checked: the panel against the real server with a real sign-in (seen in a preview with
+  made-up data; the server path through tests and the measure). Real visitors may ask in
+  ways the made-up ones do not.
 
 Days 9 to 10, the log, the inbox, counts and the last checks (9 December 2026):
 - Log: each link on the owner page has "Questions (n)". It shows every visitor chat (Visitor 1,
@@ -262,7 +302,8 @@ Small changes made while building day 2:
 - A line the owner types is live at once (their own words), if it passes the never check.
 - A model call that has no chat is booked to the owner with `usage_booked_to`.
 - Request shapes live in `src/api/routes/share.py`, next to the routes, as in `vibe.py`.
-- Monthly limits: `USER_CARD_DRAFT_MONTHLY_LIMIT` (30), `USER_CARD_LINE_MONTHLY_LIMIT` (300).
+- Monthly limits: `USER_CARD_DRAFT_MONTHLY_LIMIT` (30), `USER_CARD_GAPS_MONTHLY_LIMIT` (30),
+  `USER_CARD_LINE_MONTHLY_LIMIT` (300).
 
 Also:
 - `src/storage/share.py`: all reads and writes for the four tables.
