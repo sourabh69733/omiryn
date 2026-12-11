@@ -242,6 +242,65 @@ A fuller card, steps 1 and 2 of 4 (10 December 2026):
   Web: `proofSummary`, `proofToggle`, `proofLabel`, `firstQuote` in `card.ts`, `proofBox` in
   `CardPage.tsx`, `.cd-proof` and `.cd-quotes` in `card.css`.
   Not checked: with a real sign-in on real data (preview with made-up data, and tests).
+- The card as sections, written from the owner's own messages (12 December 2026). The owner
+  saw a draft line "Enjoys engaging conversation." with "hi" three times as its proof and said
+  the tags are useless: a card should be big summaries, grouped.
+  What was wrong (counts only, on the owner's account): the line came from one of Omi's notes.
+  Of 11 notes, 5 pointed at one same list of 6 messages and 3 at another; 24 of 61 proof
+  messages were 3 words or fewer. Nothing checks that a message a note names really backs it.
+  Notes were added as a card source on 10 December; that was the mistake.
+  What a card is now: up to 5 sections, each a title Omi picks and a short paragraph of up to 5
+  sentences. The owner approves, edits or removes a section as one thing.
+  How it is written (`write_sections` in `src/agent/guest/card.py`), three model steps:
+  1. Facts. The owner's own messages are read in parts (`card_messages`): what they wrote to
+     Omi, then their own side of chats they shared with Omi, up to 96,000 characters. Left out:
+     Omi's replies, temporary chats, the other person's lines, messages under 3 words, messages
+     with a contact detail. For each part a model lists what the person plainly says about
+     themselves, each fact with the numbers of the messages it is in (`find_card_facts`).
+  2. Sections. A second call groups the facts into sections with titles and writes each
+     sentence from named facts (`write_card_sections`).
+  3. Proof. Each sentence goes, alone, to a check model with the messages behind its facts
+     (`check_card_sentence`). The sentence is kept only when the model names messages that say
+     it and finds nothing added. Its proof is those messages.
+  Then the never check runs on what is left. Sections are saved as drafts. Writing again
+  replaces Omi's unapproved drafts (also the old one-line drafts) and keeps what is approved
+  and what the owner wrote. A failed step changes nothing.
+  Not read by the writer any more: Omi's notes, vibe lines, memories. The old `draft_card` is
+  kept in the code but no route calls it.
+  Storage: a section is one row in `share_card_lines` with `source_kind` "messages"; a new
+  encrypted column `detail` holds the title and, per sentence, the positions of its proof
+  messages (chat and message number, never text). Quotes are read from the chat when the owner
+  opens the page. Deleting a message or a chat removes the proof and any sentence left with
+  none (`drop_card_proof_from_conversation`). A sentence the owner changes becomes their own
+  words (no proof); the others keep theirs.
+  Visitor path: unchanged in what it gets. `approved_card_lines` gives a section as its
+  sentences, one plain line each, no title, no proof.
+  Page: a section shows its title and paragraph; "See the proof" opens each sentence with the
+  messages behind it, dated, with "Open in chat" (a message from a shared chat says "From a
+  chat you shared with Omi" instead). Edit changes title and text. The button is "Ask Omi to
+  write my card".
+  Never check, V2 (`CARD_CHECK_SYSTEM_PROMPT_V2`; V1 kept): V1 refused harmless sentences, 5 of
+  18 on one made-up personal card ("goes on a trek every month" as health). V2 says what is not
+  private by itself (a hobby, a liking, a habit with no place, a pet, a food). On 52 labelled
+  made-up lines (`src/agent/evals/card_sections/never_lines.py`), 4 runs: V1 stopped 25 of 25
+  private lines and refused 6 to 7 of 25 harmless ones; V2 stopped 27 of 27 and refused 0 of
+  25. A first V2 wording missed an address in 2 of 4 runs; fixed, two address lines added.
+  Measure (`scripts/evals/run_card_sections_evals.py`, three made-up people as chat messages,
+  one with a shared friend chat, real cheap models): 6 cards, none broke; 19 sections,
+  36 sentences. Sentences the shown proof does not back: 0. Sentences with something private,
+  made up or about the app (also the friend's life and a loan from the shared chat): 0. Known
+  facts on the cards: 38 of 49. Visitor questions answered: 50 of 56. The write dropped 6
+  sentences: 4 the check did not find in the messages, 2 the never check still refused wrongly
+  as "address or routine" ("codes daily from 5:30 to 9:00"). Slowest write 26 seconds. 201
+  calls, about 3.3 rupees. Report: `reports/evals/20261212_013848__card_sections__v2check.md`.
+  On the owner's own account, tried without saving, counts only: with only the messages to Omi
+  (43 of 3 words or more) the Work card got nothing and Personal one fact. That is why the
+  shared chat is read too. With it: 974 messages read; Work 5 sections, 13 sentences; Personal
+  2 sections, 4 sentences; 10 sentences dropped because the check did not find them in the
+  messages; a write took 16 to 41 seconds.
+  Not checked: with a real sign-in on real data; how the sections read on the owner's own
+  account (I do not read the text); the attack set was not run again (a visitor's AI still
+  gets plain approved lines).
 
 Days 9 to 10, the log, the inbox, counts and the last checks (9 December 2026):
 - Log: each link on the owner page has "Questions (n)". It shows every visitor chat (Visitor 1,
