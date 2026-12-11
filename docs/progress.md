@@ -160,6 +160,7 @@ Done before: contacts layout (PR #2); shared loading, empty and error states (`S
 
 ## 5. Quality and checks
 
+- One gate (2026-12-12): `scripts/check.sh` runs lint, types, tests and build and must end with `check: RESULT PASS`. Its first run failed on old problems; all fixed the same day and it passes in full (1935 backend tests). Lint: ruff skips `_archive/` and allows re-exports in `src/storage/__init__.py` and `src/agent/providers/__init__.py` (`pyproject.toml`); the other 44 findings were fixed in code. Real bug found by lint: the encrypt backfill (`scripts/data_ops/encrypt_existing_sensitive_data.py`) crashed on a row that was already encrypted, so it could not be run twice; fixed with a test. Two calendar tests in `tests/test_memory_dates.py` had gone stale with the real date (a weekly habit counts from the day the memory was saved); they now say when the habit began. The feedback worker test now runs on Node 22. `CLAUDE.md`, `scripts/check.sh` and `docs/lessons.md` are not committed yet (which branch is the owner's call).
 - Unit suite: about 1070 backend tests and 50 web tests, independent of the developer `.env`.
 - Memory evals with the real model: all 5 vibe grounding scenarios pass (small talk fills nothing, companion views never count, health and dating stay out, Hinglish filler fills nothing, only what the user showed).
 - Companion vibe scenarios (no interviewing, a dodge is respected, mood first) are written but not yet run with the real model.

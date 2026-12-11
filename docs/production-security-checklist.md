@@ -79,6 +79,7 @@ This checklist tracks the privacy and security layer required before a real publ
 - [ ] Privacy page: say that usage and speed data is kept to improve the app (needs the owner's wording).
 - [x] Admins can list audit rows at `GET /api/admin/audit`.
 - [x] Names on memories (`about_json`: people, places) are encrypted like the memory value and go with the memory on any delete.
+- [x] (2026-12-12) Encrypt backfill can be run again: `scripts/data_ops/encrypt_existing_sensitive_data.py` crashed with a NameError on any context row that was already encrypted (found by lint, never hit in tests because they ran it once). It now skips such rows; `tests/test_security_encryption.py::StorageEncryptionTest::test_backfill_script_run_again_skips_rows_that_are_already_encrypted` runs it on encrypted rows and checks nothing changes. Not run against a real database.
 - [ ] Encryption key rotation plan for `ENCRYPTION_MASTER_KEY`.
 
 ## Auth And Access Control
