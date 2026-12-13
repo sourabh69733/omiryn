@@ -334,6 +334,60 @@ class HostingTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(undelivered(get_match_pair(pair["id"])), {})
             self.assertEqual(client.post(f"/api/admin/pairs/{pair['id']}/resend").status_code, 409)  # everyone was reached
 
+    async def test_a_model_error_is_retried_marked_and_ends_the_ask(self) -> None:
+        pair = await self._ask()
+        down = AsyncMock(side_effect=RuntimeError("provider down"))
+        with patch("agent.proactive.service.generate_initiative_text", down), patch("agent.matching.hosting.utc_now", return_value=DAY), patch("agent.matching.asking.utc_now", return_value=DAY):
+            with self.assertRaises(Undelivered):  # not the bare provider error: the pair is marked first
+                await run_match_ask_job(self._ask_job("ub", 1))
+            self.assertEqual(undelivered(get_match_pair(pair["id"])), {"ub": {"step": "match_ask", "why": "error", "gave_up": False}})
+            self.assertEqual(get_match_pair(pair["id"])["status"], "asked")
+            with self.assertRaises(Undelivered):
+                await run_match_ask_job(self._ask_job("ub", 2))
+            self.assertFalse(await run_match_ask_job(self._ask_job("ub", 3)))
+        after = get_match_pair(pair["id"])
+        # Before: the job just failed, nothing was marked, and the pair sat asked for two days and then counted as a lapse.
+        self.assertEqual((after["status"], after["plan"]["ended_early"]["user_id"]), ("expired", "ub"))
+        self.assertEqual(undelivered(after), {"ub": {"step": "match_ask", "why": "error", "gave_up": True}})
+        self.assertEqual(lapses([after]), 0)
+        event = next(e for e in list_audit_events(target_user_id="ub") if e["action"] == "match.undelivered")
+        self.assertEqual(event["detail"], {"step": "match_ask", "why": "error", "attempts": 3})
+
+    async def test_an_ask_written_while_the_other_says_no_is_followed_by_not_this_week(self) -> None:
+        pair = await self._ask()
+        generate = AsyncMock(return_value="There is someone I think you would get on with.")
+        with patch("agent.proactive.service.generate_initiative_text", generate), patch("agent.matching.hosting.utc_now", return_value=DAY), patch("agent.matching.asking.utc_now", return_value=DAY):
+            self.assertTrue(await run_match_ask_job(self._ask_job("ub", 1)))
+
+            async def meanwhile(conversation, user_id, **kwargs):
+                # Bela says no while Aman's ask is being written; he has not been told yet, so her pass queues nothing for him.
+                self.assertEqual(record_answer(pair["id"], "ub", "pass")["status"], "declined")
+                self.assertIsNone(get_agent_job(f"{MATCH_NOT_THIS_WEEK_JOB}:ua:{pair['id']}:ntw"))
+                return "There is someone I think you would get on with."
+
+            with patch("agent.proactive.service.generate_initiative_text", meanwhile), patch("channels.whatsapp.send_whatsapp_message", AsyncMock(return_value=True)):
+                self.assertTrue(await run_match_ask_job(self._ask_job("ua", 1)))
+        self.assertEqual(get_match_pair(pair["id"])["status"], "declined")
+        # Aman did get the ask, so he is told it is off.
+        self.assertIsNotNone(get_agent_job(f"{MATCH_NOT_THIS_WEEK_JOB}:ua:{pair['id']}:ntw"))
+        self.assertIsNone(get_agent_job(f"{MATCH_NOT_THIS_WEEK_JOB}:ub:{pair['id']}:ntw"))  # she said no; nothing to tell her
+
+    async def test_a_failed_introduction_from_a_model_error_is_marked(self) -> None:
+        pair = await self._ask()
+        generate = AsyncMock(return_value="Meet Bela.")
+        with patch("agent.proactive.service.generate_initiative_text", generate), patch("channels.whatsapp.send_whatsapp_message", AsyncMock(return_value=True)), \
+                patch("agent.matching.hosting.utc_now", return_value=DAY), patch("agent.matching.asking.utc_now", return_value=DAY):
+            for user_id in ("ua", "ub"):
+                self.assertTrue(await run_match_ask_job(self._ask_job(user_id, 1)))
+        for user_id in ("ua", "ub"):
+            record_answer(pair["id"], user_id, "accept")
+        intro = {"id": "j", "kind": MATCH_INTRO_JOB, "user_id": "ub", "conversation_id": "ub-web", "payload": {"pair_id": pair["id"]}, "attempts": 3}
+        with patch("agent.proactive.service.generate_initiative_text", AsyncMock(side_effect=RuntimeError("provider down"))):
+            self.assertFalse(await run_match_intro_job(intro))
+        after = get_match_pair(pair["id"])
+        self.assertEqual(after["status"], "introduced")
+        self.assertEqual(undelivered(after), {"ub": {"step": "match_intro", "why": "error", "gave_up": True}})
+
     async def test_a_linked_number_on_a_channel_that_is_off_falls_back_to_the_app(self) -> None:
         with patch.dict(os.environ, {"WHATSAPP_ENABLED": "false"}):
             self.assertEqual(hosting_conversation("ua")["id"], "ua-web")

@@ -117,9 +117,10 @@ async def run_match_ask_job(job: dict[str, Any]) -> bool:
         end_undelivered_ask(pair["id"], user_id)
         return False
     after = get_match_pair(pair["id"])
-    if after is not None and after["status"] == "expired" and (after.get("plan") or {}).get("ended_early"):
-        # The other person's ask gave up while this one was being written: this person has just
-        # heard of someone, so they are told it is off.
+    if after is not None and after["status"] != "asked":
+        # The pair ended while this ask was being written: the other person said no, their ask gave
+        # up, or it lapsed. This person has just heard of someone, so they are told it is off.
+        # (A pass that saw this ask already told queued the same job; the key keeps it to one.)
         _not_this_week(pair["id"], user_id)
     return True
 

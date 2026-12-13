@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from agent.context_engine.sources.match_hosting import match_hosting_sources
 from agent.jobs.worker import JobWorker
 from agent.matching.asking import MATCH_ASK_EXPIRE_JOB, MATCH_ASK_JOB, MATCH_NOT_THIS_WEEK_JOB, ask_pair, record_answer, run_match_ask_expire_job
-from agent.matching.hosting import MATCH_CHECK_IN_JOB, MATCH_INTRO_JOB, MATCH_PLAN_JOB, MATCH_REMINDER_JOB, run_match_plan_job, run_match_reminder_job
+from agent.matching.hosting import MATCH_CHECK_IN_JOB, MATCH_INTRO_JOB, MATCH_PLAN_JOB, MATCH_REMINDER_JOB, plan_words, run_match_plan_job, run_match_reminder_job, set_meet_plan
 from agent.tools import ToolCall, ToolContext, run_calls, tool_specs
 from api.main import app, current_user
 from api.routes.matches import match_card
@@ -253,6 +253,36 @@ class AskingTest(unittest.IsolatedAsyncioTestCase):
         # The user's card shows the plan.
         update_match_pair_plan(pair_id, lambda plan: plan, status="introduced")
         self.assertEqual(match_card(get_match_pair(pair_id), "ua")["plan"], {"place": "Chai Point, Baner", "when": "Monday 7pm"})
+
+    async def test_a_plan_with_only_an_exact_time_is_told_and_reminded_without_a_made_up_place(self) -> None:
+        pair = await self._ask_and_tell_both()
+        for user_id in ("ua", "ub"):
+            record_answer(pair["id"], user_id, "accept")
+        meet_at = datetime(2026, 11, 15, 13, 0, tzinfo=UTC)  # Sunday 15 November, 6:30 pm in India
+        seen: list[str] = []
+
+        async def generate(conversation, user_id, *, instructions, **kwargs):
+            seen.append(instructions)
+            return "Here is the plan."
+
+        with patch("agent.proactive.service.generate_initiative_text", generate), patch("agent.matching.hosting.utc_now", return_value=DAY):
+            set_meet_plan(pair["id"], {"meet_at": meet_at})
+            self.assertEqual(await JobWorker().run_once(), 4)  # the introductions carry the plan; the plan jobs then have nothing to add
+            self.assertTrue(all("The plan so far: no place set yet, Sunday 15 November, 6:30 pm." in text for text in seen))
+            # The plan changes after the introduction: only the time, still no place. Both are told it.
+            seen.clear()
+            with patch("agent.matching.hosting.utc_now", return_value=DAY + timedelta(minutes=5)):  # a change is a later moment
+                set_meet_plan(pair["id"], {"meet_at": meet_at + timedelta(hours=1)})
+            self.assertEqual(await JobWorker().run_once(), 2)
+            self.assertEqual(len(seen), 2)
+            self.assertTrue(all("MEET PLAN" in text and "no place set yet, Sunday 15 November, 7:30 pm" in text for text in seen))
+            seen.clear()
+            reminder = {"id": "r", "kind": MATCH_REMINDER_JOB, "user_id": "ua", "conversation_id": "ua-web", "payload": {"pair_id": pair["id"]}}
+            self.assertTrue(await run_match_reminder_job(reminder))
+        self.assertIn("no place set yet, Sunday 15 November, 7:30 pm", seen[0])
+        self.assertNotIn("place you agreed", seen[0])
+        self.assertIsNone(plan_words({"place": None, "when": None, "meet_at": None}, "ua"))
+        self.assertEqual(plan_words({"place": "Chai Point", "when": None, "meet_at": None}, "ua"), "Chai Point, no time set yet")
 
     def test_operator_endpoint_and_a_pair_that_is_not_proposed(self) -> None:
         with patch.dict(os.environ, {"AUTH_REQUIRED": "false", "ADMIN_ALLOW_UNAUTHENTICATED_DEV": "true"}):
