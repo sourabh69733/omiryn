@@ -141,7 +141,11 @@ Plain HTML with GSAP and ScrollTrigger. Look (2026-11-02, branch `ui/landing-pap
 | Final CTA | "Someone out there gets you." and the button. |
 | Sub pages | About, How it works, Safety, AI disclosure, Privacy, Terms and Contact use the same palette and Fraunces titles through the shared variables. |
 
-Portraits are 320 px WebP in `public/static/assets/people/`; source images stay in `design-assets/` (not deployed). Reduced motion gets a static page. The landing dev server has its own Vite cache (`node_modules/.vite-landing`) so it never breaks the web app's pre-bundled deps. The minimal paper hero with the polaroid shelf and cycling "would click" tag lives in this branch's history (commits up to `7fbbed69`) if it is wanted again.
+Portraits are 320 px WebP in `public/static/assets/people/`; source images stay in `design-assets/` (not deployed). Reduced motion gets a static page. The landing dev server has its own Vite cache (`node_modules/.vite-landing`) so it never breaks the web app's pre-bundled deps.
+
+Support email (2026-12-13, branch `feature/ask-my-ai`): one constant, `SUPPORT_EMAIL = "hello@omiryn.com"` in `apps/shared/support.ts`. The web Contact page imports it; the landing build fills `%SUPPORT_EMAIL%` in the HTML and sets `<html data-support-email>` for `landing.js`. The personal address is gone from `apps/` and `src/` (guarded by `tests/test_support_email.py`). Not live-ready: the hello@omiryn.com mailbox does not exist yet, so mail to it bounces. Do not deploy this before that mailbox receives mail.
+
+The minimal paper hero with the polaroid shelf and cycling "would click" tag lives in this branch's history (commits up to `7fbbed69`) if it is wanted again.
 
 ### UI next
 
