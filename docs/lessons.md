@@ -19,6 +19,51 @@ Rule: <a one-line rule, or "none needed">
 
 ## Entries
 
+### A must-arrive message let an exception through, so nothing was marked
+
+```text
+2026-12-13 | found in: review
+What broke: tell_step (src/agent/matching/hosting.py) handled a refused send but not a raised error, so a reply model outage failed the ask job with nothing on the pair; it sat "asked" for 48 hours and then counted as a lapse
+Fix: tests/test_match_hosting.py::test_a_model_error_is_retried_marked_and_ends_the_ask
+Rule: a step that records "did it arrive" catches every error, records it, and lets the retry logic decide
+```
+
+### A job filed under whoever clicked ran twice for one pool
+
+```text
+2026-12-13 | found in: review
+What broke: the pick job's dedupe key held the admin's id, so two admins clicking Pick queued two jobs for one run (src/agent/matching/pick_job.py)
+Fix: tests/test_match_pick_job.py::test_two_admins_clicking_pick_share_one_run_and_one_job
+Rule: a job's key names the thing it works on, not the person who started it
+```
+
+### A plan with only an exact time was never told
+
+```text
+2026-12-13 | found in: review
+What broke: the plan job and the introduction only spoke of a plan with a place or a time in words; a plan with only meet_at was skipped, yet the reminder still went out about "the place you agreed" (src/agent/matching/hosting.py)
+Fix: tests/test_match_asking.py::test_a_plan_with_only_an_exact_time_is_told_and_reminded_without_a_made_up_place
+Rule: the model is told plainly what is not set, never given a stand-in it can repeat as fact
+```
+
+### A late ask after the other person said no was never followed up
+
+```text
+2026-12-13 | found in: review
+What broke: if B passed while A's ask was being written, A got the ask and never heard it was off (src/agent/matching/asking.py)
+Fix: tests/test_match_hosting.py::test_an_ask_written_while_the_other_says_no_is_followed_by_not_this_week
+Rule: after a message goes out, read the state again and act on any change made meanwhile
+```
+
+### Admin pick polling: wrong pool, no end, an audit row per poll
+
+```text
+2026-12-13 | found in: review
+What broke: a pick result showed on whichever pool was open when it finished, the poll never stopped on a stuck run, and each poll wrote an audit row (apps/admin/src/pages/pools.js, src/admin/match_routes.py)
+Fix: apps/admin/src/pools.test.js::"pollPick stops when the page is left, and gives up on a run that does not move"; tests/test_match_pick_job.py::test_polling_while_it_runs_writes_no_audit_rows_and_the_result_writes_one
+Rule: a poll loop has a way out (page left, no progress) and keeps its result with what it was about
+```
+
 ### Landing support email had no test of the built page
 
 ```text
