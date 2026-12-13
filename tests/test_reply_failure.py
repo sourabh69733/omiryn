@@ -10,6 +10,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from agent.providers.companion.service import generate_agent_reply, reply_fallback_model
+from agent.providers.shared.errors import AgentProviderError, AgentProviderTruncationError
 from agent.runtime.orchestrator import run_agent_turn
 from agent.shared.clock import utc_now
 from api.main import app, current_user
@@ -124,6 +125,71 @@ class ReplyFallbackTest(unittest.TestCase):
         self.assertEqual(reply, "hey!")
         self.assertEqual(chat.await_args_list[1].kwargs["model"], "backup-model")
         self.assertEqual(chat.await_args_list[0].kwargs["timeout_seconds"], 25.0)
+
+    BACKUP_ENV = {
+        "AGENT_PROVIDER": "deepinfra",
+        "AGENT_REPLY_FALLBACK_PROVIDER": "fireworks",
+        "FIREWORKS_API_KEY": "test-key",
+        "FIREWORKS_MODEL": "fireworks-default",
+        "AGENT_REPLY_FALLBACK_MODEL": "",
+    }
+
+    def _reply(self, chat: AsyncMock, env: dict[str, str]) -> str:
+        with patch.dict(os.environ, env), patch("agent.providers.companion.service.provider_chat", chat):
+            return asyncio.run(generate_agent_reply([{"role": "user", "content": "hi there friend"}], system_prompt="S"))
+
+    def test_a_timeout_goes_to_the_backup_provider_default_model(self) -> None:
+        chat = AsyncMock(side_effect=[httpx.ReadTimeout("slow"), "hey!"])
+        self.assertEqual(self._reply(chat, self.BACKUP_ENV), "hey!")
+        first, second = (call.kwargs for call in chat.await_args_list)
+        self.assertEqual(first["provider"], "deepinfra")
+        self.assertEqual((second["provider"], second["model"]), ("fireworks", "fireworks-default"))
+
+    def test_the_backup_provider_uses_the_configured_fallback_model(self) -> None:
+        chat = AsyncMock(side_effect=[httpx.ReadTimeout("slow"), "hey!"])
+        self._reply(chat, {**self.BACKUP_ENV, "AGENT_REPLY_FALLBACK_MODEL": "accounts/fireworks/models/llama"})
+        second = chat.await_args_list[1].kwargs
+        self.assertEqual((second["provider"], second["model"]), ("fireworks", "accounts/fireworks/models/llama"))
+
+    def test_a_provider_error_uses_the_backup_provider_but_truncation_does_not(self) -> None:
+        chat = AsyncMock(side_effect=[AgentProviderError("HTTP 503"), "hey!"])
+        self.assertEqual(self._reply(chat, self.BACKUP_ENV), "hey!")
+        self.assertEqual(chat.await_args_list[1].kwargs["provider"], "fireworks")
+        chat = AsyncMock(side_effect=[AgentProviderTruncationError("cut"), "hey!"])
+        with self.assertRaises(AgentProviderTruncationError):
+            self._reply(chat, self.BACKUP_ENV)
+        self.assertEqual(chat.await_count, 1)
+
+    def test_an_unusable_backup_provider_keeps_the_same_provider_backup(self) -> None:
+        cases = {
+            "unknown": {"AGENT_REPLY_FALLBACK_PROVIDER": "nobody"},
+            "mock": {"AGENT_REPLY_FALLBACK_PROVIDER": "mock"},
+            "same": {"AGENT_REPLY_FALLBACK_PROVIDER": "deepinfra"},
+            "no key": {"FIREWORKS_API_KEY": ""},
+        }
+        for name, change in cases.items():
+            with self.subTest(name):
+                chat = AsyncMock(side_effect=[httpx.ReadTimeout("slow"), "hey!"])
+                with self.assertLogs("agent.providers.companion.service", "WARNING") as logs:
+                    self.assertEqual(self._reply(chat, {**self.BACKUP_ENV, "DEEPINFRA_MODEL": "", **change}), "hey!")
+                second = chat.await_args_list[1].kwargs
+                self.assertEqual(
+                    (second["provider"], second["model"]),
+                    ("deepinfra", "meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo"),
+                )
+                self.assertTrue(any("fallback_provider_unusable" in line for line in logs.output))
+
+    def test_off_disables_the_backup_provider(self) -> None:
+        chat = AsyncMock(side_effect=[httpx.ReadTimeout("slow"), "hey!"])
+        with self.assertRaises(httpx.ReadTimeout):
+            self._reply(chat, {**self.BACKUP_ENV, "AGENT_REPLY_FALLBACK_MODEL": "off"})
+        self.assertEqual(chat.await_count, 1)
+
+    def test_a_failing_backup_provider_raises_after_two_calls(self) -> None:
+        chat = AsyncMock(side_effect=[httpx.ReadTimeout("slow"), AgentProviderError("down"), "never"])
+        with self.assertRaises(AgentProviderError):
+            self._reply(chat, self.BACKUP_ENV)
+        self.assertEqual(chat.await_count, 2)
 
 
 if __name__ == "__main__":

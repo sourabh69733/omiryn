@@ -11,7 +11,7 @@ import httpx
 from agent.observability.usage import CHAT_REPLY, INPUT_GUARDRAIL
 from agent.providers.gateway.claude import claude_key, is_claude
 from agent.providers.gateway.claude_chat import claude_chat
-from agent.providers.gateway.registry import provider_model
+from agent.providers.gateway.registry import provider_api_key_loaded, provider_model, provider_spec
 from agent.providers.shared.errors import AgentProviderError, AgentProviderTruncationError
 
 from agent.providers.shared.config import ONBOARDING_SYSTEM_PROMPT, _provider_name
@@ -70,7 +70,7 @@ async def generate_agent_reply(
         logger.warning("agent.reply.claude_without_key model=%s", model)
         model = None
 
-    async def call(chosen_model: str | None) -> str:
+    async def call(chosen_model: str | None, chosen_provider: str = provider) -> str:
         prompt = system_prompt or _system_prompt_with_context(
             ONBOARDING_SYSTEM_PROMPT,
             context_sources,
@@ -95,7 +95,7 @@ async def generate_agent_reply(
                 timeout_seconds=wait_seconds,
             )
         return await provider_chat(
-            provider=provider,
+            provider=chosen_provider,
             system_prompt=prompt,
             messages=messages,
             conversation_id=conversation_id,
@@ -114,17 +114,19 @@ async def generate_agent_reply(
         raise
     except (httpx.TimeoutException, httpx.TransportError, AgentProviderError) as error:
         # A stalled or failing model gets one try on another model before the user sees a failure.
-        fallback = reply_fallback_model(provider, model)
-        if fallback is None:
+        target = reply_fallback_target(provider, model)
+        if target is None:
             raise
+        fallback_provider, fallback = target
         logger.warning(
-            "agent.reply.fallback provider=%s from=%s to=%s error=%s",
+            "agent.reply.fallback provider=%s from=%s to_provider=%s to=%s error=%s",
             provider,
             model or provider_model(provider),
+            fallback_provider,
             fallback,
             type(error).__name__,
         )
-        return await call(fallback)
+        return await call(fallback, fallback_provider)
 
 
 def reply_timeout_seconds() -> float:
@@ -142,9 +144,33 @@ _DEFAULT_FALLBACK_MODELS = {"deepinfra": "meta-llama/Meta-Llama-3.1-70B-Instruct
 def reply_fallback_model(provider: str, model: str | None) -> str | None:
     """AGENT_REPLY_FALLBACK_MODEL, else a known-fast model for the provider; 'off' disables."""
     primary = model or provider_model(provider)
-    configured = os.getenv("AGENT_REPLY_FALLBACK_MODEL", "").strip()
-    if configured.lower() in {"off", "none", "false"}:
+    if _fallback_off():
         return None
+    configured = os.getenv("AGENT_REPLY_FALLBACK_MODEL", "").strip()
     # When Claude was the reply model, the provider's own model is the natural backup.
     fallback = configured or (provider_model(provider) if is_claude(primary) else _DEFAULT_FALLBACK_MODELS.get(provider))
     return fallback if fallback and fallback != primary else None
+
+
+def _fallback_off() -> bool:
+    return os.getenv("AGENT_REPLY_FALLBACK_MODEL", "").strip().lower() in {"off", "none", "false"}
+
+
+def reply_fallback_target(provider: str, model: str | None) -> tuple[str, str | None] | None:
+    """The (provider, model) for the one backup try, or None when there is no backup.
+
+    AGENT_REPLY_FALLBACK_PROVIDER sends the backup to another provider, on
+    AGENT_REPLY_FALLBACK_MODEL or that provider's own default model. A backup
+    provider that is unknown, mock, the same, or has no key falls back to the
+    same-provider backup.
+    """
+    if _fallback_off():
+        return None
+    backup = os.getenv("AGENT_REPLY_FALLBACK_PROVIDER", "").strip().casefold()
+    if backup:
+        if backup not in {provider, "mock"} and provider_spec(backup) and provider_api_key_loaded(backup):
+            configured = os.getenv("AGENT_REPLY_FALLBACK_MODEL", "").strip()
+            return backup, configured or provider_model(backup)
+        logger.warning("agent.reply.fallback_provider_unusable provider=%s backup=%s", provider, backup)
+    fallback = reply_fallback_model(provider, model)
+    return (provider, fallback) if fallback else None
