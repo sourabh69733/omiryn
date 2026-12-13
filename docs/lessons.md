@@ -19,6 +19,15 @@ Rule: <a one-line rule, or "none needed">
 
 ## Entries
 
+### Landing support email had no test of the built page
+
+```text
+2026-12-13 | found in: review
+What broke: the only test of the landing support email looked for a word in vite.config.js, so the plugin could be dev-only or dropped and the live contact page would show %SUPPORT_EMAIL% (apps/landing/vite.config.js)
+Fix: apps/web/src/lib/landingSupportEmail.test.ts::"the landing build fills the support email in contact.html"
+Rule: a build-time change is tested on the built output, not by searching the config text
+```
+
 ### Encrypt backfill crashed on rows already encrypted
 
 ```text
