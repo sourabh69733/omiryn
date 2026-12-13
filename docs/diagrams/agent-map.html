@@ -276,7 +276,7 @@ td b { font-family: var(--font-display); font-weight: 600; }
         <thead><tr><th>Job</th><th>Setting</th><th>Notes</th></tr></thead>
         <tbody>
           <tr><td><b>Reply</b></td><td><code>AGENT_REPLY_MODEL</code>, or a person's pick</td><td>The provider's model unless set. Claude is possible since 19 November, off by default.</td></tr>
-          <tr><td><b>Reply backup</b></td><td><code>AGENT_REPLY_FALLBACK_MODEL</code></td><td>Steps in after 25 seconds or an error.</td></tr>
+          <tr><td><b>Reply backup</b></td><td><code>AGENT_REPLY_FALLBACK_MODEL</code>, <code>AGENT_REPLY_FALLBACK_PROVIDER</code></td><td>Steps in after 25 seconds or an error. Can be on a second provider since 13 December (off by default); a missing key keeps the same provider.</td></tr>
           <tr><td><b>Request check, match reasons, match notes</b></td><td><code>REQUEST_CHECK_MODEL</code></td><td>A stronger reader, called only when needed.</td></tr>
           <tr><td><b>Memory run</b></td><td><code>MEMORY_BACKGROUND_V2_MODEL</code></td><td>Reads new messages and proposes memories.</td></tr>
           <tr><td><b>Upload read</b></td><td><code>MEMORY_UPLOAD_MODEL</code></td><td>Reads an uploaded chat in parts, then merges.</td></tr>
