@@ -39,7 +39,7 @@ How the agent's background work and models behave on Cloud Run. Details: [progre
 
 | Item | Status | Notes |
 |---|---|---|
-| Landing site and early access form | Done | `apps/landing`; lead form stores intent "feedback". |
+| Landing site | Done | `apps/landing`. 2026-12-13: the home page now sells the chat under test (someone to text any time, remembers, small helps); match, vibe and early access sections and the form are gone, share image left out until a new one is made (`omiryn-og.png` still reads "Meet people who get you"). About and How it works pages still describe matching. The contact page form still posts to `/api/public/leads`, which omiryn.com does not serve. |
 | Vibe check by link | Missing | A friend opens a link, chats with Omi about 2 minutes with no login, both get a result card. Sign-in only after the result. The friend's chat is used for the score and then deleted. |
 | Shareable result card | Missing | Image for WhatsApp and Instagram. |
 | Omiryn inside ChatGPT (later) | Missing | An Omiryn app via OpenAI's Apps SDK (an MCP server with tools like `build_vibe`, `show_my_vibe`, `find_matches`, plus match cards in the chat). The same server works as a Claude connector. With the user's OK, what ChatGPT knows becomes first impressions that Omi confirms in chat before matching. OpenAI controls listing. Earlier attempt: `docs/chatgpt-action-openapi.yaml`. |
