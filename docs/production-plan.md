@@ -57,7 +57,7 @@ How the agent's background work and models behave on Cloud Run. Details: [progre
 | Rate limits and AI quotas | Done | Durable per-user quotas and burst protection. |
 | Report and block | Missing | Required on every match card and user-to-user chat. |
 | Message moderation | Missing | Abuse, sexual content, scams and contact-sharing pressure in user-to-user chat. |
-| Crisis replies | Missing | Self-harm and danger signals get a safe reply and helpline information. |
+| Crisis replies | Done | 2026-12-13: a rule plus the model in every chat turn, before memory, persona and quotas; Tele-MANAS 14416 / 1-800-891-4416 and 112 added by code; English, Hinglish, Hindi; tests in `tests/test_crisis_replies.py`. Open: crisis said in words the rule does not know, no alert to the owner, proactive messages do not check a recent crisis, not yet tried with the real model. See [the spec](crisis-replies.md). |
 | Fake and duplicate accounts | Missing | One account per person, basic checks before matching. |
 | Safety alerts | Missing | Alerts for repeated reports and throttling (also in the security checklist). |
 
@@ -113,7 +113,8 @@ Ship when all of these are done; everything else can follow.
 - [ ] Vibe page: sensitive areas private (removed lines stay removed: done) (step 4)
 - [ ] Matching, match flow and user-to-user chat (steps 5 to 7)
 - [ ] Day-3 and day-7 check and the still-talking signal (step 8)
-- [ ] Report, block, moderation and crisis replies
+- [x] Crisis replies (2026-12-13; see section 3 for what is still open)
+- [ ] Report, block and moderation
 - [ ] Delete account works in production; AI provider data terms confirmed
 - [ ] Production hosting, backups, error and spend alerts
 - [ ] Activation, match rate and 7-day still-talking events recorded

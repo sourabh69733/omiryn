@@ -29,6 +29,7 @@ from agent.cognition.background.memory_run.service import (
     should_schedule_idle_background_cognition,
 )
 from agent.runtime.orchestrator import run_agent_turn
+from agent.safety import crisis_signal
 from agent.shared.clock import utc_now, utc_now_iso
 from agent.shared.timeline import parse_time
 from agent.providers import agent_runtime_status
@@ -228,7 +229,7 @@ async def save_web_message(
         raise HTTPException(status_code=409, detail="Conversation already extracted.")
     if conversation.import_source_id:
         raise HTTPException(status_code=409, detail="This chat came from an upload; it can't be replied to.")
-    _count_message(user, WEB_CHANNEL, conversation.id)
+    _count_message(user, WEB_CHANNEL, conversation.id, text)
     pending = {
         "role": "user",
         "content": text,
@@ -301,9 +302,12 @@ def mark_retry_sending(conversation: AgentConversation, user: CurrentUser) -> No
     _change_messages(conversation, user, mark)
 
 
-def _count_message(user: CurrentUser, channel: str, chat_id: str) -> None:
+def _count_message(user: CurrentUser, channel: str, chat_id: str, text: str = "") -> None:
     """A reply is what costs money, so the quota counts replies: a message that will share a reply
-    already under way counts only against a high per-minute cap."""
+    already under way counts only against a high per-minute cap. A message that may show a crisis
+    is never stopped by a quota: it always gets the safe reply and the helplines."""
+    if crisis_signal(text):
+        return
     if burst_open(channel, chat_id, utc_now()):
         enforce_quick_message_limit(_user_id(user))
     else:
@@ -427,7 +431,7 @@ async def save_unanswered_message(
     conversation = channel_conversation(user, channel)
     if conversation.status != "active" or conversation.import_source_id:
         raise HTTPException(status_code=409, detail="This chat can't be replied to.")
-    _count_message(user, channel, chat_id)
+    _count_message(user, channel, chat_id, text)
     placed: dict[str, int] = {}
 
     def add(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -458,7 +462,7 @@ async def draft_reply_to_unanswered(
     unanswered = _unanswered_indexes(conversation.messages)
     if not unanswered:
         return None
-    if count_quota:
+    if count_quota and not unanswered_crisis(conversation.messages):
         enforce_user_action_limit(_user_id(user), CHAT_MESSAGE_LIMIT)
     last = unanswered[-1]
     turn = await _run_turn(
@@ -538,6 +542,12 @@ def mark_unanswered_failed(user: CurrentUser, conversation_id: str) -> None:
         return messages
 
     _change_messages(conversation, user, mark)
+
+
+def unanswered_crisis(messages: list[dict[str, Any]]) -> bool:
+    """Whether the messages waiting for a reply may show a crisis; such a reply skips the quota."""
+    text = "\n".join(str(messages[index].get("content") or "") for index in _unanswered_indexes(messages))
+    return bool(crisis_signal(text))
 
 
 def _unanswered_indexes(messages: list[dict[str, Any]]) -> list[int]:

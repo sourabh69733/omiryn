@@ -18,6 +18,7 @@ from agent.memory_engine.memories.embeddings import embed_memory_query, memory_q
 from agent.providers import assess_user_message_quality, generate_agent_reply
 from agent.providers.shared.messages import reply_window, summarized_through
 from agent.runtime.steps import REPLY_CHECKS, ReplyJob, assistant_messages, finish_reply, follow_requests, look_up, read_pasted_links, turn_notes, write_draft
+from agent.safety import crisis_reply, crisis_signal
 from agent.runtime.story_mode import schedule_story_part, story_autoplay_enabled, story_part_block_reason
 from agent.shared.clock import utc_now_iso
 from storage import (
@@ -99,6 +100,44 @@ async def run_agent_turn(
     })
 
     updated_messages.append(user_message)
+
+    # 1b. Safety first: a message that shows suicide, self-harm or danger gets a safe reply and the
+    # helplines before memory, persona, how-to-talk rules or any other step can shape the reply.
+    read_together = _read_together(messages, user_text, unanswered_count)
+    crisis_level = crisis_signal(read_together)
+    if crisis_level:
+        crisis = await crisis_reply(
+            crisis_level,
+            user_text,
+            updated_messages,
+            # Looked up at call time, like the normal reply, so tests and evals can swap it.
+            generate=lambda *args, **kwargs: generate_agent_reply(*args, **kwargs),
+            conversation_id=conversation_id,
+            model=model,
+        )
+        trace.step(1, "crisis_check", "crisis" if crisis.confirmed else "not_crisis", {
+            "level": crisis_level,
+            "confirmed": crisis.confirmed,
+            "fallback_reason": crisis.fallback_reason,
+            "reply_part_count": len(crisis.parts),
+        })
+        if crisis.confirmed:
+            user_message["safety"] = "crisis"
+            updated_messages.extend(
+                {"role": "assistant", "content": part, "safety": "crisis"} for part in crisis.parts
+            )
+            finish_agent_trace(
+                trace.id,
+                status="completed",
+                summary={
+                    "ending_message_count": len(updated_messages),
+                    "quality_valid": quality_valid,
+                    "reply_part_count": len(crisis.parts),
+                    "crisis_reply": True,
+                },
+            )
+            return AgentTurnResult(messages=updated_messages, quality_valid=quality_valid, trace_id=trace.id)
+
     direct_reply = direct_turn_reply(user_text, updated_messages)
     if direct_reply:
         user_message["quality"] = direct_reply.quality
@@ -135,7 +174,7 @@ async def run_agent_turn(
 
     # 3. Context: what the model reads besides the chat.
     # What to recall for: in a burst the last message alone ("it was awesome") says too little.
-    read_together = _read_together(messages, user_text, unanswered_count)
+    # (`read_together` was built in step 1b.)
     context_arguments = {
         "conversation_id": conversation_id,
         "user_text": read_together,

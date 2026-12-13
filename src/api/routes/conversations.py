@@ -70,6 +70,7 @@ from ..chat_service import (
     _new_conversation,
     _reply_failed,
     set_user_reaction,
+    unanswered_crisis,
 )
 from ..reply_bursts import post_web_message, retry_web_message
 
@@ -339,7 +340,8 @@ async def retry_agent_message(
         or not _reply_failed(messages[message_index])
     ):
         raise HTTPException(status_code=409, detail="This message has nothing to retry.")
-    enforce_user_action_limit(_user_id(user), CHAT_MESSAGE_LIMIT)
+    if not unanswered_crisis(messages):
+        enforce_user_action_limit(_user_id(user), CHAT_MESSAGE_LIMIT)
     _remember_user_timezone(user, timezone_header)
     return await retry_web_message(conversation, user, background_tasks)
 
