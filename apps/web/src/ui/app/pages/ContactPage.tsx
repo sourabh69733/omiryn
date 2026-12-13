@@ -2,6 +2,7 @@ import { type ChangeEvent, type FormEvent, useEffect, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
 import { apiErrorMessage, apiFetch } from "../../../lib/api";
 import { trackAppEvent } from "../../../lib/appLogger";
+import { SUPPORT_EMAIL } from "../../../../../shared/support";
 import type { AuthUser } from "../types";
 
 type ContactCategory = "feedback" | "bug" | "support" | "privacy" | "safety";
@@ -16,7 +17,6 @@ const contactCategories: Array<{ id: ContactCategory; label: string }> = [
   { id: "safety", label: "Safety" },
 ];
 
-const SUPPORT_EMAIL = "sourabhsahu69733@gmail.com";
 // What people can expect; change it here if the team's pace changes.
 const REPLY_TIME = "We usually reply within a day.";
 const SCREENSHOT_MAX_BYTES = 8 * 1024 * 1024;
