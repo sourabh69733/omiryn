@@ -13,13 +13,14 @@ from fastapi.testclient import TestClient
 from agent.jobs.worker import MAX_ATTEMPTS, JobWorker
 from agent.matching.compatibility import MatchCheck
 from agent.matching.pick import pick_pool_pass
-from agent.matching.pick_job import MATCH_PICK_JOB, run_match_pick_job, start_pick
+from agent.matching.pick_job import MATCH_PICK_JOB, PICK_JOB_OWNER, run_match_pick_job, start_pick
 from agent.shared.clock import utc_now
 from api.main import app
 from storage import (
     claim_due_agent_jobs, create_match_pool, extend_agent_job_lease, get_agent_job, get_match_pick_run, join_match_pool, latest_match_pick_run, list_match_pairs,
     reset_db, save_user_profile, start_match_pick_run, update_vibe_card,
 )
+from storage.audit_log import list_audit_events
 from storage.user_deletion import delete_user_private_data
 from test_matching import ready_areas
 
@@ -45,7 +46,7 @@ class PickJobTest(unittest.IsolatedAsyncioTestCase):
             save_user_profile(user_id, "female", "male", display_name=name, city="Pune")
             update_vibe_card(user_id, ready_areas())
             join_match_pool(user_id, self.pool["join_code"])
-        self.job_key = f"{MATCH_PICK_JOB}:op:{self.pool['id']}"
+        self.job_key = f"{MATCH_PICK_JOB}:{PICK_JOB_OWNER}:{self.pool['id']}"
 
     def tearDown(self) -> None:
         self.env.stop()
@@ -154,6 +155,26 @@ class PickJobTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("database went away", str(failed))
         self.assertFalse(await run_match_pick_job(job))  # a closed run is not picked up again
         self.assertEqual(TestClient(app).get(f"/api/admin/pools/{self.pool['id']}/pick").json()["run"]["status"], "failed")
+
+    def test_two_admins_clicking_pick_share_one_run_and_one_job(self) -> None:
+        first = start_pick(self.pool["id"], created_by="admin-1")
+        second = start_pick(self.pool["id"], created_by="admin-2")
+        self.assertEqual(first["id"], second["id"])
+        # One job for the pool, whoever clicked: before, each admin got their own job for the same run.
+        due = claim_due_agent_jobs(now=utc_now() + timedelta(seconds=1), lease_seconds=300)
+        self.assertEqual([(job["kind"], job["payload"]["run_id"]) for job in due], [(MATCH_PICK_JOB, first["id"])])
+
+    async def test_polling_while_it_runs_writes_no_audit_rows_and_the_result_writes_one(self) -> None:
+        client = TestClient(app)
+        address = f"/api/admin/pools/{self.pool['id']}/pick"
+        client.post(address)
+        for _ in range(3):
+            self.assertEqual(client.get(address).json()["run"]["status"], "queued")
+        self.assertEqual([e for e in list_audit_events() if e["action"] == "admin.view_pick"], [])
+        with _all_ready(), patch("agent.matching.compatibility.check_compatibility", AsyncMock(side_effect=lambda a, b, **_: _check(a, b))):
+            await JobWorker().run_once()
+        self.assertEqual(client.get(address).json()["run"]["status"], "done")
+        self.assertEqual(len([e for e in list_audit_events() if e["action"] == "admin.view_pick"]), 1)
 
     def test_one_run_at_a_time_and_a_stalled_one_is_replaced(self) -> None:
         now = utc_now()

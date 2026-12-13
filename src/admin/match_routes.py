@@ -106,8 +106,12 @@ async def admin_pick_status(pool_id: str, admin: CurrentUser = Depends(require_a
     (with the proposal) or failed. `run` is null when the pool was never picked."""
     if get_match_pool(pool_id) is None:
         raise HTTPException(status_code=404, detail="Pool not found.")
-    record_audit_event("admin.view_pick", actor_id=admin.id, actor_role="admin", target_id=pool_id)
-    return {"run": pick_run_view(latest_match_pick_run(pool_id))}
+    view = pick_run_view(latest_match_pick_run(pool_id))
+    # The page asks every few seconds while a run goes; those answers are counts and states. The
+    # read is audited once there is something to read: the proposal, or why it failed.
+    if view is not None and view["status"] in {"done", "failed"}:
+        record_audit_event("admin.view_pick", actor_id=admin.id, actor_role="admin", target_id=pool_id, detail={"run_id": view["id"], "status": view["status"]})
+    return {"run": view}
 
 
 @router.post("/api/admin/pairs/{pair_id}/ask")
