@@ -166,7 +166,8 @@ document.querySelectorAll("form[data-form='lead']").forEach((form) => {
       track("lead_submitted", { channel: payload.channel, intent: payload.intent });
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : "Could not send right now.";
-      if (status) status.textContent = `${message} You can also email sourabhsahu69733@gmail.com.`;
+      const supportEmail = root.dataset.supportEmail;
+      if (status) status.textContent = supportEmail ? `${message} You can also email ${supportEmail}.` : message;
     }
   });
 });
