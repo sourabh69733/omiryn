@@ -154,6 +154,9 @@ test("after a draft the owner is told what happened, and that nothing is live ye
   assert.match(draftNote({ added: 1, reason: null }).text, /wrote 1 section /);
   assert.match(draftNote({ added: 2, reason: null, refused: ["money", "health"] }).text, /left out what touches a private topic: money, health\./);
   assert.equal(draftNote({ added: 0, reason: null }).tone, "info");
+  // Nothing written because all of it was private: the note says so, not "no proof".
+  assert.match(draftNote({ added: 0, reason: null, refused: ["health"] }).text, /wrote nothing.*private topic: health\./);
+  assert.doesNotMatch(draftNote({ added: 0, reason: null, refused: ["health"] }).text, /back with proof/);
   assert.match(draftNote({ added: 0, reason: "nothing_found" }).text, /nothing new in your messages/);
   assert.match(draftNote({ added: 0, reason: "no_messages" }).text, /has not heard enough/);
   assert.match(draftNote({ added: 0, reason: "card_full" }).text, /full/);

@@ -169,8 +169,11 @@ export function proofToggle(proof: LineProof[] | undefined, open: boolean): stri
 export function draftNote(drafted: Pick<Drafted, "added" | "reason"> & { refused?: string[] }): { tone: "success" | "info"; text: string } {
   if (drafted.reason === "card_full") return { tone: "info", text: "This card is full. Remove something to make room." };
   if (drafted.reason === "no_messages" || drafted.reason === "no_sources") return { tone: "info", text: "Omi has not heard enough from you yet. Chat with Omi a little, or tell it about yourself below." };
+  const priv = drafted.refused?.length ? `a private topic: ${drafted.refused.join(", ")}.` : "";
+  // Nothing written because what Omi found is private: say that, not that proof was missing.
+  if (drafted.added < 1 && priv) return { tone: "info", text: `Omi wrote nothing for this card. What it found touches ${priv} Tell it more about yourself below, or write a line yourself.` };
   if (drafted.added < 1) return { tone: "info", text: "Omi found nothing new in your messages that it could back with proof. Tell it more about yourself below, or write a line yourself." };
-  const left = drafted.refused?.length ? ` It left out what touches a private topic: ${drafted.refused.join(", ")}.` : "";
+  const left = priv ? ` It left out what touches ${priv}` : "";
   return { tone: "success", text: `Omi wrote ${drafted.added} ${drafted.added === 1 ? "section" : "sections"} from your own messages. Nothing is on your card until you approve it.${left}` };
 }
 
