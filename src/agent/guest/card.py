@@ -29,16 +29,15 @@ from storage import (
     LINE_DRAFT,
     LINE_REMOVED,
     OMI_DRAFT_SOURCES,
-    SECTION_SOURCE,
     SHARE_CONTEXTS,
     add_card_line,
     drop_card_lines_with_dead_sources,
-    drop_omi_drafts,
     get_conversation,
     get_vibe_card,
     list_agent_memories,
     list_card_lines,
     list_conversations,
+    replace_omi_drafts,
     unanswered_share_questions,
     update_card_line,
 )
@@ -95,6 +94,10 @@ class LineRefused(ValueError):
     def __init__(self, topics: list[str]) -> None:
         super().__init__(", ".join(topics))
         self.topics = topics
+
+
+class TitleNotAllowed(ValueError):
+    """A title was sent for a line that is not a section."""
 
 
 class CardFull(ValueError):
@@ -477,7 +480,10 @@ async def write_sections(user_id: str, context: str) -> Written:
     written = await write_card_sections(json.dumps(payload, ensure_ascii=False), user_id=user_id)
 
     result = Written(facts=[text for text, _ in facts.values()])
-    seen = {_same(line["text"]) for line in known}
+    # What the card already says: each line, and each sentence of each section.
+    seen = {_same(line["text"]) for line in known} | {
+        _same(sentence["text"]) for line in known for sentence in (line.get("detail") or {}).get("sentences") or []
+    }
     drafts: list[tuple[str, list[tuple[str, list[dict[str, Any]]]]]] = []  # (title, [(sentence, messages)])
     for raw in ((written.get("sections") if isinstance(written, dict) else None) or [])[: payload["max_sections"]]:
         title = _clean(raw.get("title"))[:MAX_TITLE_CHARS] if isinstance(raw, dict) else ""
@@ -524,18 +530,15 @@ async def write_sections(user_id: str, context: str) -> Written:
         )
     if not sections:
         return result
-    drop_omi_drafts(user_id, context)
-    for index in sorted(sections):
-        result.added.append(
-            add_card_line(
-                user_id,
-                context,
-                " ".join(sentence["text"] for sentence in sections[index]),
-                source_kind=SECTION_SOURCE,
-                status=LINE_DRAFT,
-                detail={"title": drafts[index][0], "sentences": sections[index]},
-            )
-        )
+    # The old drafts go and the new sections come in one step, so a failure leaves the old ones.
+    result.added = replace_omi_drafts(
+        user_id,
+        context,
+        [
+            {"text": " ".join(sentence["text"] for sentence in sections[index]), "detail": {"title": drafts[index][0], "sentences": sections[index]}}
+            for index in sorted(sections)
+        ],
+    )
     return result
 
 
@@ -671,29 +674,50 @@ async def change_line(
     it would be live with words that were not checked before: on approval and on every edit.
     A section may be longer than a line and has a title. When its text is edited, a sentence the
     owner left as it was keeps its proof; a sentence they wrote or changed is their own words.
-    None when the line is not the owner's. Raises LineRefused or NeverCheckFailed."""
+    None when the line is not the owner's. Raises LineRefused or NeverCheckFailed, and
+    TitleNotAllowed when a title is sent for a line that is not a section."""
     current = next((line for line in list_card_lines(user_id) if line["id"] == line_id), None)
     if current is None:
         return None
     section = current.get("detail")
+    if title is not None and not section:
+        raise TitleNotAllowed("Only a section has a title.")
     clean = _clean(text) if text is not None else None
     if clean is not None and (not clean or len(clean) > (MAX_SECTION_CHARS if section else MAX_LINE_CHARS)):
         raise ValueError("A card line needs text, at most MAX_LINE_CHARS long.")
-    new_title = _clean(title)[:MAX_TITLE_CHARS] if title is not None and section else None
+    new_title = _clean(title)[:MAX_TITLE_CHARS] if title is not None else None
+    if new_title is not None and not new_title:
+        raise ValueError("A section needs a title.")
     final_text = clean if clean is not None else current["text"]
     final_status = status or current["status"]
     if final_status != LINE_REMOVED and (clean is not None or new_title or final_status == LINE_APPROVED):
         await _refuse_never_topics(user_id, f"{new_title}: {final_text}" if new_title else final_text)
     detail = None
     if section and (clean is not None or new_title):
-        was = {_same(sentence["text"]): sentence for sentence in section["sentences"]}
-        sentences = (
-            [was.get(_same(piece)) or {"text": piece, "proof": [], "own": True} for piece in split_sentences(clean)]
-            if clean is not None
-            else section["sentences"]
-        )
+        sentences = _edited_sentences(clean, section["sentences"]) if clean is not None else section["sentences"]
         detail = {"title": new_title or section["title"], "sentences": sentences}
     return update_card_line(user_id, line_id, text=clean, status=status, detail=detail)
+
+
+def _edited_sentences(text: str, before: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A section's sentences after the owner edited its text. A sentence still in the text as it
+    was, whole, is kept with its proof, also when it has a full stop inside ("e.g.", "B.Tech.").
+    Only the rest is cut into sentences, and those are the owner's own words."""
+    was = {_same(sentence["text"]): sentence for sentence in before}
+    kept = sorted({sentence["text"] for sentence in before}, key=len, reverse=True)
+    whole = re.compile(r"(?<!\S)(?:" + "|".join(re.escape(sentence) for sentence in kept) + r")(?!\S)") if kept else None
+    by_text = {sentence["text"]: sentence for sentence in before}
+
+    def own(piece: str) -> list[dict[str, Any]]:
+        return [was.get(_same(part)) or {"text": part, "proof": [], "own": True} for part in split_sentences(piece)]
+
+    out: list[dict[str, Any]] = []
+    at = 0
+    for match in whole.finditer(text) if whole else ():
+        out += own(text[at : match.start()])
+        out.append(by_text[match.group()])
+        at = match.end()
+    return out + own(text[at:])
 
 
 _SENTENCE_END = re.compile(r"(?<=[.!?।])\s+")
@@ -747,6 +771,7 @@ __all__ = [
     "lines_with_proof",
     "tidy_card",
     "MAX_SECTION_CHARS",
+    "TitleNotAllowed",
     "MAX_SECTIONS",
     "MAX_TITLE_CHARS",
     "Written",

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from agent.guest.card import (
     GAPS_BATCH,
@@ -24,6 +25,7 @@ from agent.guest.card import (
     lines_with_proof,
     tidy_card,
     MAX_SECTION_CHARS,
+    TitleNotAllowed,
     change_line,
     split_sentences,
     write_sections,
@@ -795,6 +797,61 @@ class SectionsTest(unittest.TestCase):
         self.assertIn("What I do: Builds data tools", json.loads(check.call_args.args[0])["lines"][0]["text"])
         self.assertEqual(split_sentences("One thing. Two things! Teen cheezein?"), ["One thing.", "Two things!", "Teen cheezein?"])
 
+    def test_editing_one_sentence_keeps_the_proof_of_a_sentence_with_a_full_stop_inside(self) -> None:
+        self.write(
+            facts_from(("Builds data tools for small shops.", ["data tools"]), ("Is looking for a designer.", ["designer"])),
+            sections_of(("Work", [("Builds data tools, e.g. billing, for small shops.", ["f1"]), ("Is looking for a designer.", ["f2"])])),
+        )
+        work = list_card_lines(OWNER, "work")[0]
+
+        with patch("agent.guest.never.check_card_lines", flags()):
+            run(change_line(OWNER, work["id"], text="Builds data tools, e.g. billing, for small shops. Wants a designer who codes."))
+        changed = lines_with_proof(OWNER, list_card_lines(OWNER, "work"))[0]
+
+        self.assertEqual(
+            [(sentence["text"], sentence["own"], len(sentence["quotes"])) for sentence in changed["sentences"]],
+            [("Builds data tools, e.g. billing, for small shops.", False, 1), ("Wants a designer who codes.", True, 0)],
+        )
+
+    def test_writing_again_does_not_repeat_a_sentence_of_an_approved_section(self) -> None:
+        self.two_sections()
+        for line in list_card_lines(OWNER, "work"):
+            update_card_line(OWNER, line["id"], status="approved")
+
+        written = self.write(
+            facts_from(("Is looking for a designer.", ["designer"]), ("Plays badminton on weekends.", ["badminton"])),
+            sections_of(("Again", [("Is looking for a designer to work with.", ["f1"]), ("Plays badminton on weekends.", ["f2"]), ("Wants a designer.", ["f1"])])),
+        )
+
+        self.assertEqual((len(written.added), written.skipped), (1, 2))
+        self.assertEqual([line["text"] for line in list_card_lines(OWNER, "work") if line["status"] == "draft"], ["Wants a designer."])
+
+    def test_a_title_is_only_for_a_section(self) -> None:
+        own = add_card_line(OWNER, "work", "My own line.", source_kind="owner", status="approved")
+        self.two_sections()
+        section = next(line for line in list_card_lines(OWNER, "work") if line.get("detail"))
+
+        with patch("agent.guest.never.check_card_lines", flags()) as check:
+            with self.assertRaises(TitleNotAllowed):
+                run(change_line(OWNER, own["id"], title="Work"))
+            with self.assertRaises(ValueError):
+                run(change_line(OWNER, section["id"], title="   "))
+        # Refused before any model was asked, and nothing changed.
+        check.assert_not_called()
+        self.assertEqual(
+            sorted((line["text"], line.get("detail", {}).get("title")) for line in list_card_lines(OWNER, "work")),
+            [("Builds data tools for small shops. Is looking for a designer to work with.", "Work right now"), ("My own line.", None), ("Plays badminton on weekends.", "Outside work")],
+        )
+
+    def test_a_failure_while_saving_keeps_the_old_drafts(self) -> None:
+        add_card_line(OWNER, "work", "Old draft.", source_kind="note", source_id="n1", status="draft")
+
+        # Every new row gets the same id, so the second section cannot be saved.
+        with patch("storage.share.uuid4", return_value="one-id"), self.assertRaises(IntegrityError):
+            self.two_sections()
+
+        self.assertEqual([line["text"] for line in list_card_lines(OWNER, "work")], ["Old draft."])
+
     def test_deleting_a_message_takes_its_sentence_and_deleting_the_chat_takes_the_rest(self) -> None:
         self.two_sections()
         work = list_card_lines(OWNER, "work")[0]
@@ -893,6 +950,11 @@ class CardRoutesTest(unittest.TestCase):
         _link, token = create_share_link(self.user, "work", "test")
         page = self.client.get(f"/api/public/s/{token}").text
         self.assertFalse([word for word in ("quotes", "sentences", "data tools", "message_index") if word in page])
+        # A title is only for a section: a normal line refuses it and says why.
+        with patch("agent.guest.never.check_card_lines", flags()):
+            own = self.client.post("/api/me/card/lines", json={"context": "personal", "text": "Likes long walks."}).json()["line"]
+        titled = self.client.patch(f"/api/me/card/lines/{own['id']}", json={"title": "Me"})
+        self.assertEqual((titled.status_code, titled.json()["detail"]), (422, "Only a section has a title."))
 
     def test_the_owner_tells_omi_and_gets_drafts_on_both_cards(self) -> None:
         writer = writes(("Builds robots for farms.", ["work"]), ("Plays the tabla.", ["personal"]), ("Has asthma.", ["personal"]))

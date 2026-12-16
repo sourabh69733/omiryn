@@ -70,6 +70,23 @@ def add_card_line(
     for a section: {"title", "sentences": [{"text", "proof": [{"conversation_id",
     "message_index", "sent_at"}], "own"?}]}; `text` is then its sentences in one paragraph."""
     owner_id = _require_user_id(user_id, "share card line")
+    with ENGINE.begin() as connection:
+        row = _insert_line(connection, owner_id, context, text, source_kind=source_kind, source_id=source_id, status=status, detail=detail)
+    return _line(owner_id, row)
+
+
+def _insert_line(
+    connection: Any,
+    owner_id: str,
+    context: str,
+    text: str,
+    *,
+    source_kind: str,
+    source_id: str | None = None,
+    status: str = LINE_DRAFT,
+    detail: dict[str, Any] | None = None,
+) -> Any:
+    """Insert one card line on the caller's connection and return its row."""
     _check(context, SHARE_CONTEXTS, "context")
     _check(source_kind, LINE_SOURCES, "source kind")
     _check(status, (LINE_DRAFT, LINE_APPROVED), "status")
@@ -78,26 +95,22 @@ def add_card_line(
         raise ValueError("A card line needs text.")
     now = utc_now()
     line_id = str(uuid4())
-    with ENGINE.begin() as connection:
-        connection.execute(
-            share_card_lines.insert().values(
-                id=line_id,
-                user_id=owner_id,
-                context=context,
-                text=_protect_text(owner_id, clean),
-                source_kind=source_kind,
-                source_id=source_id,
-                detail=_protect_text(owner_id, json.dumps(detail, ensure_ascii=False)) if detail else None,
-                status=status,
-                created_at=now,
-                updated_at=now,
-                approved_at=now if status == LINE_APPROVED else None,
-            )
+    connection.execute(
+        share_card_lines.insert().values(
+            id=line_id,
+            user_id=owner_id,
+            context=context,
+            text=_protect_text(owner_id, clean),
+            source_kind=source_kind,
+            source_id=source_id,
+            detail=_protect_text(owner_id, json.dumps(detail, ensure_ascii=False)) if detail else None,
+            status=status,
+            created_at=now,
+            updated_at=now,
+            approved_at=now if status == LINE_APPROVED else None,
         )
-        row = connection.execute(
-            select(share_card_lines).where(share_card_lines.c.id == line_id)
-        ).mappings().first()
-    return _line(owner_id, row)
+    )
+    return connection.execute(select(share_card_lines).where(share_card_lines.c.id == line_id)).mappings().first()
 
 
 def list_card_lines(
@@ -155,15 +168,34 @@ def drop_omi_drafts(user_id: str, context: str) -> int:
     owner_id = _require_user_id(user_id, "share card line")
     _check(context, SHARE_CONTEXTS, "context")
     with ENGINE.begin() as connection:
-        result = connection.execute(
-            share_card_lines.delete().where(
-                share_card_lines.c.user_id == owner_id,
-                share_card_lines.c.context == context,
-                share_card_lines.c.source_kind.in_(OMI_DRAFT_SOURCES),
-                share_card_lines.c.status == LINE_DRAFT,
-            )
+        return _delete_omi_drafts(connection, owner_id, context)
+
+
+def _delete_omi_drafts(connection: Any, owner_id: str, context: str) -> int:
+    result = connection.execute(
+        share_card_lines.delete().where(
+            share_card_lines.c.user_id == owner_id,
+            share_card_lines.c.context == context,
+            share_card_lines.c.source_kind.in_(OMI_DRAFT_SOURCES),
+            share_card_lines.c.status == LINE_DRAFT,
         )
+    )
     return int(result.rowcount or 0)
+
+
+def replace_omi_drafts(user_id: str, context: str, sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Put new draft sections in place of what Omi drafted before (see drop_omi_drafts), as one
+    step: when a section cannot be saved, nothing changes and the old drafts stay. Each section
+    is {"text", "detail"} as add_card_line takes them. Returns the new lines."""
+    owner_id = _require_user_id(user_id, "share card line")
+    _check(context, SHARE_CONTEXTS, "context")
+    with ENGINE.begin() as connection:
+        _delete_omi_drafts(connection, owner_id, context)
+        rows = [
+            _insert_line(connection, owner_id, context, section["text"], source_kind=SECTION_SOURCE, status=LINE_DRAFT, detail=section["detail"])
+            for section in sections
+        ]
+    return [_line(owner_id, row) for row in rows]
 
 
 def drop_card_proof_from_conversation(
@@ -911,6 +943,7 @@ __all__ = [
     "drop_card_lines_from_notes",
     "drop_card_proof_from_conversation",
     "drop_omi_drafts",
+    "replace_omi_drafts",
     "OMI_DRAFT_SOURCES",
     "SECTION_SOURCE",
     "LINK_ACTIVE",

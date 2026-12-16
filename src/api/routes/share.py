@@ -30,6 +30,7 @@ from agent.guest.card import (
     write_sections,
     MAX_SECTION_CHARS,
     MAX_TITLE_CHARS,
+    TitleNotAllowed,
     tidy_card,
 )
 from agent.guest.never import NeverCheckFailed, refusal_text, topic_labels
@@ -263,6 +264,8 @@ async def change_line_route(line_id: str, payload: LineChange, user: CurrentUser
         raise HTTPException(status_code=422, detail=refusal_text(error.topics)) from error
     except NeverCheckFailed as error:
         raise _could_not_check(owner.id, error) from error
+    except TitleNotAllowed as error:
+        raise HTTPException(status_code=422, detail="Only a section has a title.") from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=f"Write something first. A line holds {MAX_LINE_CHARS} characters, a section {MAX_SECTION_CHARS}.") from error
     if line is None:
