@@ -19,6 +19,42 @@ Rule: <a one-line rule, or "none needed">
 
 ## Entries
 
+### Editing one sentence of a section took the proof off the others
+
+```text
+2026-12-16 | found in: review
+What broke: change_line (src/agent/guest/card.py) cut an edited section at every full stop, so an untouched sentence with a full stop inside ("e.g.", "B.Tech.") no longer matched and was saved as the owner's own words with no proof
+Fix: tests/test_share_card.py::SectionsTest::test_editing_one_sentence_keeps_the_proof_of_a_sentence_with_a_full_stop_inside
+Rule: to find what a person left unchanged, look for the old text whole; do not cut both sides by a rule and compare the pieces
+```
+
+### A repeat check compared a sentence with a whole paragraph
+
+```text
+2026-12-16 | found in: review
+What broke: write_sections (src/agent/guest/card.py) checked a new sentence against the text of known lines, but a section's text is its whole paragraph, so "Write again" could repeat a sentence the owner had approved
+Fix: tests/test_share_card.py::SectionsTest::test_writing_again_does_not_repeat_a_sentence_of_an_approved_section
+Rule: when a row starts holding several items, every check that compared rows must compare items
+```
+
+### Old drafts were deleted before the new ones were safely saved
+
+```text
+2026-12-16 | found in: review
+What broke: write_sections deleted Omi's old drafts and then added each new section in its own transaction, so a failed save left the owner with fewer drafts while the page said nothing had changed
+Fix: tests/test_share_card.py::SectionsTest::test_a_failure_while_saving_keeps_the_old_drafts (storage.replace_omi_drafts does it in one step)
+Rule: replace means delete and insert in one transaction
+```
+
+### Two small ones from the same review
+
+```text
+2026-12-16 | found in: review
+What broke: a title sent for a normal card line answered 200 and changed nothing; and when every sentence was left out for a private topic the page said no proof was found
+Fix: tests/test_share_card.py::SectionsTest::test_a_title_is_only_for_a_section; apps/web/src/ui/app/card.test.ts (draftNote with refused topics)
+Rule: a request that cannot do what it asks is refused with the reason; a note names the real cause
+```
+
 ### A must-arrive message let an exception through, so nothing was marked
 
 ```text
