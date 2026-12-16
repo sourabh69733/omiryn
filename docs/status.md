@@ -1,13 +1,13 @@
 # Status
 
-Updated: 2026-12-15
+Updated: 2026-12-16
 
 Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
 - Growth stage 1 fixes (crisis replies with India helplines, count people by `?ref=` tag, landing sells the chat): 3 commits on `claude/growth-stage1-fixes-101d0c` in its own worktree, not checked or merged yet.
-- [vision.md](vision.md) and [needs.md](needs.md) signed off by the owner on 2026-12-15; targets and rules for the 30-day test are in [growth/aim.md](growth/aim.md). Committed on `feature/ask-my-ai`, not pushed.
+- [vision.md](vision.md) and [needs.md](needs.md) signed off by the owner on 2026-12-15; targets and rules for the 30-day test are in [growth/aim.md](growth/aim.md). Committed on `feature/ask-my-ai`; that branch is now on GitHub.
 - Working branch is `feature/ask-my-ai` (118 commits ahead of `main`); the one gate passed on 2026-12-15.
 
 ## Next
