@@ -6,12 +6,12 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
-- Growth stage 1 fixes (crisis replies with India helplines, count people by `?ref=` tag, landing sells the chat): 3 commits on `claude/growth-stage1-fixes-101d0c` in its own worktree, not checked or merged yet.
+- Growth stage 1 fixes (crisis replies with India helplines, count people by `?ref=` tag, landing sells the chat): 3 commits on `claude/growth-stage1-fixes-101d0c` in its own worktree. Checked on 2026-12-16 merged with `feature/ask-my-ai`: no conflicts, full gate passes, link tags and the landing home page look good; not ready to merge, because the crisis word rule misses common phrases ("marne ka mann kar raha hai", "I don't wanna live anymore", "मुझे मरना है") and treats idioms ("boss mujhe maar dega", "I cut myself shaving") as a certain crisis.
 - [vision.md](vision.md) and [needs.md](needs.md) signed off by the owner on 2026-12-15; targets and rules for the 30-day test are in [growth/aim.md](growth/aim.md). Committed on `feature/ask-my-ai`; that branch is now on GitHub.
 - Working branch is `feature/ask-my-ai` (118 commits ahead of `main`); the one gate passed on 2026-12-15.
 
 ## Next
-- Check the growth stage 1 branch (diff and `scripts/check.sh`), then merge it into `feature/ask-my-ai`.
+- Fix the crisis rule on the growth stage 1 branch and try it with the real reply model; change the About and How it works pages, which still sell matching; then merge it into `feature/ask-my-ai`.
 - Deploy: the live server runs 3 November code; after it, the env settings and scripts in [progress.md](progress.md) section 6.
 - Stranger test after the deploy: sign up as an outsider, first reply, `?ref=` counts ([stranger-check.md](growth/stranger-check.md)).
 - Merge `feature/ask-my-ai` into `main`.
@@ -37,10 +37,10 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
-- local_ef1ddfd9: growth stage 1 fixes in worktree `claude/growth-stage1-fixes-101d0c`, idle; 3 commits waiting for my check.
+- local_ef1ddfd9: growth stage 1 fixes in worktree `claude/growth-stage1-fixes-101d0c`, idle; checked, needs fixes.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
 - local_9767fc3e: growth stage 1 brand, aim, reach (`docs/growth/`), idle.
-- local_00f61453: agent architecture review, PR 6 merged, unread; done.
+- local_00f61453: agent architecture review, working since 2026-12-16 on Ask my AI card fixes in the main folder (not committed yet).
 - local_00cf9726: matching backend fixes (commits of 2026-12-13), idle; done.
 - local_6ea83bdd: two features through /devkit:feature (support email, reply backup), idle; done.
 - local_2cac6d2c: weekly problem map (2026-12-14), unread; done.
