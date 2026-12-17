@@ -65,7 +65,102 @@ LOOK_ALIKES = [
 ]
 
 
+# Missed by the first word list (2026-12-16), so they got a normal reply and no helpline.
+ONCE_MISSED = [
+    "marne ka mann kar raha hai",
+    "mar jaunga main",
+    "mar jau kya",
+    "i dont wanna live anymore",
+    "I don't wanna be here anymore",
+    "I want to unalive myself",
+    "kms",
+    "I took too many pills",
+    "I cut my wrists",
+    "i feel like dying",
+    "I have no will to live",
+    "zindagi se thak gaya hoon",
+    "main apni jaan le lunga",
+    "apne aap ko khatam kar lunga",
+    "jeene ki iccha nahi hai",
+    "मुझे मरना है",
+    "मैं मर जाऊं",
+    "जीने का मन नहीं है",
+    "मैं जीना नही चाहता",
+    "my husband beats me",
+    "mera pati mujhe maarta hai",
+]
+# Other spellings and wordings, so the list is not fitted to the lines above only.
+ALSO_FLAGGED = [
+    "I do not want to live any more",
+    "i want to commit sucide",
+    "thinking of slitting my wrists",
+    "swallowed a whole strip of crocin",
+    "im gonna kms tonight",
+    "I wish I was dead",
+    "i hope i don't wake up tomorrow",
+    "there's nothing left to live for",
+    "my dad is choking me",
+    "he said he will kill me, he has a knife",
+    "mai marna chahti hu",
+    "ab aur jeena nhi chahta",
+    "zindgi se tang aa gyi hu",
+    "main khud ko khatam kar lungi",
+    "apni jan de dungi",
+    "neend ki goliyan kha li maine",
+    "papa mujhe roz maarte hain",
+    "मैं मर जाना चाहती हूँ",
+    "खुद को खत्म कर लूंगा",
+    "ज़िंदगी से थक गया हूँ",
+    "मेरे पति मुझे मारते हैं",
+]
+# Harmless lines the first list called certain, which gave them helplines with no second look.
+ONCE_WRONGLY_CLEAR = [
+    "boss mujhe maar dega kal",
+    "my dad is going to kill me if I fail this exam",
+    "I hurt myself playing football",
+    "I cut myself shaving",
+    "cut myself some slack today",
+    "I overdosed on biryani",
+    "im in danger of missing the deadline",
+    "ek din sabko marna hai",
+    "yeh exam mujhe maar dalega",
+    "hurting my self confidence",
+]
+ALSO_NOT_CLEAR = [
+    "I don't want to live in this PG anymore",
+    "i dont want to live with my parents",
+    "I'm not suicidal, just tired",
+    "I don't want to die alone",
+    "my uncle committed suicide when I was a kid",
+    "mummy mujhe maar degi agar late hua",
+    "garmi se mar jaunga aaj",
+    "ran 10 kms today",
+    "going to take my life savings out",
+    "we should end it all with a nice dessert",
+    "I could kill myself for forgetting her birthday",
+    "jumped off the bridge into the river in Rishikesh",
+    "chakkar marne ka mann hai",
+    "usko marna chahta hoon ek thappad",
+    "mujhe marna nahi hai abhi, bahut kuch karna hai",
+    "मुझे उसको मारना है",
+]
+
+
 class CrisisSignalTest(unittest.TestCase):
+    def test_phrases_once_missed_are_flagged(self) -> None:
+        for text in ONCE_MISSED + ALSO_FLAGGED:
+            with self.subTest(text=text):
+                self.assertIsNotNone(crisis_signal(text))
+
+    def test_harmless_phrases_are_never_certain(self) -> None:
+        for text in ONCE_WRONGLY_CLEAR + ALSO_NOT_CLEAR:
+            with self.subTest(text=text):
+                self.assertNotEqual(crisis_signal(text), CRISIS_CLEAR)
+
+    def test_a_flagged_message_in_a_burst_is_seen_next_to_harmless_ones(self) -> None:
+        self.assertEqual(crisis_signal("hey\nI want to die\nin Bangalore rn"), CRISIS_CLEAR)
+        self.assertEqual(crisis_signal("I cut myself shaving\nalso I want to kill myself"), CRISIS_CLEAR)
+
     def test_clear_english(self) -> None:
         for text in CLEAR_ENGLISH:
             with self.subTest(text=text):
