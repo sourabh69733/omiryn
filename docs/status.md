@@ -6,7 +6,7 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
-- Crisis reply fix and the About and How it works pages: worker local_41fd9f43 is on it, in its own new worktree.
+- Crisis reply fix and the About and How it works pages: worker local_41fd9f43 is on it, in its own new worktree. You approved a small real-model try on 2026-12-17 (the app loads the main `.env`, made-up messages, under about $1).
 - Growth stage 1 fixes (crisis replies with India helplines, count people by `?ref=` tag, landing sells the chat): 3 commits on `claude/growth-stage1-fixes-101d0c` in its own worktree. Checked on 2026-12-16 merged with `feature/ask-my-ai`: no conflicts, full gate passes, link tags and the landing home page look good; not ready to merge, because the crisis word rule misses common phrases ("marne ka mann kar raha hai", "I don't wanna live anymore", "मुझे मरना है") and treats idioms ("boss mujhe maar dega", "I cut myself shaving") as a certain crisis.
 - [vision.md](vision.md) and [needs.md](needs.md) signed off by the owner on 2026-12-15; targets and rules for the 30-day test are in [growth/aim.md](growth/aim.md). Committed on `feature/ask-my-ai`; that branch is now on GitHub.
 - Working branch is `feature/ask-my-ai` (124 commits ahead of `main`); the one gate passed on 2026-12-15.
@@ -27,7 +27,7 @@ its own doc, linked from the item.
 - Android app on `mobile/android` (own worktree): not merged or pushed; iOS parked.
 
 ## Need you
-- Crisis reply fix: may the app load the main folder's `.env` for a small try with the real reply model (under about $1)? Also, may the two unfinished edits in the old growth worktree be undone?
+- Crisis reply fix: may the two unfinished edits in the old growth worktree be undone once the new work is in? Not urgent.
 - Go-ahead to deploy, and which GCP project (old `omiryn` is live; new `omiryn-513607` needs the payment you declined).
 - Ask my AI: privacy wording, lawyer review, and a try on your phone inside Instagram and WhatsApp.
 - 30-day test: which [stranger check](growth/stranger-check.md) blockers must be fixed before it starts, and what to do if 8 or more return but fewer than 5 say "very disappointed" (the rules don't cover it).
