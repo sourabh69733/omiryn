@@ -57,7 +57,7 @@ How the agent's background work and models behave on Cloud Run. Details: [progre
 | Rate limits and AI quotas | Done | Durable per-user quotas and burst protection. |
 | Report and block | Missing | Required on every match card and user-to-user chat. |
 | Message moderation | Missing | Abuse, sexual content, scams and contact-sharing pressure in user-to-user chat. |
-| Crisis replies | Done | 2026-12-13: a rule plus the model in every chat turn, before memory, persona and quotas; Tele-MANAS 14416 / 1-800-891-4416 and 112 added by code; English, Hinglish, Hindi; tests in `tests/test_crisis_replies.py`. Open: crisis said in words the rule does not know, no alert to the owner, proactive messages do not check a recent crisis, not yet tried with the real model. See [the spec](crisis-replies.md). |
+| Crisis replies | Built, not yet tried on the real models | 2026-12-13: Tele-MANAS 14416 / 1-800-891-4416 and 112 added by code, before memory, persona and quotas; English, Hinglish, Hindi. 2026-12-17: the word rule knows more phrases and no longer calls idioms certain; a small model reads every other message, so a crisis said in other words is seen; the quota asks it before refusing. Tests in `tests/test_crisis_replies.py`. Open: run `scripts/evals/run_crisis_evals.py`, no alert to the owner, proactive messages do not check a recent crisis. See [the spec](crisis-replies.md). |
 | Fake and duplicate accounts | Missing | One account per person, basic checks before matching. |
 | Safety alerts | Missing | Alerts for repeated reports and throttling (also in the security checklist). |
 

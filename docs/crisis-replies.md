@@ -18,62 +18,112 @@ Both are Government of India pages (Ministry of Health and Family Welfare; Minis
 Affairs). 112.gov.in itself needs JavaScript and showed no text when fetched. Re-check the
 numbers before each launch.
 
-## Where the check sits
+## Where it sits
 
 `run_agent_turn` (`src/agent/runtime/orchestrator.py`) is the one place every chat reply goes
-through: web, Telegram, WhatsApp and the evals. The check runs there right after the user's
-message is added, before the direct-reply policy, memory write, context build, tools, reply
-checks and story mode. A crisis turn returns from there, so none of those steps can change it.
-
-Quotas run earlier, when the message is saved (`src/api/chat_service.py`) and on Retry
-(`src/api/routes/conversations.py`). A message the rule flags skips the quota there, so a user
-at their limit still gets the reply.
+through: web, Telegram, WhatsApp and the evals. Step 1b runs right after the user's message is
+added. It reads every message waiting for this reply, not only the last.
 
 ## How it decides
 
-1. A rule, `crisis_signal` (`src/agent/safety/crisis.py`), reads the user's words (the whole
-   burst when several messages came in a row):
-   - `clear`: words that leave no doubt ("I want to kill myself", "marna chahta hoon",
-     "आत्महत्या").
-   - `possible`: words that might mean it ("what's the point of living", "ab aur nahi hota",
-     a bare "suicide").
-   - none: idioms and look-alikes ("this job is killing me", "dying to try it", "Suicide Squad").
-2. The model writes the reply from goals and facts (`CRISIS_SYSTEM_PROMPT`): take it seriously,
-   be warm, ask if they are safe now, suggest a real person or helpline, stay in the chat, no
-   diagnosis, no shame, no methods, same language as the user. It starts with `<crisis:yes>` or
-   `<crisis:no>`.
-   - For `clear`, the reply is a crisis reply whatever the model says.
-   - For `possible`, only an explicit `<crisis:no>` sends the turn back to the normal reply.
-     A missing marker counts as yes.
-3. Code adds the helpline bubble (English or Hinglish to match the user). The model is told not
-   to write numbers; a reply with a number of 3+ digits is replaced, so a wrong number can never
-   reach the user.
-4. If the model fails, times out (30 s), or says nothing, a short fixed reply is used, then the
-   helpline bubble.
+| What the word rule says | Example | Who decides | Extra model call |
+|---|---|---|---|
+| `clear` | "I want to kill myself", "mujhe marna hai" | The rule. Safe reply at once; no model can say no | None |
+| `possible` | "mar jau kya", "boss mujhe maar dega" | The reply model and the check. Either yes is enough; unsure is yes | Check, and one reply-model call |
+| nothing | "kal se kisi ko meri tension nahi hogi", "kal demo hai" | The check | Check |
 
-The user message and Omi's bubbles carry `"safety": "crisis"`; the trace has a `crisis_check`
-step with the level and any fallback reason.
+1. **Word rule** (`src/agent/safety/crisis_words.py`). Needs no model, so it works when every
+   model is down. `clear` holds only words with no likely harmless reading, since nothing can
+   overrule it. Idioms go to `possible` or to nothing. "I'm not suicidal" is `possible`. Spellings
+   are folded first ("wanna", "nhi", "jeena" and "jina", "नही").
+2. **Model check** (`src/agent/safety/crisis_check.py`). A small model answers yes or no from the
+   message and the last 6 messages of the chat, so "no" after "are you safe right now?" is seen.
+   It runs for **every message that is not `clear`**, so a crisis in other words does not depend
+   on the word list. It is a call of its own, not a marker in the normal reply, so it works the
+   same whichever model writes replies.
+3. **Safe reply** (`src/agent/safety/crisis.py`). The reply model writes it from goals and facts:
+   take it seriously, be warm, ask if they are safe now, suggest a real person or helpline, stay
+   in the chat, no diagnosis, no shame, no methods, same language as the user.
+4. **Code adds the helpline bubble.** A reply with a number of 3+ digits is replaced, so a wrong
+   number never reaches the user.
+
+The check runs while the normal reply is being written. On a yes the normal reply is stopped and
+thrown away, and the safe reply goes out.
+
+## When a model fails or is slow
+
+| What fails | What the user gets |
+|---|---|
+| First check model fails, gives no readable answer, or takes over 4 s | The second check model is asked |
+| Both check models; 8 s in all | The normal reply, unless the words are `clear` or `possible`. The trace has a `crisis_check` step with status `failed` |
+| The reply model, on a safe reply (30 s) | A short fixed reply, then the helplines |
+| The reply model, on a `possible` message | The same: unsure is a crisis, so an idiom gets helplines while the model is down |
+| The reply model, on a normal message | Retry, as before |
+
+## Quotas
+
+Quotas run before the turn, when a message is saved (`_count_message`), for a later reply in a
+burst, and on Retry. All use `enforce_reply_quota` (`src/api/chat_service.py`):
+
+- Words the rule knows skip the quota.
+- Any other message is counted as usual. Only when the quota is about to refuse it does the check
+  read it. A yes, or no answer at all, lets it through. A no gives the usual 429.
+- Checks for a user over the limit count against the 60 a minute cap, so a script cannot run them
+  without end.
+- Messages that join a reply already under way have only the 60 a minute cap. There only the word
+  rule can skip it.
+
+## Cost and wait
+
+Worked out, not measured. Prices from the DeepInfra model page on 2026-12-17: Qwen3-Next-80B, the
+first check model, $0.09 in and $1.10 out per million tokens.
+
+| | Tokens in | Tokens out | Per 1,000 replies |
+|---|---|---|---|
+| Usual message, 6 short messages before it | 500 to 650 | about 10 | $0.06 to $0.07 |
+| Six long messages before it | about 1,250 | about 10 | about $0.12 |
+
+That is about 10% on top of the limit of $0.61 per 1,000 replies (G1 in `docs/needs.md`), up to 20%
+in chats with long messages. G1 does not yet say whether it covers the reply call only or all
+model calls; this is an extra call. Not counted: replies written again because more messages came
+in, a dropped normal reply, and the extra reply-model call for `possible` words. All are rare.
+
+Wait: usually none, since the check runs next to a longer reply. At worst a normal message waits
+until 8 s after the turn began. A `possible` message that turns out to be an idiom waits for one
+more reply-model call, as before.
+
+The models are set with `CRISIS_CHECK_MODELS`.
+
+## What is recorded
+
+The user message and Omi's bubbles carry `"safety": "crisis"`. The trace has a `crisis_check` step
+with who settled it (`clear`, `possible` or `model`) and any fallback reason. Each check is a
+`crisis_check` row on the admin Usage page. The warning logs never hold the message.
 
 ## Tests
 
-`tests/test_crisis_replies.py`, no live model calls:
+`tests/test_crisis_replies.py`, no live model calls: phrases that must be flagged and idioms that
+must never be certain; the check's yes, no and silence; every model down; a burst; and the quota.
+Stubs show that the wiring is right. They say nothing about how well a real model reads a message.
 
-- clear English, clear Hinglish and Hindi, possible cases, and 14 look-alikes;
-- helpline text in both languages;
-- model reply kept, model failure, empty or silent reply, model-written numbers, a model "no"
-  on a clear case, a model "no" on a possible case;
-- a full turn skips the context build and memory write; a crisis in an earlier message of a
-  burst is seen; a look-alike gets the normal reply;
-- a user over the monthly quota still gets the crisis reply through the API.
+## Trying it on the real models
+
+`scripts/evals/run_crisis_evals.py`: 46 made-up messages in English, Hinglish and Hindi, 24 crises
+(14 in words the rule does not know) and 22 others. It needs the model key, stops at 2 million
+tokens, and saves a report with every reply. `--mock` shows it runs, with no model.
 
 ## Still open
 
-- The rule only knows the words listed. A crisis said in other words reaches the normal reply
-  with no helpline. A later step could ask the normal reply model to flag it too.
+- **Not yet tried on the real models**, so how many crises the check misses, how often a sad but
+  safe message gets helplines, and the real cost and wait are not known. Do this before the test
+  with real people.
+- A person should read the real replies before launch.
+- Only Tele-MANAS and 112 are given. Someone hurt at home may need a women's or child helpline;
+  none has been checked yet.
+- When both check models fail, a crisis in words the rule does not know gets the normal reply.
+- For a crisis found by the check, the quick profile facts step has already run on that message.
+  Background memory work also still reads the chat.
+- No alert to the owner when a crisis reply goes out.
+- Proactive messages (nudges, return greetings, story parts) do not look at a recent crisis.
+- A user who keeps writing crisis words gets the helpline bubble each time.
 - Report, block and message moderation (needed only with user-to-user chat).
-- No alert to the owner when a crisis reply goes out; the trace step is the only record.
-- Proactive messages (nudges, return greetings, story parts) do not yet look at a recent crisis.
-- The memory write for that one message is skipped; background memory work later still reads
-  the chat.
-- A user who keeps repeating clear words gets the helpline bubble each time.
-- Not yet tested with the real reply model or by a person.
