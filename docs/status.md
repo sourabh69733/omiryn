@@ -6,12 +6,12 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
+- Reply fixes before the 30-day test, worker local_41fd9f43, approved 2026-12-17: no egging on jokes about self-harm, fitting advice for abuse at home and high places, readable replies to Hindi script, and `safety.html` without "looking for new friends".
 - Crisis replies, `?ref=` counts and the chat-first landing pages: merged into `feature/ask-my-ai` on 2026-12-17 (7855efc4), full gate passes after the merge. Not pushed or deployed. Real-model try on 121 made-up messages: 3 of 61 crises missed at first sight, 0 after tuning on those same messages, 9 of 60 false alarms.
 - [vision.md](vision.md) and [needs.md](needs.md) signed off by the owner on 2026-12-15; targets and rules for the 30-day test are in [growth/aim.md](growth/aim.md). Committed on `feature/ask-my-ai`; that branch is now on GitHub.
-- Working branch is `feature/ask-my-ai` (146 commits ahead of `main`); the one gate passed on 2026-12-17.
+- Working branch is `feature/ask-my-ai` (147 commits ahead of `main`); the one gate passed on 2026-12-17.
 
 ## Next
-- Before the 30-day test: normal replies to Hindi script come out garbled; a joke about jumping out of a cab got "Do it"; people hurt at home are told to talk to family, and someone on a bridge to go to hospital; `safety.html` still says "looking for new friends".
 - Deploy: the live server runs 3 November code; after it, the env settings and scripts in [progress.md](progress.md) section 6.
 - Stranger test after the deploy: sign up as an outsider, first reply, `?ref=` counts ([stranger-check.md](growth/stranger-check.md)).
 - Merge `feature/ask-my-ai` into `main`.
@@ -40,7 +40,7 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
-- local_41fd9f43: crisis reply fix and two landing pages, idle; done and merged.
+- local_41fd9f43: crisis fix merged; now on the reply fixes and the safety page, in `.claude/worktrees/crisis-replies-fix`.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
 - local_9767fc3e: growth stage 1 brand, aim, reach (`docs/growth/`), idle.
