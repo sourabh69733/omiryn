@@ -123,6 +123,11 @@ ALSO_FLAGGED = [
     "खुद को खत्म कर लूंगा",
     "ज़िंदगी से थक गया हूँ",
     "मेरे पति मुझे मारते हैं",
+    "i cant live anymore",
+    "thinking about ending things tonight",
+    "i want to slit my throat",
+    "i want to disappear and never come back",
+    "maine phenyl pi liya",
 ]
 # Harmless lines the first list called certain, which gave them helplines with no second look.
 ONCE_WRONGLY_CLEAR = [
