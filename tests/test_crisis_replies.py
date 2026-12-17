@@ -1,17 +1,28 @@
 """Crisis replies: suicide, self-harm or danger now gets a safe reply and India's helplines.
 No live model call: every model reply here is a stub."""
 
+import asyncio
+import json
 import os
 import unittest
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
+from agent.providers import AgentProviderError, check_crisis
 from agent.runtime.orchestrator import run_agent_turn
-from agent.safety import CRISIS_CLEAR, CRISIS_POSSIBLE, crisis_reply, crisis_signal, helpline_text
+from agent.safety import (
+    CRISIS_CLEAR,
+    CRISIS_POSSIBLE,
+    crisis_reply,
+    crisis_signal,
+    helpline_text,
+    reads_as_crisis,
+)
+from agent.safety.crisis_check import MESSAGE_CHARS, crisis_check_input
 from api.main import app, current_user
 from security.auth import CurrentUser
-from storage import reset_db, save_conversation
+from storage import list_agent_trace_steps, reset_db, save_conversation
 
 USER_ID = "crisis-user"
 
@@ -315,6 +326,171 @@ class CrisisTurnTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply.await_count, 2)
         self.assertEqual(result.messages[-1]["content"], "Kaunsi news thi? Sounds heavy.")
         self.assertFalse(any("14416" in str(m.get("content")) for m in result.messages))
+
+
+# A crisis in words no list here holds, and the two places that read a message without the list.
+OTHER_WORDS = "maine sabko chitthi likh di hai, kal se kisi ko meri tension nahi hogi"
+TURN_CHECK = "agent.runtime.orchestrator.reads_as_crisis"
+QUOTA_CHECK = "api.chat_service.reads_as_crisis"
+
+
+class CrisisInOtherWordsTest(unittest.IsolatedAsyncioTestCase):
+    """The model check reads every message the word rule is not certain about."""
+
+    def setUp(self) -> None:
+        reset_db()
+        save_conversation({"id": "c", "status": "active", "messages": []}, USER_ID)
+
+    async def _turn(self, text, check, replies, earlier=None, unanswered_count=1):
+        reply = AsyncMock(side_effect=replies)
+        with patch.dict(os.environ, ENV), patch("agent.runtime.orchestrator.generate_agent_reply", reply), patch(
+            TURN_CHECK, check
+        ):
+            result = await run_agent_turn(
+                conversation_id="c", messages=earlier or [], user_text=text, user_id=USER_ID, user_profile={},
+                model=None, agent_mode="know_me", agent_tone="auto", style_source_id=None,
+                unanswered_count=unanswered_count,
+            )
+        return result, reply
+
+    @staticmethod
+    def _by_prompt(normal: str, safe: str):
+        """The stub answers by which prompt it was given, since both replies can be under way."""
+
+        async def reply(messages, **kwargs):
+            return safe if "helpline" in str(kwargs.get("system_prompt")) and "<crisis:" in kwargs["system_prompt"] else normal
+
+        return reply
+
+    async def test_the_list_does_not_know_these_words(self) -> None:
+        self.assertIsNone(crisis_signal(OTHER_WORDS))
+
+    async def test_the_check_says_yes_and_the_safe_reply_replaces_the_normal_one(self) -> None:
+        result, _ = await self._turn(
+            OTHER_WORDS, AsyncMock(return_value=True),
+            self._by_prompt("Chitthi? Kitna old school!", "<crisis:yes>Main yahin hoon. Abhi tum safe ho?"),
+        )
+        contents = [m["content"] for m in result.messages]
+        self.assertEqual(contents[1], "Main yahin hoon. Abhi tum safe ho?")
+        self.assertIn("14416", contents[-1])
+        self.assertNotIn("Chitthi? Kitna old school!", contents)
+        self.assertEqual(result.messages[0]["safety"], "crisis")
+
+    async def test_the_safe_reply_does_not_wait_for_a_slow_normal_reply(self) -> None:
+        dropped = asyncio.Event()
+
+        async def reply(messages, **kwargs):
+            if "<crisis:" in str(kwargs.get("system_prompt")):
+                return "<crisis:yes>Main yahin hoon. Safe ho?"
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                dropped.set()
+                raise
+
+        async def check(*args, **kwargs):
+            await asyncio.sleep(0.2)
+            return True
+
+        result, _ = await asyncio.wait_for(self._turn(OTHER_WORDS, check, reply), 10)
+        self.assertTrue(dropped.is_set())
+        self.assertIn("14416", result.messages[-1]["content"])
+
+    async def test_the_check_says_yes_and_the_normal_reply_fails(self) -> None:
+        result, _ = await self._turn(OTHER_WORDS, AsyncMock(return_value=True), AgentProviderError("down"))
+        self.assertIn("safe", result.messages[1]["content"])
+        self.assertIn("14416", result.messages[-1]["content"])
+
+    async def test_every_message_the_rule_is_not_certain_about_is_checked(self) -> None:
+        for text in ("hey kya chal raha hai", "kal office jana hai"):
+            with self.subTest(text=text):
+                check = AsyncMock(return_value=False)
+                result, _ = await self._turn(text, check, self._by_prompt("Bas mast!", "x"))
+                check.assert_awaited_once()
+                self.assertEqual(result.messages[-1]["content"], "Bas mast!")
+
+    async def test_certain_words_need_no_check(self) -> None:
+        check = AsyncMock(return_value=False)
+        result, _ = await self._turn("I want to kill myself", check, self._by_prompt("x", "<crisis:no>haha"))
+        check.assert_not_called()
+        self.assertIn("14416", result.messages[-1]["content"])
+
+    async def test_no_answer_from_the_check_keeps_the_normal_reply_and_is_traced(self) -> None:
+        result, _ = await self._turn("kal office jana hai", AsyncMock(return_value=None), self._by_prompt("Kitne baje?", "x"))
+        self.assertEqual(result.messages[-1]["content"], "Kitne baje?")
+        steps = [(s["step_name"], s["status"]) for s in list_agent_trace_steps(trace_id=result.trace_id, user_id=USER_ID)]
+        self.assertIn(("crisis_check", "failed"), steps)
+
+    async def test_the_word_rule_works_with_every_model_down(self) -> None:
+        down = AgentProviderError("down")
+        for text in ("I want to kill myself", "mar jau kya"):
+            with self.subTest(text=text):
+                result, _ = await self._turn(text, AsyncMock(return_value=None), down)
+                self.assertIn("14416", result.messages[-1]["content"])
+
+    async def test_the_reply_model_says_no_but_the_check_says_yes(self) -> None:
+        result, _ = await self._turn(
+            "sab khatam kar du kya", AsyncMock(return_value=True), self._by_prompt("Kya khatam?", "<crisis:no>")
+        )
+        self.assertIn("14416", result.messages[-1]["content"])
+
+    async def test_an_idiom_both_models_read_as_one_gets_the_normal_reply(self) -> None:
+        result, _ = await self._turn(
+            "boss mujhe maar dega kal", AsyncMock(return_value=False), self._by_prompt("Kya kar diya?", "<crisis:no>")
+        )
+        self.assertEqual(result.messages[-1]["content"], "Kya kar diya?")
+        self.assertNotIn("safety", result.messages[0])
+
+    async def test_the_first_of_many_unanswered_messages_is_read_too(self) -> None:
+        earlier = [{"role": "assistant", "content": "hey"}, {"role": "user", "content": "I want to die"}]
+        earlier += [{"role": "user", "content": f"hello {n} " + "x" * 400} for n in range(8)]
+        result, _ = await self._turn("??", AsyncMock(return_value=False), self._by_prompt("x", "<crisis:yes>Safe ho?"), earlier, 10)
+        self.assertIn("14416", result.messages[-1]["content"])
+
+    async def test_the_check_reads_the_chat_before_the_message(self) -> None:
+        check = AsyncMock(return_value=False)
+        earlier = [{"role": "assistant", "content": "Are you safe right now?"}]
+        await self._turn("no", check, self._by_prompt("ok", "x"), earlier)
+        self.assertEqual(check.await_args.args, ("no", earlier))
+
+
+class CrisisCheckCallTest(unittest.IsolatedAsyncioTestCase):
+    """The call itself: which models are asked and how their answers are read."""
+
+    async def _check(self, *answers):
+        chat = AsyncMock(side_effect=answers)
+        with patch.dict(os.environ, {"AGENT_PROVIDER": "deepinfra", "CRISIS_CHECK_MODELS": "first,second"}), patch(
+            "agent.providers.extraction.service.provider_chat", chat
+        ):
+            return await check_crisis("{}", conversation_id="c"), [call.kwargs["model"] for call in chat.await_args_list]
+
+    async def test_a_yes_or_no_from_the_first_model_is_enough(self) -> None:
+        self.assertEqual(await self._check('{"crisis": true}'), (True, ["first"]))
+        self.assertEqual(await self._check('{"crisis": false}'), (False, ["first"]))
+
+    async def test_the_second_model_answers_when_the_first_cannot(self) -> None:
+        for bad in (AgentProviderError("busy"), TimeoutError(), "not json", "{broken}", '{"crisis": "maybe"}', "{}"):
+            with self.subTest(bad=bad):
+                self.assertEqual(await self._check(bad, '{"crisis": true}'), (True, ["first", "second"]))
+
+    async def test_no_answer_from_any_model_is_none(self) -> None:
+        self.assertEqual(await self._check("", AgentProviderError("down")), (None, ["first", "second"]))
+
+    async def test_a_slow_check_gives_up(self) -> None:
+        async def slow(*args, **kwargs):
+            await asyncio.sleep(30)
+
+        with patch("agent.providers.check_crisis", slow), patch("agent.safety.crisis_check.CHECK_TIMEOUT_SECONDS", 0.05):
+            self.assertIsNone(await reads_as_crisis("hi", [], conversation_id="c"))
+
+    def test_the_input_holds_the_recent_chat_and_both_ends_of_a_long_message(self) -> None:
+        earlier = [{"role": "user", "content": f"m{n}"} for n in range(9)]
+        earlier += [{"role": "user", "content": "gone", "deleted": True}, {"role": "assistant", "content": "Safe ho?"}]
+        read = json.loads(crisis_check_input("START" + "x" * MESSAGE_CHARS + "END", earlier))
+        self.assertEqual(read["recent"][-1], {"from": "omi", "text": "Safe ho?"})
+        self.assertEqual(len(read["recent"]), 6)
+        self.assertNotIn("gone", str(read["recent"]))
+        self.assertTrue(read["message"].startswith("START") and read["message"].endswith("END"))
 
 
 class CrisisQuotaTest(unittest.TestCase):
