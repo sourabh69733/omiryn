@@ -156,7 +156,7 @@ class PromptV4Test(unittest.TestCase):
         self.assertIn("one, then bring an opinion or turn to them.", package.system_prompt)
         self.assertIn("<no_reply> as your whole reply", package.system_prompt)
         # The goal's last line survives the block's limit.
-        self.assertIn("conversation could produce.\n</goal>", package.system_prompt)
+        self.assertIn("can still be funny about what got them there.\n</goal>", package.system_prompt)
 
 
 class TurnFactsTest(unittest.TestCase):

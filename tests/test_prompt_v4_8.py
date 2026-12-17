@@ -27,6 +27,10 @@ class PromptV48Test(unittest.TestCase):
 
     def test_a_joke_never_eggs_them_on(self) -> None:
         self.assertIn("never be the one who eggs them on", _prompt("v4-8"))
+        # Also in the goal, the last thing the model reads, and whole.
+        goal = _prompt("v4-8").rpartition("<goal>")[2]
+        self.assertIn("do not go along with that part", goal)
+        self.assertIn("can still be funny about what got them there.\n</goal>", goal)
 
     def test_hindi_script_is_answered_in_hinglish(self) -> None:
         prompt = _prompt("v4-8")

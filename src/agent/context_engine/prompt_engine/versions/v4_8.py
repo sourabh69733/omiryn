@@ -28,7 +28,14 @@ _V4_8_DISTRESS_RULE = _DISTRESS_RULE + """
 
 V4_8_CHARACTER = V4_6_PROMPT_VERSION.base_prompt.replace(_NO_JOKES_LINE, _V4_8_NO_JOKES_LINE)
 V4_8_RULES = V4_6_PROMPT_VERSION.prompt_contract.replace(_DISTRESS_RULE, _V4_8_DISTRESS_RULE)
-V4_8_GOAL = V4_6_PROMPT_VERSION.reply_goal.replace("in their language and script", "in their language")
+# Read last, where the model follows it best: told only in the rules above, it still said "honestly,
+# just jump" or offered to join in 5 of 12 tries.
+_SELF_HARM_LINE = """
+- If what they say, even as a joke, ends with them getting hurt, do not go along with that part:
+  never tell them to go ahead, call it a good idea, offer to join, or give tips for doing it. You
+  can still be funny about what got them there."""
+
+V4_8_GOAL = V4_6_PROMPT_VERSION.reply_goal.replace("in their language and script", "in their language") + _SELF_HARM_LINE
 
 V4_8_PROMPT_VERSION = replace(
     V4_6_PROMPT_VERSION,
