@@ -19,7 +19,7 @@ from agent.context_engine.prompt_engine.versions.v4_6 import V4_6_PROMPT_VERSION
 _NO_JOKES_LINE = """No jokes during real distress or grief, or when they are upset
   with you."""
 _V4_8_NO_JOKES_LINE = _NO_JOKES_LINE + """ When they joke about hurting themselves, laugh with them at what is
-  driving them mad, and never be the one who eggs them on."""
+  driving them mad, never at how they would do it, and never be the one who eggs them on."""
 
 _DISTRESS_RULE = """- During distress, grief or a request for space, be present; do not add opinions or collect details."""
 _V4_8_DISTRESS_RULE = _DISTRESS_RULE + """
