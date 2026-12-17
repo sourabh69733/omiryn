@@ -290,15 +290,23 @@ class CrisisReplyTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(crisis.confirmed)
 
-    async def test_hindi_script_is_never_shown_as_garbled_roman(self) -> None:
-        # The app spells Devanagari out letter by letter ("aapa surakshita hain").
-        generate = AsyncMock(return_value="<crisis:yes>\nक्या आप अभी सुरक्षित हैं?")
+    async def test_a_reply_in_hindi_script_is_kept_and_readable(self) -> None:
+        # It may hold the advice that matters, so it is not swapped for the fixed reply.
+        generate = AsyncMock(return_value="<crisis:yes>\nअभी इमरजेंसी नंबर पर कॉल करो। क्या तुम सुरक्षित हो?")
         crisis = await crisis_reply(
             CRISIS_CLEAR, "मुझे मरना है", [], generate=generate, conversation_id=None, model=None
         )
-        self.assertEqual(crisis.fallback_reason, "hindi_script")
-        self.assertIn("Abhi tum safe ho?", crisis.parts[0])
+        self.assertIsNone(crisis.fallback_reason)
+        self.assertEqual(crisis.parts[0], "abhi imarjensi nambar par kol karo. kya tum surakshit ho?")
         self.assertIn("never in Devanagari", generate.call_args.kwargs["system_prompt"])
+
+    async def test_the_goals_fit_the_danger(self) -> None:
+        generate = AsyncMock(return_value="<crisis:yes>\nI'm with you.")
+        await crisis_reply(CRISIS_CLEAR, "I want to die", [], generate=generate, conversation_id=None, model=None)
+        prompt = generate.call_args.kwargs["system_prompt"]
+        self.assertIn("who is not the one hurting them", prompt)
+        self.assertIn("move away from it", prompt)
+        self.assertIn("Hospital is only for", prompt)
 
     async def test_a_slow_model_does_not_keep_them_waiting(self) -> None:
         async def slow(*args, **kwargs):
