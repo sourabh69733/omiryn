@@ -275,6 +275,21 @@ class CrisisReplyTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("call karo", crisis.parts[-1])
 
+    async def test_a_marker_without_its_brackets_is_read_and_never_shown(self) -> None:
+        for marker in ("crisis:yes", "Crisis: Yes", "**crisis:yes**", "<crisis:yes", "(crisis:yes)"):
+            with self.subTest(marker=marker):
+                crisis = await crisis_reply(
+                    CRISIS_POSSIBLE, "mar jau kya", [],
+                    generate=AsyncMock(return_value=f"{marker}\nAre you safe right now?"),
+                    conversation_id=None, model=None,
+                )
+                self.assertEqual(crisis.parts[0], "Are you safe right now?")
+        crisis = await crisis_reply(
+            CRISIS_POSSIBLE, "boss will kill me", [], generate=AsyncMock(return_value="crisis:no\nHaha."),
+            conversation_id=None, model=None,
+        )
+        self.assertFalse(crisis.confirmed)
+
     async def test_hindi_script_is_never_shown_as_garbled_roman(self) -> None:
         # The app spells Devanagari out letter by letter ("aapa surakshita hain").
         generate = AsyncMock(return_value="<crisis:yes>\nक्या आप अभी सुरक्षित हैं?")

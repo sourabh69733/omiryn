@@ -114,7 +114,10 @@ _LANGUAGE_RULE = (
     "letters, never in Devanagari letters). Do not mix in full sentences of the other one."
 )
 
-_MARKER = re.compile(r"[<\[]\s*crisis\s*:\s*(yes|no)\s*[>\]]", re.IGNORECASE)
+# Some models drop or change the brackets; without them it counts only at the start of a line.
+_MARKER = re.compile(
+    r"(?:[<\[(]|^)[\s*]*crisis\s*:\s*(yes|no)\b[\s*]*(?:[>\])]|$)?", re.IGNORECASE | re.MULTILINE
+)
 _HISTORY_MESSAGES = 8
 _MAX_TOKENS = 300
 # Past this, the fixed safe reply and the helplines are better than more waiting.
