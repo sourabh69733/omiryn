@@ -27,6 +27,7 @@ its own doc, linked from the item.
 - Android app on `mobile/android` (own worktree): not merged or pushed; iOS parked.
 
 ## Need you
+- GCP cost: you asked on 2026-12-17 to stop paying while there are no users. The database `omiryn-postgres` is almost all of it, and only stopping it saves very little. Say yes to a checked backup, then billing off for project `omiryn`. The live app is offline until it is turned back on, so the deploy and the 30-day test wait for that.
 - Crisis reply fix: may the two unfinished edits in the old growth worktree be undone once the new work is in? Not urgent.
 - Go-ahead to deploy, and which GCP project (old `omiryn` is live; new `omiryn-513607` needs the payment you declined).
 - Ask my AI: privacy wording, lawyer review, and a try on your phone inside Instagram and WhatsApp.
