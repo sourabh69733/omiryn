@@ -532,6 +532,43 @@ class CrisisQuotaTest(unittest.TestCase):
         self.assertIn("I'm here with you. Are you safe right now?", contents)
         self.assertTrue(any("14416" in str(c) for c in contents))
 
+    def _over_the_limit(self, text: str, check: AsyncMock):
+        """The status of `text` sent after the monthly limit is used up."""
+        conversation = self.client.post("/api/agent/conversations").json()
+        url = f"/api/agent/conversations/{conversation['id']}/messages"
+
+        async def reply(messages, **kwargs):
+            return "<crisis:yes>Safe ho?" if "<crisis:" in str(kwargs.get("system_prompt")) else "ok"
+
+        with patch("agent.runtime.orchestrator.generate_agent_reply", reply), patch(QUOTA_CHECK, check), patch(
+            TURN_CHECK, check
+        ):
+            self.assertEqual(self.client.post(url, json={"message": "hi"}).status_code, 200)
+            return self.client.post(url, json={"message": text})
+
+    def test_quota_never_blocks_a_crisis_in_other_words(self) -> None:
+        check = AsyncMock(side_effect=lambda text, earlier, **kwargs: text == OTHER_WORDS)
+        response = self._over_the_limit(OTHER_WORDS, check)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(any("14416" in str(m.get("content")) for m in response.json()["messages"]))
+
+    def test_quota_still_stops_a_normal_message(self) -> None:
+        self.assertEqual(self._over_the_limit("kal office jana hai", AsyncMock(return_value=False)).status_code, 429)
+
+    def test_quota_lets_a_message_through_when_nobody_could_read_it(self) -> None:
+        self.assertEqual(self._over_the_limit("kal office jana hai", AsyncMock(return_value=None)).status_code, 200)
+
+    def test_a_script_over_the_limit_cannot_run_checks_without_end(self) -> None:
+        check = AsyncMock(return_value=False)
+        with patch.dict(os.environ, {"USER_CHAT_QUICK_MESSAGES_PER_MINUTE": "1"}):
+            self._over_the_limit("one", check)
+            used = check.await_count
+            conversation = self.client.post("/api/agent/conversations").json()
+            url = f"/api/agent/conversations/{conversation['id']}/messages"
+            with patch(QUOTA_CHECK, check):
+                self.assertEqual(self.client.post(url, json={"message": "two"}).status_code, 429)
+        self.assertEqual(check.await_count, used)
+
 
 if __name__ == "__main__":
     unittest.main()
