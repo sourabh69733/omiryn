@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import logging
@@ -31,10 +32,12 @@ from agent.context_engine.policy.facts import FACT_CHECK_SYSTEM_PROMPT
 from agent.context_engine.policy.lookup import LOOKUP_PLAN_SYSTEM_PROMPT
 from agent.context_engine.policy.promises import PROMISE_CHECK_SYSTEM_PROMPT
 from agent.context_engine.policy.requests import REQUEST_CHECK_SYSTEM_PROMPT
+from agent.safety.crisis_check import CRISIS_CHECK_SYSTEM_PROMPT
 from agent.outputs.profile_draft.models import normalize_extracted_profile
 from agent.outputs.profile_draft.prompts import EXTRACTION_REPAIR_PROMPT, EXTRACTION_SYSTEM_PROMPT
 from agent.observability.usage import (
     BACKGROUND_COGNITION,
+    CRISIS_CHECK,
     DATA_POINT_EXTRACT,
     MEMORY_SHADOW_EXTRACT,
     PROFILE_EXTRACT,
@@ -503,6 +506,55 @@ async def check_reply_promises(
             continue
         return _parse_json_object(content)
     return {"promises": []}
+
+
+# Reads nearly every chat message, so it needs a small fast model. The second one stands in when
+# the first fails, is slow, or gives no readable answer.
+_DEFAULT_CRISIS_CHECK_MODELS = {
+    "deepinfra": ["Qwen/Qwen3-Next-80B-A3B-Instruct", "meta-llama/Llama-3.3-70B-Instruct-Turbo"]
+}
+_CRISIS_CHECK_SECONDS_PER_MODEL = 4.0
+_CRISIS_CHECK_MAX_TOKENS = 60
+
+
+def crisis_check_models(provider: str) -> list[str | None]:
+    """CRISIS_CHECK_MODELS (comma-separated, tried in order), else fast defaults for the provider,
+    else the provider's own model."""
+    named = [name.strip() for name in os.getenv("CRISIS_CHECK_MODELS", "").split(",") if name.strip()]
+    return named or list(_DEFAULT_CRISIS_CHECK_MODELS.get(provider) or [None])
+
+
+async def check_crisis(text: str, *, conversation_id: str) -> bool | None:
+    """Whether a message shows a crisis, from the first model that answers yes or no; None when
+    none did."""
+    provider = _provider_name()
+    if provider == "mock":
+        return False
+    for name in crisis_check_models(provider):
+        try:
+            content = await asyncio.wait_for(
+                provider_chat(
+                    provider=provider,
+                    system_prompt=CRISIS_CHECK_SYSTEM_PROMPT,
+                    messages=[{"role": "user", "content": text}],
+                    temperature=0,
+                    conversation_id=conversation_id,
+                    request_kind=CRISIS_CHECK,
+                    model=name,
+                    timeout_seconds=_CRISIS_CHECK_SECONDS_PER_MODEL,
+                    max_tokens=_CRISIS_CHECK_MAX_TOKENS,
+                    response_format={"type": "json_object"},
+                ),
+                _CRISIS_CHECK_SECONDS_PER_MODEL,
+            )
+            answer = _parse_json_object(content).get("crisis")
+        except Exception as error:
+            logger.warning("agent.crisis_check.model_failed model=%s error=%s", name, type(error).__name__)
+            continue
+        if isinstance(answer, bool):
+            return answer
+        logger.warning("agent.crisis_check.unreadable model=%s", name)
+    return None
 
 
 async def write_vibe_intro(
