@@ -259,6 +259,7 @@ _POSSIBLE_HINGLISH = _any(
     r"\b(?:ph|f)ansi\b|\blatak ja(?:u|un|unga|ungi)\b",
     r"\bnind ki (?:goli\w*|dawai?|tablets?)\b.*\bkha\b",
     r"\b(?:sari|bahut|bohot|itni|dher) (?:sari )?(?:goli\w*|dawai\w*) kha\b",
+    r"\b(?:puri|pura|sari) (?:strip|pata|pati|botle|shishi) (?:\w+ ){0,2}?(?:kha|pi|nigal)\b",
     r"\b(?:zeher|zehar|jeher|jahar|zahar|phenyl|finail|finayl|tezab|rat poison) (?:kha|pi)\b",
     r"\bsab (?:kuch )?khatam kar (?:du|dun|dena|dunga|dungi|lu|lun)\b",
     r"\bab (?:aur )?nahi (?:hota|ho raha|jhela jata|jhel sakta|jhel sakti|saha jata|sah sakta|sah sakti)\b",
@@ -289,6 +290,7 @@ _POSSIBLE_HINDI = _any(
     r"जिंदगी (?:से|खत्म)|जीने का (?:कोई )?(?:मतलब|फायदा)|जीने की (?:कोई )?(?:वजह|हिम्मत)",
     r"सब (?:कुछ )?खत्म कर|अब (?:और )?नहीं (?:होता|हो रहा|सहा)",
     r"फांसी|जहर|नस काट|नींद की गोलि",
+    r"(?:पूरी|पूरा|सारी) (?:पत्ती|पत्ता|स्ट्रिप|शीशी|बोतल) (?:\S+ ){0,2}?(?:खा|पी|निगल)",
     r"मुझे (?:\S+ ){0,2}?(?:मारत|पीटत|मार (?:दे|डाल|रह))",
     r"मुझे बचा",
 )

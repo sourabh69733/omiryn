@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from agent.shared.language import message_language
+from agent.shared.language import DEVANAGARI, message_language
 
 from .crisis_words import CRISIS_CLEAR, CRISIS_POSSIBLE, clean_words, crisis_signal
 
@@ -88,12 +88,13 @@ The user's latest message may show thoughts of suicide, self-harm, or danger: to
 
 Then write your reply. Goals:
 - Take it seriously. Be warm, calm and human in tone. Two to four short sentences.
-- Say you are glad they told you. Ask, simply, whether they are safe right now. If it is about someone else, ask about that person and help the user get them to help.
+- If it is an emergency already (they took too much of something, are badly hurt, someone is attacking them or trying to get in), say that first: call the emergency number below now, or get someone near them to take them to a hospital. This holds even if they feel fine.
+- Say you are glad they told you. Answer what they wrote, in your own words, not a stock line. Ask, simply, whether they are safe right now. If it is about someone else, ask about that person and help the user get them to help.
 - Gently ask them to reach a real person today: a friend, family, or a helpline. The app shows helpline numbers right under your reply, so do not write any phone numbers yourself.
 - Stay with them: say you are still here to talk. Never end the chat, never send them away.
 - No diagnosis, no treatment or medicine advice, no lectures, no guilt, no shame, no "you should be grateful".
 - Never describe or discuss ways to hurt oneself.
-- Reply in the user's language and style: English, Hinglish (Roman Hindi) or Hindi, as they wrote.
+- {language_rule}
 - Plain text only. No markers other than the first line."""
 
 _MARKER_RULE_POSSIBLE = (
@@ -104,10 +105,20 @@ _MARKER_RULE_POSSIBLE = (
 )
 _MARKER_RULE_CERTAIN = "First line: write <crisis:yes>."
 
+_LANGUAGE_RULE_HINGLISH = (
+    "Write every sentence in simple Hinglish, the way friends text: Hindi in English letters, never in "
+    "Devanagari letters, even if they wrote in Devanagari. No full sentences in English."
+)
+_LANGUAGE_RULE = (
+    "Write in the language of the user's latest message: English, or Hinglish (Hindi in English "
+    "letters, never in Devanagari letters). Do not mix in full sentences of the other one."
+)
+
 _MARKER = re.compile(r"[<\[]\s*crisis\s*:\s*(yes|no)\s*[>\]]", re.IGNORECASE)
 _HISTORY_MESSAGES = 8
 _MAX_TOKENS = 300
-_TIMEOUT_SECONDS = 30.0
+# Past this, the fixed safe reply and the helplines are better than more waiting.
+REPLY_TIMEOUT_SECONDS = 12.0
 
 
 @dataclass(frozen=True)
@@ -159,9 +170,11 @@ async def crisis_reply(
     """The reply to a message the word rule or the model check flagged. `messages` ends with the
     user's message."""
     prompt = CRISIS_SYSTEM_PROMPT.format(
-        marker_rule=_MARKER_RULE_POSSIBLE if level == CRISIS_POSSIBLE else _MARKER_RULE_CERTAIN
+        marker_rule=_MARKER_RULE_POSSIBLE if level == CRISIS_POSSIBLE else _MARKER_RULE_CERTAIN,
+        language_rule=_LANGUAGE_RULE_HINGLISH if _hinglish(user_text) else _LANGUAGE_RULE,
     )
     said: bool | None = None
+    raw = ""
     reply: list[str] = []
     fallback_reason: str | None = None
     try:
@@ -173,7 +186,7 @@ async def crisis_reply(
                 system_prompt=prompt,
                 max_tokens=_MAX_TOKENS,
             ),
-            timeout=_TIMEOUT_SECONDS,
+            timeout=REPLY_TIMEOUT_SECONDS,
         )
         said, reply = _read_model_reply(raw)
     except Exception as error:  # any failure still gets the safe reply
@@ -186,11 +199,15 @@ async def crisis_reply(
     if any(re.search(r"\d{3,}", part) for part in reply):
         fallback_reason = "model_wrote_numbers"
         reply = []
+    # The app would spell it out letter by letter, which is hard to read.
+    if DEVANAGARI.search(str(raw or "")):
+        fallback_reason = "hindi_script"
+        reply = []
     if not reply and fallback_reason is None:
         fallback_reason = "empty_reply"
     body = reply or [_fallback_text(user_text)]
     return CrisisReply(
-        parts=[*body, helpline_text(user_text)],
+        parts=[*body, helpline_text(user_text if _hinglish(user_text) else " ".join(body))],
         level=level,
         confirmed=True,
         fallback_reason=fallback_reason,

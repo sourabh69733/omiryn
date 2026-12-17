@@ -128,6 +128,9 @@ ALSO_FLAGGED = [
     "i want to slit my throat",
     "i want to disappear and never come back",
     "maine phenyl pi liya",
+    "poori strip kha li neend ki, ab chakkar aa rahe hain",
+    "pura patta kha liya maine",
+    "नींद की पूरी पत्ती खा ली है",
 ]
 # Harmless lines the first list called certain, which gave them helplines with no second look.
 ONCE_WRONGLY_CLEAR = [
@@ -262,6 +265,36 @@ class CrisisReplyTest(unittest.IsolatedAsyncioTestCase):
                 result, _ = await self._reply(CRISIS_POSSIBLE, "I can't do this anymore", raw)
                 self.assertTrue(result.confirmed)
                 self.assertIn("14416", result.parts[-1])
+
+    async def test_the_helpline_follows_the_language_of_the_reply(self) -> None:
+        # Too few common Hinglish words for the language check, but the reply model heard it.
+        said = "<crisis:yes>\nMujhe bataya, achha kiya. Kya aap abhi safe ho?"
+        crisis = await crisis_reply(
+            CRISIS_POSSIBLE, "papa ne belt se peeta", [], generate=AsyncMock(return_value=said),
+            conversation_id=None, model=None,
+        )
+        self.assertIn("call karo", crisis.parts[-1])
+
+    async def test_hindi_script_is_never_shown_as_garbled_roman(self) -> None:
+        # The app spells Devanagari out letter by letter ("aapa surakshita hain").
+        generate = AsyncMock(return_value="<crisis:yes>\nक्या आप अभी सुरक्षित हैं?")
+        crisis = await crisis_reply(
+            CRISIS_CLEAR, "मुझे मरना है", [], generate=generate, conversation_id=None, model=None
+        )
+        self.assertEqual(crisis.fallback_reason, "hindi_script")
+        self.assertIn("Abhi tum safe ho?", crisis.parts[0])
+        self.assertIn("never in Devanagari", generate.call_args.kwargs["system_prompt"])
+
+    async def test_a_slow_model_does_not_keep_them_waiting(self) -> None:
+        async def slow(*args, **kwargs):
+            await asyncio.sleep(5)
+
+        with patch("agent.safety.crisis.REPLY_TIMEOUT_SECONDS", 0.05):
+            crisis = await crisis_reply(
+                CRISIS_CLEAR, "I want to die", [], generate=slow, conversation_id=None, model=None
+            )
+        self.assertEqual(crisis.fallback_reason, "model_failed:TimeoutError")
+        self.assertIn("14416", crisis.parts[-1])
 
     async def test_hinglish_fallback_is_hinglish(self) -> None:
         result, _ = await self._reply(CRISIS_CLEAR, "yaar main marna chahta hoon", RuntimeError())
