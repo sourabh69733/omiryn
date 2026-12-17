@@ -6,13 +6,12 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
-- Crisis reply fix, plus About and How it works pages: done on `claude/crisis-replies-fix`, which also holds the growth stage 1 work. Checked by me on 2026-12-17 merged with `feature/ask-my-ai`: no conflicts, full gate passes (2,007 Python tests). Real-model try on 121 made-up messages: 3 of 61 crises missed at first sight, 0 after tuning on those same messages, 9 of 60 false alarms. Not merged.
+- Crisis replies, `?ref=` counts and the chat-first landing pages: merged into `feature/ask-my-ai` on 2026-12-17 (7855efc4), full gate passes after the merge. Not pushed or deployed. Real-model try on 121 made-up messages: 3 of 61 crises missed at first sight, 0 after tuning on those same messages, 9 of 60 false alarms.
 - [vision.md](vision.md) and [needs.md](needs.md) signed off by the owner on 2026-12-15; targets and rules for the 30-day test are in [growth/aim.md](growth/aim.md). Committed on `feature/ask-my-ai`; that branch is now on GitHub.
-- Working branch is `feature/ask-my-ai` (129 commits ahead of `main`); the one gate passed on 2026-12-15.
+- Working branch is `feature/ask-my-ai` (146 commits ahead of `main`); the one gate passed on 2026-12-17.
 
 ## Next
-- Merge `claude/crisis-replies-fix` into `feature/ask-my-ai` once you say yes.
-- Before the 30-day test: a person reads the crisis replies; normal replies to Hindi script come out garbled; a joke about jumping out of a cab got "Do it"; `safety.html` still says "looking for new friends".
+- Before the 30-day test: normal replies to Hindi script come out garbled; a joke about jumping out of a cab got "Do it"; people hurt at home are told to talk to family, and someone on a bridge to go to hospital; `safety.html` still says "looking for new friends".
 - Deploy: the live server runs 3 November code; after it, the env settings and scripts in [progress.md](progress.md) section 6.
 - Stranger test after the deploy: sign up as an outsider, first reply, `?ref=` counts ([stranger-check.md](growth/stranger-check.md)).
 - Merge `feature/ask-my-ai` into `main`.
@@ -28,7 +27,8 @@ its own doc, linked from the item.
 
 ## Need you
 - GCP cost: you asked on 2026-12-17 to stop paying while there are no users. The database `omiryn-postgres` is almost all of it, and only stopping it saves very little. Suggested: make and test a backup, then delete that database. Billing off for the whole project `omiryn` would also hit DealDost, which keeps its data, sign-in and secrets there. Either way the live app stops working until the backup is restored, so the deploy and the 30-day test wait.
-- Crisis reply fix: may I merge it into `feature/ask-my-ai`? After that, may the two unfinished edits in the old growth worktree be undone?
+- Read the real crisis replies before real users see them (`.claude/worktrees/crisis-replies-fix/reports/evals/2026-12-17/194034__crisis.md`, local only).
+- Old growth worktree: may its two unfinished edits be undone? The finished work is merged.
 - Go-ahead to deploy, and which GCP project (old `omiryn` is live; new `omiryn-513607` needs the payment you declined).
 - Ask my AI: privacy wording, lawyer review, and a try on your phone inside Instagram and WhatsApp.
 - 30-day test: which [stranger check](growth/stranger-check.md) blockers must be fixed before it starts, and what to do if 8 or more return but fewer than 5 say "very disappointed" (the rules don't cover it).
@@ -40,8 +40,8 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
-- local_41fd9f43: crisis reply fix and two landing pages, idle; done and checked, waiting for the merge.
-- local_ef1ddfd9: growth stage 1 fixes, idle; done, its commits are in `claude/crisis-replies-fix`.
+- local_41fd9f43: crisis reply fix and two landing pages, idle; done and merged.
+- local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
 - local_9767fc3e: growth stage 1 brand, aim, reach (`docs/growth/`), idle.
 - local_00f61453: agent architecture review, Ask my AI card fixes committed on 2026-12-16; not checked by this manager.
