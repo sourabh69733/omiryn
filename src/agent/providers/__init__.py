@@ -50,6 +50,7 @@ from .extraction.service import (
     plan_lookup,
     rebuild_user_card_text,
     choose_match,
+    check_crisis,
     judge_match,
     write_chat_read,
     write_match_notes,
@@ -160,4 +161,5 @@ __all__ = [
     "write_search_queries",
     "review_llm_data_point_candidates",
     "write_vibe_intro",
+    "check_crisis",
 ]

@@ -89,3 +89,17 @@ test("experience colours speed by Google's limits and growth shades cohort cells
   assert.match(cohortCell(0.5), /level-3">50%/);
   assert.match(cohortCell(null), /future/);
 });
+
+test("growth shows people by ref tag and escapes the tag", async () => {
+  const { refTable } = await import("./pages/growth.js");
+  const html = refTable([
+    { ref: "reddit", people: 4, got_reply: 3, second_week_eligible: 2, second_week_active: 1 },
+    { ref: "<b>", people: 1, got_reply: 0, second_week_eligible: 0, second_week_active: 0 },
+  ]);
+  assert.match(html, /reddit/);
+  assert.match(html, /1 of 2/);
+  assert.match(html, /75%/);
+  assert.match(html, /too new/);
+  assert.doesNotMatch(html, /<b>/);
+  assert.match(refTable([]), /Nobody has come from a link/);
+});

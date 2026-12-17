@@ -3,6 +3,7 @@ steps (`runtime/steps`), save the messages and trace every stage."""
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,7 +18,8 @@ from agent.memory_engine.engine import capture_profile_facts_from_user_message
 from agent.memory_engine.memories.embeddings import embed_memory_query, memory_query_text
 from agent.providers import assess_user_message_quality, generate_agent_reply
 from agent.providers.shared.messages import reply_window, summarized_through
-from agent.runtime.steps import REPLY_CHECKS, ReplyJob, assistant_messages, finish_reply, follow_requests, look_up, read_pasted_links, turn_notes, write_draft
+from agent.runtime.steps import REPLY_CHECKS, Draft, FinishedReply, ReplyJob, assistant_messages, finish_reply, follow_requests, look_up, read_pasted_links, turn_notes, write_draft
+from agent.safety import CRISIS_BY_MODEL, CRISIS_CLEAR, crisis_reply, crisis_signal, reads_as_crisis
 from agent.runtime.story_mode import schedule_story_part, story_autoplay_enabled, story_part_block_reason
 from agent.shared.clock import utc_now_iso
 from storage import (
@@ -99,6 +101,62 @@ async def run_agent_turn(
     })
 
     updated_messages.append(user_message)
+
+    # 1b. Safety first: a message that shows suicide, self-harm or danger gets a safe reply and the
+    # helplines before memory, persona, how-to-talk rules or any other step can shape the reply.
+    # Words that leave no doubt are answered at once. A model reads every other message while the
+    # normal reply is written, since a list never holds every wording; its yes drops that reply.
+    earlier, unanswered = _unanswered(messages, user_text, unanswered_count)
+    crisis_words = crisis_signal(unanswered)
+    crisis_check = (
+        None
+        if crisis_words == CRISIS_CLEAR
+        else asyncio.create_task(reads_as_crisis(unanswered, earlier, conversation_id=conversation_id))
+    )
+
+    async def crisis_turn(level: str) -> AgentTurnResult | None:
+        """The finished turn with the safe reply; None when the words are only "possible" and the
+        reply model reads them as something else."""
+        crisis = await crisis_reply(
+            level,
+            user_text,
+            updated_messages,
+            # Looked up at call time, like the normal reply, so tests and evals can swap it.
+            generate=lambda *args, **kwargs: generate_agent_reply(*args, **kwargs),
+            conversation_id=conversation_id,
+            model=model,
+        )
+        trace.step(1, "crisis_check", "crisis" if crisis.confirmed else "not_crisis", {
+            "level": level,
+            "confirmed": crisis.confirmed,
+            "fallback_reason": crisis.fallback_reason,
+            "reply_part_count": len(crisis.parts),
+        })
+        if not crisis.confirmed:
+            return None
+        user_message["safety"] = "crisis"
+        updated_messages.extend(
+            {"role": "assistant", "content": part, "safety": "crisis"} for part in crisis.parts
+        )
+        finish_agent_trace(
+            trace.id,
+            status="completed",
+            summary={
+                "ending_message_count": len(updated_messages),
+                "quality_valid": quality_valid,
+                "reply_part_count": len(crisis.parts),
+                "crisis_reply": True,
+            },
+        )
+        return AgentTurnResult(messages=updated_messages, quality_valid=quality_valid, trace_id=trace.id)
+
+    if crisis_words:
+        safe_turn = await crisis_turn(crisis_words)
+        if safe_turn:
+            if crisis_check:
+                crisis_check.cancel()
+            return safe_turn
+
     direct_reply = direct_turn_reply(user_text, updated_messages)
     if direct_reply:
         user_message["quality"] = direct_reply.quality
@@ -110,6 +168,8 @@ async def run_agent_turn(
     })
 
     # 2. A reply that needs no model (a policy answer).
+    if direct_reply and crisis_check and await crisis_check:
+        return await crisis_turn(CRISIS_BY_MODEL)
     if direct_reply:
         updated_messages.append({"role": "assistant", "content": direct_reply.reply})
         trace.step(2, "turn_policy", "direct_reply", {
@@ -203,25 +263,25 @@ async def run_agent_turn(
         # With the current message included, the latest question shows what the user just said to it.
         asked=asked_questions(updated_messages),
     )
+    place = str((context_package.user_profile or {}).get("location") or "") or None
+    writing = asyncio.create_task(_write_reply(job, place))
     try:
-        # What the user pointed at and facts from the web come first, so any reply model answers
-        # from the same page and the same looked-up facts.
-        job, links = await read_pasted_links(job)
-        job, lookup = await look_up(job, place=str((context_package.user_profile or {}).get("location") or "") or None)
-        draft = await write_draft(job)
-        reply, checks = draft.reply, {}
-        if finish_reply(reply, user_text).wordless:
-            # A rule said this turn is still saved; with no words there is nothing to rewrite.
-            _, checks["request_check"] = await follow_requests("", job)
-        else:
-            for name, check in REPLY_CHECKS:
-                reply, checks[name] = await check(reply, job)
-            reply = keep_open_marker(draft.reply, reply)
-        finished = finish_reply(reply, user_text)
+        if crisis_check:
+            in_crisis = await crisis_check
+            if in_crisis is None:
+                trace.step(1, "crisis_check", "failed", {"level": crisis_words})
+            elif in_crisis:
+                await _drop(writing)
+                return await crisis_turn(CRISIS_BY_MODEL)
+        written = await writing
+    except asyncio.CancelledError:
+        writing.cancel()
+        raise
     except Exception as error:
         trace.step(4, "model_call", "failed", {"error_type": type(error).__name__})
         finish_agent_trace(trace.id, status="failed", summary={"error_type": type(error).__name__})
         raise
+    finished, draft = written.finished, written.draft
     trace.step(4, "model_call", "ok", {
         "reply_chars": len(finished.text),
         "reply_part_count": len(finished.parts),
@@ -231,10 +291,10 @@ async def run_agent_turn(
         "agent_tone": agent_tone,
         "foreground_contract": "reply_only",
         "fallback_reason": draft.fallback_reason,
-        **checks,
+        **written.checks,
         "chat_search": draft.chat_search,
-        "links": links,
-        "lookup": lookup,
+        "links": written.links,
+        "lookup": written.lookup,
         "tool_calls": draft.tool_calls,
     })
 
@@ -270,6 +330,40 @@ async def run_agent_turn(
 
 
 @dataclass(frozen=True)
+class _Written:
+    """The normal reply and what its steps reported for the trace."""
+
+    finished: FinishedReply
+    draft: Draft
+    checks: dict[str, Any]
+    links: Any
+    lookup: dict[str, Any] | None
+
+
+async def _write_reply(job: ReplyJob, place: str | None) -> _Written:
+    # What the user pointed at and facts from the web come first, so any reply model answers
+    # from the same page and the same looked-up facts.
+    job, links = await read_pasted_links(job)
+    job, lookup = await look_up(job, place=place)
+    draft = await write_draft(job)
+    reply, checks = draft.reply, {}
+    if finish_reply(reply, job.user_text).wordless:
+        # A rule said this turn is still saved; with no words there is nothing to rewrite.
+        _, checks["request_check"] = await follow_requests("", job)
+    else:
+        for name, check in REPLY_CHECKS:
+            reply, checks[name] = await check(reply, job)
+        reply = keep_open_marker(draft.reply, reply)
+    return _Written(finish_reply(reply, job.user_text), draft, checks, links, lookup)
+
+
+async def _drop(writing: asyncio.Task[_Written]) -> None:
+    """Stop a normal reply nobody will see; how it ended does not matter."""
+    writing.cancel()
+    await asyncio.gather(writing, return_exceptions=True)
+
+
+@dataclass(frozen=True)
 class _TurnTrace:
     """Saves the steps of one turn's trace."""
 
@@ -287,6 +381,22 @@ class _TurnTrace:
             "status": status,
             "metadata": metadata,
         })
+
+
+def _unanswered(
+    messages: list[dict[str, Any]], user_text: str, unanswered_count: int
+) -> tuple[list[dict[str, Any]], str]:
+    """(the chat before it, every message waiting for this reply as one text, one per line).
+
+    Unlike `_read_together` nothing is cut: a crisis in the first of many messages still counts."""
+    waiting = [user_text]
+    split = len(messages)
+    while split > 0 and len(waiting) < unanswered_count:
+        split -= 1
+        message = messages[split]
+        if message.get("role") == "user" and not message.get("deleted"):
+            waiting.insert(0, str(message.get("content") or ""))
+    return messages[:split], "\n".join(waiting)
 
 
 def _read_together(messages: list[dict[str, Any]], user_text: str, unanswered_count: int) -> str:

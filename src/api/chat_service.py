@@ -29,6 +29,7 @@ from agent.cognition.background.memory_run.service import (
     should_schedule_idle_background_cognition,
 )
 from agent.runtime.orchestrator import run_agent_turn
+from agent.safety import crisis_signal, reads_as_crisis
 from agent.shared.clock import utc_now, utc_now_iso
 from agent.shared.timeline import parse_time
 from agent.providers import agent_runtime_status
@@ -228,7 +229,7 @@ async def save_web_message(
         raise HTTPException(status_code=409, detail="Conversation already extracted.")
     if conversation.import_source_id:
         raise HTTPException(status_code=409, detail="This chat came from an upload; it can't be replied to.")
-    _count_message(user, WEB_CHANNEL, conversation.id)
+    await _count_message(user, WEB_CHANNEL, conversation.id, text, conversation)
     pending = {
         "role": "user",
         "content": text,
@@ -301,13 +302,16 @@ def mark_retry_sending(conversation: AgentConversation, user: CurrentUser) -> No
     _change_messages(conversation, user, mark)
 
 
-def _count_message(user: CurrentUser, channel: str, chat_id: str) -> None:
+async def _count_message(
+    user: CurrentUser, channel: str, chat_id: str, text: str, conversation: AgentConversation
+) -> None:
     """A reply is what costs money, so the quota counts replies: a message that will share a reply
     already under way counts only against a high per-minute cap."""
     if burst_open(channel, chat_id, utc_now()):
-        enforce_quick_message_limit(_user_id(user))
+        if not crisis_signal(text):
+            enforce_quick_message_limit(_user_id(user))
     else:
-        enforce_user_action_limit(_user_id(user), CHAT_MESSAGE_LIMIT)
+        await enforce_reply_quota(user, conversation.id, [*conversation.messages, {"role": "user", "content": text}])
 
 
 # Enough of the quoted message to show in the bubble and tell Omi what is meant.
@@ -427,7 +431,7 @@ async def save_unanswered_message(
     conversation = channel_conversation(user, channel)
     if conversation.status != "active" or conversation.import_source_id:
         raise HTTPException(status_code=409, detail="This chat can't be replied to.")
-    _count_message(user, channel, chat_id)
+    await _count_message(user, channel, chat_id, text, conversation)
     placed: dict[str, int] = {}
 
     def add(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -459,7 +463,7 @@ async def draft_reply_to_unanswered(
     if not unanswered:
         return None
     if count_quota:
-        enforce_user_action_limit(_user_id(user), CHAT_MESSAGE_LIMIT)
+        await enforce_reply_quota(user, conversation.id, conversation.messages)
     last = unanswered[-1]
     turn = await _run_turn(
         conversation,
@@ -538,6 +542,26 @@ def mark_unanswered_failed(user: CurrentUser, conversation_id: str) -> None:
         return messages
 
     _change_messages(conversation, user, mark)
+
+
+async def enforce_reply_quota(user: CurrentUser, conversation_id: str, messages: list[dict[str, Any]]) -> None:
+    """Count one reply to the messages waiting in `messages`, or refuse it with a 429.
+
+    A crisis is never refused. Words the rule knows skip the quota. Other words are read by the
+    model check, only when the quota is about to refuse them; when it gives no answer the message
+    is let through, since nobody can say it is not a crisis."""
+    waiting = _unanswered_indexes(messages)
+    text = "\n".join(str(messages[index].get("content") or "") for index in waiting)
+    if crisis_signal(text):
+        return
+    try:
+        enforce_user_action_limit(_user_id(user), CHAT_MESSAGE_LIMIT)
+    except HTTPException:
+        # So a script over its limit cannot run free checks without end.
+        enforce_quick_message_limit(_user_id(user))
+        earlier = messages[: waiting[0]] if waiting else messages
+        if await reads_as_crisis(text, earlier, conversation_id=conversation_id) is False:
+            raise
 
 
 def _unanswered_indexes(messages: list[dict[str, Any]]) -> list[int]:

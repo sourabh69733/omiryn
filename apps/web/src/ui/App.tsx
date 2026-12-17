@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, MessageCircle, Sparkles, Users } from "lucide-react";
+import { ArrowRight, Coffee, MessageCircle, Sparkles } from "lucide-react";
 import { apiFetch, ensureAuthenticatedSession, signInWithGoogle } from "../lib/api";
 import { trackSignInFailed, trackSignInReturn, trackSignInScreen, trackSignInStarted } from "../lib/signInTracking";
 import { MainApp } from "./app/MainApp";
@@ -152,11 +152,11 @@ function AccountApp() {
             <OmirynLogo />
             <div className="auth-intro-copy">
               <span className="auth-intro-orb"><AgentOrb state="idle" /></span>
-              <h1 id="auth-intro-title">Talk first.<br /><em>Connect better.</em></h1>
+              <h1 id="auth-intro-title">Someone to text,<br /><em>any time.</em></h1>
               <ol className="auth-steps">
-                <li><MessageCircle aria-hidden="true" />Just talk to Omi</li>
-                <li><Sparkles aria-hidden="true" />It learns your vibe</li>
-                <li><Users aria-hidden="true" />Meet people who click</li>
+                <li><MessageCircle aria-hidden="true" />Text Omi, in Hinglish or English</li>
+                <li><Sparkles aria-hidden="true" />It remembers your life</li>
+                <li><Coffee aria-hidden="true" />It helps with the small stuff</li>
               </ol>
             </div>
           </section>

@@ -1,5 +1,5 @@
 // Growth: how new people get started, whether they come back, and how matches turn out.
-import { dayLabel, empty, esc, funnel, num, panel, pct, skeleton, stat } from "../ui.js";
+import { dayLabel, empty, esc, funnel, num, panel, pct, skeleton, stat, table } from "../ui.js";
 
 export async function render({ root, api, isCurrent }) {
   root.innerHTML = skeleton(6);
@@ -32,6 +32,27 @@ function cohortTable(cohorts) {
     )
     .join("");
   return `<div class="table-wrap"><table class="cohorts"><thead><tr><th>Joined week of</th><th class="num">People</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+/** People per ?ref= tag on their first link, with the same reply and second-week rules as above. */
+export function refTable(rows) {
+  return table(
+    [
+      { label: "Tag", cell: (row) => esc(row.ref) },
+      { label: "People", align: "right", cell: (row) => num(row.people) },
+      { label: "Got a reply from Omi", align: "right", cell: (row) => `${num(row.got_reply)} <span class="muted">(${pct(row.got_reply, row.people)})</span>` },
+      {
+        label: "Active in second week",
+        align: "right",
+        cell: (row) =>
+          row.second_week_eligible
+            ? `${num(row.second_week_active)} of ${num(row.second_week_eligible)} <span class="muted">(${pct(row.second_week_active, row.second_week_eligible)})</span>`
+            : '<span class="muted">too new</span>',
+      },
+    ],
+    rows,
+    { emptyText: "Nobody has come from a link with a ?ref= tag yet." },
+  );
 }
 
 export function view(data) {
@@ -67,6 +88,12 @@ export function view(data) {
           <p class="muted small-note">Declined ${num(matching.declined)} · no answer in time ${num(matching.expired)} · no-show ${num(matching.no_show)}</p>`,
       })}
     </div>
+    ${panel({
+      title: "By ref",
+      kicker: "People by the ?ref= tag on their first link, all time",
+      body: `${refTable(data.by_ref || [])}
+        <p class="muted small-note">Second week means days 7 to 13 after joining, counted only for people who joined at least 13 days ago. A tag is saved when setup is finished, so people who never finished setup are not here.</p>`,
+    })}
     ${panel({
       title: "Coming back, by the week people joined",
       kicker: "Share active in each week after joining",

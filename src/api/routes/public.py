@@ -12,6 +12,7 @@ from storage import save_public_event, save_public_lead
 from ..ip_location import client_ip
 
 from ..models import PublicEventCreate, PublicLeadCreate
+from ..ref_tag import with_clean_ref
 
 router = APIRouter()
 
@@ -30,7 +31,7 @@ async def create_public_event(payload: PublicEventCreate, request: Request) -> d
     if payload.event_name.strip().lower().startswith(SERVER_EVENT_PREFIX):
         # Names the server counts limits by; a browser cannot write them.
         raise HTTPException(status_code=422, detail="That event name is not allowed.")
-    metadata = _with_request_metadata(payload.metadata, request)
+    metadata = _with_request_metadata(with_clean_ref(payload.metadata), request)
     event = save_public_event({**payload.model_dump(), "metadata": metadata})
     return {"event": event}
 

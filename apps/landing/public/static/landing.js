@@ -57,6 +57,21 @@ function track(eventName, metadata = {}) {
   }).catch(() => undefined);
 }
 
+// The ?ref= tag on this page's link goes on to the app, which counts people by it. Only short
+// tags of letters, digits, dash and underscore pass; anything else is dropped.
+function refTag() {
+  const tag = (new URLSearchParams(window.location.search).get("ref") || "").trim();
+  return /^[A-Za-z0-9_-]{1,32}$/.test(tag) ? tag : null;
+}
+
+function withRef(url) {
+  const tag = refTag();
+  if (!tag) return url;
+  const target = new URL(url);
+  target.searchParams.set("ref", tag);
+  return target.toString();
+}
+
 function appUrl() {
   const appOrigin = root.dataset.appOrigin || "https://app.omiryn.com";
   const configuredLocalOrigin = root.dataset.localAppOrigin;
@@ -85,7 +100,7 @@ if (window.location.pathname === "/" && isAuthCallbackHash()) {
 }
 
 document.querySelectorAll("[data-app-link]").forEach((link) => {
-  link.href = appUrl();
+  link.href = withRef(appUrl());
 });
 
 function systemTheme() {

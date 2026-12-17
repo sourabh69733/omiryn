@@ -202,6 +202,7 @@ function safeMetadata(metadata: AppEventMetadata) {
     "nav_type",
     "target",
     "source",
+    "ref",
   ]);
   return Object.fromEntries(
     Object.entries(metadata)
