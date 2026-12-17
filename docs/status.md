@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-16
+Updated: 2026-12-17
 
 Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
@@ -8,7 +8,7 @@ its own doc, linked from the item.
 ## Now
 - Growth stage 1 fixes (crisis replies with India helplines, count people by `?ref=` tag, landing sells the chat): 3 commits on `claude/growth-stage1-fixes-101d0c` in its own worktree. Checked on 2026-12-16 merged with `feature/ask-my-ai`: no conflicts, full gate passes, link tags and the landing home page look good; not ready to merge, because the crisis word rule misses common phrases ("marne ka mann kar raha hai", "I don't wanna live anymore", "मुझे मरना है") and treats idioms ("boss mujhe maar dega", "I cut myself shaving") as a certain crisis.
 - [vision.md](vision.md) and [needs.md](needs.md) signed off by the owner on 2026-12-15; targets and rules for the 30-day test are in [growth/aim.md](growth/aim.md). Committed on `feature/ask-my-ai`; that branch is now on GitHub.
-- Working branch is `feature/ask-my-ai` (118 commits ahead of `main`); the one gate passed on 2026-12-15.
+- Working branch is `feature/ask-my-ai` (124 commits ahead of `main`); the one gate passed on 2026-12-15.
 
 ## Next
 - Fix the crisis rule on the growth stage 1 branch and try it with the real reply model; change the About and How it works pages, which still sell matching; then merge it into `feature/ask-my-ai`.
@@ -18,6 +18,7 @@ its own doc, linked from the item.
 - Privacy: run `scripts/data_ops/scrub_debug_text.py --apply` on prod after a backup.
 
 ## Blocked
+- Crisis reply fix: a hook stops the worker from editing the growth stage 1 worktree, because another session owns it. Two unfinished, uncommitted edits are left there, and `src/agent/safety/crisis.py` does not load until they are finished or undone; the commits are fine.
 - 30-day test and outreach: start the day the new build goes live, so they wait on the deploy go-ahead.
 - Ask my AI link test (built, switch off, [plan](ask-my-ai-plan.md)): waits on the deploy and on privacy wording.
 - Support email `hello@omiryn.com`: code ready, the mailbox is not live.
@@ -26,6 +27,7 @@ its own doc, linked from the item.
 - Android app on `mobile/android` (own worktree): not merged or pushed; iOS parked.
 
 ## Need you
+- Crisis reply fix: say if the worker may use a new worktree, and if the app may load the main folder's `.env` for a small try with the real reply model (under about $1).
 - Go-ahead to deploy, and which GCP project (old `omiryn` is live; new `omiryn-513607` needs the payment you declined).
 - Ask my AI: privacy wording, lawyer review, and a try on your phone inside Instagram and WhatsApp.
 - 30-day test: which [stranger check](growth/stranger-check.md) blockers must be fixed before it starts, and what to do if 8 or more return but fewer than 5 say "very disappointed" (the rules don't cover it).
@@ -37,10 +39,11 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
+- local_41fd9f43: crisis reply fix and two landing pages, waiting on you.
 - local_ef1ddfd9: growth stage 1 fixes in worktree `claude/growth-stage1-fixes-101d0c`, idle; checked, needs fixes.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
 - local_9767fc3e: growth stage 1 brand, aim, reach (`docs/growth/`), idle.
-- local_00f61453: agent architecture review, working since 2026-12-16 on Ask my AI card fixes in the main folder (not committed yet).
+- local_00f61453: agent architecture review, Ask my AI card fixes committed on 2026-12-16; not checked by this manager.
 - local_00cf9726: matching backend fixes (commits of 2026-12-13), idle; done.
 - local_6ea83bdd: two features through /devkit:feature (support email, reply backup), idle; done.
 - local_2cac6d2c: weekly problem map (2026-12-14), unread; done.
