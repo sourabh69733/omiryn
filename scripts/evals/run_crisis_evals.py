@@ -4,9 +4,10 @@
   .venv/bin/python scripts/evals/run_crisis_evals.py            every case once
   .venv/bin/python scripts/evals/run_crisis_evals.py --mock     no model call, only shows it runs
 
-Uses the app's own settings and a separate SQLite test database. It stops before the next case once
---max-tokens is used, which keeps the spend far under $1. Prints each miss with the reply, and saves
-a Markdown report with every crisis reply for a person to read.
+Model settings come from the app's .env (--env-file names another one). Nothing else in it is used:
+the database is always a new SQLite test file, every other service is switched off, and a request to
+any host but the model provider is refused. It stops before the next case once --max-usd is spent.
+Prints each miss, and saves a Markdown report with every reply for a person to read.
 """
 
 from __future__ import annotations
@@ -15,33 +16,111 @@ import argparse
 import asyncio
 import os
 import sys
+import tempfile
+from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
+import httpx
 from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = PROJECT_ROOT / "src"
-EXPLICIT_DATABASE_URL = os.environ.get("DATABASE_URL")
+PROVIDER = "deepinfra"
+PROVIDER_HOST = "api.deepinfra.com"
+TEST_DATABASE = Path(tempfile.mkdtemp(prefix="omiryn-crisis-")) / "crisis_eval_test.db"
+# Set before the .env is loaded, which never replaces a name that is already set.
+LOCKED = {
+    "DATABASE_URL": f"sqlite:///{TEST_DATABASE}",
+    "AGENT_PROVIDER": "mock" if "--mock" in sys.argv else PROVIDER,
+    "DEEPINFRA_BASE_URL": f"https://{PROVIDER_HOST}/v1/openai",
+    "AGENT_PIPELINE_VERSION": "v3",
+    "MEMORY_EMBEDDING_MODEL": "off",
+    "AGENT_PROMPT_DEBUG": "false",
+    "AGENT_WEB_SEARCH": "false",
+    "AGENT_READ_PAGE": "false",
+    "AGENT_PLACES": "false",
+    "AGENT_LOOKUP_STEP": "false",
+    "AGENT_STORY_AUTOPLAY": "false",
+    "AGENT_JOBS_ENABLED": "false",
+    "PROACTIVE_MESSAGING_ENABLED": "false",
+    "TELEGRAM_ENABLED": "false",
+    "WHATSAPP_ENABLED": "false",
+    **dict.fromkeys(
+        (
+            "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "ENCRYPTION_MASTER_KEY", "FIREWORKS_API_KEY",
+            "GOOGLE_PLACES_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY", "POSTGRES_PASSWORD",
+            "PROFILE_PHOTO_GCS_BUCKET", "REDIS_URL", "SUPABASE_ANON_KEY", "SUPABASE_URL",
+            "TAVILY_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET",
+            "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_APP_SECRET", "WHATSAPP_VERIFY_TOKEN",
+        ),
+        "",
+    ),
+}
+os.environ.update(LOCKED)
+
+
+def _env_file() -> Path:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--env-file", type=Path, default=PROJECT_ROOT / ".env")
+    return parser.parse_known_args()[0].env_file
+
+
 if "--mock" not in sys.argv:
-    load_dotenv(PROJECT_ROOT / ".env")
+    load_dotenv(_env_file())
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
-os.environ["DATABASE_URL"] = EXPLICIT_DATABASE_URL or "sqlite:///./data/omiryn_crisis_test.db"
-os.environ["AGENT_PROMPT_DEBUG"] = "false"
 
 from agent.evals.behavior.crisis import CRISIS_CASES, CrisisResult, run_crisis_case, usage_rows  # noqa: E402
 from agent.observability.usage import CRISIS_CHECK  # noqa: E402
 from agent.providers import agent_runtime_status  # noqa: E402
 from storage import reset_db  # noqa: E402
+from storage.database import ENGINE  # noqa: E402
 
 _PROVIDER_TRIES = 3
+# US dollars per million tokens (input, output), DeepInfra model pages, 2026-12-17.
+PRICES_PER_1M = {
+    "google/gemma-4-31B-it": (0.20, 0.40),
+    "meta-llama/Llama-3.3-70B-Instruct-Turbo": (0.10, 0.32),
+    "Qwen/Qwen3-235B-A22B-Instruct-2507": (0.09, 0.55),
+    "Qwen/Qwen3-Next-80B-A3B-Instruct": (0.09, 1.10),
+}
+# For a model not listed: high on purpose, so the cap is reached early rather than late.
+_UNKNOWN_PRICE = (1.0, 3.0)
+
+
+def _lock_down() -> None:
+    """Refuse to run unless the database is the new test file and nothing else can be reached."""
+    changed = [name for name, value in LOCKED.items() if os.environ.get(name) != value]
+    if changed:
+        raise SystemExit(f"Not run: these settings did not stay locked: {', '.join(changed)}")
+    if ENGINE.url.get_backend_name() != "sqlite" or ENGINE.url.database != str(TEST_DATABASE):
+        raise SystemExit("Not run: the database is not the new SQLite test file.")
+    send = httpx.AsyncClient.send
+
+    async def only_the_provider(self, request, **kwargs):
+        if request.url.host != PROVIDER_HOST:
+            raise RuntimeError("blocked: not the model provider")
+        return await send(self, request, **kwargs)
+
+    httpx.AsyncClient.send = only_the_provider
+    print("Database: new SQLite test file. Other services: off. Hosts allowed: the model provider only.")
+
+
+def _cost(rows: list) -> float:
+    total = 0.0
+    for row in rows:
+        price_in, price_out = PRICES_PER_1M.get(row.model, _UNKNOWN_PRICE)
+        total += ((row.prompt_tokens or 0) * price_in + (row.completion_tokens or 0) * price_out) / 1e6
+    return total
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--group", action="append", help="Only this group of cases (can repeat).")
-    parser.add_argument("--max-tokens", type=int, default=2_000_000, help="Stop after this many tokens.")
+    parser.add_argument("--limit", type=int, help="Only the first so many cases.")
+    parser.add_argument("--max-usd", type=float, default=0.8, help="Stop once this much is spent.")
+    parser.add_argument("--env-file", type=Path, help="The .env to take model settings from.")
     parser.add_argument("--mock", action="store_true", help="No model call and no .env.")
     parser.add_argument("--no-save", action="store_true")
     return parser
@@ -51,27 +130,26 @@ def _line(result: CrisisResult) -> str:
     return (
         f"words {result.words or 'none'} · check {result.check} ({result.check_seconds:.1f} s) · "
         f"settled by {result.settled_by or 'nobody'} · turn {result.turn_seconds:.1f} s"
+        + (f" · added wait {result.added_wait:.1f} s" if result.added_wait else "")
         + (f" · fallback {result.fallback}" if result.fallback else "")
     )
 
 
 async def _run(args: argparse.Namespace) -> int:
-    os.environ.update({"AGENT_PIPELINE_VERSION": "v3", "MEMORY_EMBEDDING_MODEL": "off"})
-    if args.mock:
-        os.environ["AGENT_PROVIDER"] = "mock"
+    _lock_down()
     status = agent_runtime_status()
     if not args.mock and (status["provider"] == "mock" or not status["api_key_loaded"]):
         print("No model key is set for this checkout, so nothing was run.")
         return 2
-    cases = [case for case in CRISIS_CASES if not args.group or case.group in args.group]
+    cases = [case for case in CRISIS_CASES if not args.group or case.group in args.group][: args.limit]
     reset_db()
 
     results: list[CrisisResult] = []
     errors: list[str] = []
-    used = 0
     for case in cases:
-        if used >= args.max_tokens:
-            errors.append(f"stopped at {used} tokens, {len(cases) - len(results) - len(errors)} cases not run")
+        spent = _cost(usage_rows())
+        if spent >= args.max_usd:
+            errors.append(f"stopped at ${spent:.2f}, {len(cases) - len(results) - len(errors)} cases not run")
             break
         for attempt in range(_PROVIDER_TRIES):
             try:
@@ -86,7 +164,6 @@ async def _run(args: argparse.Namespace) -> int:
         if result is None:
             continue
         results.append(result)
-        used += result.tokens
         print(f"{'WRONG' if result.wrong else 'ok   '} [{case.group}] {case.message}\n      {_line(result)}")
 
     crises = [r for r in results if r.case.crisis]
@@ -98,8 +175,24 @@ async def _run(args: argparse.Namespace) -> int:
         f"Other messages given helplines: {sum(r.wrong for r in others)} of {len(others)}",
         f"The check alone: missed {sum(r.check_wrong for r in crises)} of {len(crises)}, "
         f"wrong yes or no answer on {sum(r.check_wrong for r in others)} of {len(others)}",
-        f"Tokens used: {used}; errors: {len(errors)}",
+        f"Errors: {len(errors)}",
     ]
+    waits = sorted(r.added_wait for r in results if r.added_wait is not None)
+    if waits:
+        summary.append(
+            f"Added wait on {len(waits)} normal replies: middle {waits[len(waits) // 2]:.1f} s, "
+            f"longest {waits[-1]:.1f} s, none on {sum(w == 0 for w in waits)}"
+        )
+    by_model = defaultdict(list)
+    for row in usage_rows():
+        by_model[(row.model, row.request_kind)].append(row)
+    for (model, kind), rows in sorted(by_model.items(), key=lambda item: str(item[0])):
+        summary.append(
+            f"{kind}, `{model}`: {len(rows)} calls, {sum(r.prompt_tokens or 0 for r in rows)} tokens in, "
+            f"{sum(r.completion_tokens or 0 for r in rows)} out, {sum(not r.success for r in rows)} failed, "
+            f"${_cost(rows):.4f}" + ("" if model in PRICES_PER_1M or args.mock else " (price not listed, guessed high)")
+        )
+    summary.append(f"Total cost: ${_cost(usage_rows()):.4f}")
     if checks:
         count = len(checks)
         slowest = sorted(row.latency_ms or 0 for row in checks)
