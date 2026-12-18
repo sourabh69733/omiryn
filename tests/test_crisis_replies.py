@@ -521,9 +521,11 @@ class CrisisInOtherWordsTest(unittest.IsolatedAsyncioTestCase):
         check.assert_not_called()
         self.assertIn("14416", result.messages[-1]["content"])
 
-    async def test_no_answer_from_the_check_keeps_the_normal_reply_and_is_traced(self) -> None:
+    async def test_no_answer_from_the_check_keeps_the_normal_reply_with_a_note_and_is_traced(self) -> None:
         result, _ = await self._turn("kal office jana hai", AsyncMock(return_value=None), self._by_prompt("Kitne baje?", "x"))
-        self.assertEqual(result.messages[-1]["content"], "Kitne baje?")
+        # The note itself is tested in test_crisis_outage.py.
+        self.assertEqual(result.messages[-2]["content"], "Kitne baje?")
+        self.assertEqual(result.messages[-1]["safety"], "helpline_note")
         steps = [(s["step_name"], s["status"]) for s in list_agent_trace_steps(trace_id=result.trace_id, user_id=USER_ID)]
         self.assertIn(("crisis_check", "failed"), steps)
 
