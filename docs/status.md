@@ -27,7 +27,7 @@ its own doc, linked from the item.
 
 ## Need you
 - **Decide first: run the 30-day test soon, or pause GCP.** The test needs a deploy and the database. Pausing means backup, test restore, then deleting `omiryn-postgres` (about $10 a month); sign-up and chat stop until it is restored. Plan: [gcp-pause-plan.md](gcp-pause-plan.md). DealDost shares the project, so billing stays on.
-- Push `feature/ask-my-ai`: its newest commits exist only on this Mac.
+- Push `feature/ask-my-ai`: its 32 newest commits exist only on this Mac. The GitHub repo is public, so decide first whether it should be private. Scan of those commits: no keys, passwords or private emails.
 - Read the real crisis replies before real users see them (`.claude/worktrees/crisis-replies-fix/reports/evals/2026-12-17/194034__crisis.md`, local only).
 - Old growth worktree: may its two unfinished edits be undone? The finished work is merged.
 - Go-ahead to deploy, and which GCP project (old `omiryn` is live; new `omiryn-513607` needs the payment you declined). Web search and places have no keys on the live service: add them, or soften the "place to eat nearby" line.
