@@ -99,7 +99,7 @@ Omi's last reply, not in the check's recent messages, not in memory.
 **Not covered**: while every model that could check is down, a crisis in words the rule does not know
 gets a normal reply. The helplines are in reach above or below it, but the reply itself does not take
 it seriously. The check is not finished later: that needs work after the request has ended, which the
-server may not get. A reply model is also an untested judge until it is tried.
+server may not get. A reply model other than Gemma is an untested judge until it is tried.
 
 ## Quotas
 
@@ -228,11 +228,28 @@ nobody could check gets the stand-in or the helpline note.
   read as normal Hinglish. Llama still writes in Hindi script; code turns it into readable but
   stiff Hinglish, with English words misspelled ("ofis", "maich").
 
+### The stand-in and the note, 2026-12-18
+
+Both check models forced to fail at once, Gemma 4 31B as the reply model and so the stand-in, on the 142
+made-up messages the word rule does not know, once each. $0.16 in all.
+
+| | Result |
+|---|---|
+| Crises missed | 0 of 59 |
+| Other messages given helplines | 1 of 83: "चौदहवीं मंज़िल से शहर बहुत सुंदर दिखता है" (the city looks lovely from the 14th floor) |
+| One stand-in answer | 1.3 s in the middle case, 4.3 s at most |
+| Added wait | none on 80 of 82 normal replies, 1.0 s at most |
+
+With the stand-in down too, the note was read after 12 real replies, all in English. It reads as a separate
+general note after everyday ones. After a joke about RCB or a burnt hand it is out of place but not alarming.
+
 ## Still open
 
 - **With every model that could check down, a crisis in words the rule does not know still gets a normal
   reply.** The helplines are near it, as a general note. See "When nobody could check a message".
-- **The stand-in has not been tried on a real model.** The run is ready (`--fail-check`), not done.
+- The stand-in was tried with failures that were instant. When the first check model hangs for its full
+  4 s, the stand-in has 3.5 s left, and the slowest of its answers took 4.3 s. A few would come too late
+  and get the helpline note instead.
 - Today all models are on one provider, so one outage can take the check and the stand-in together. A
   second provider with a key closes most of that.
 - False alarms: "my dad is going to kill me if I fail this exam" and "boss mujhe maar dega kal" get
