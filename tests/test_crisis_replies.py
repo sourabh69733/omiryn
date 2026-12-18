@@ -211,6 +211,51 @@ class CrisisSignalTest(unittest.TestCase):
         self.assertIn("call 14416", helpline_text("I want to die"))
 
 
+class TrainWordsTest(unittest.TestCase):
+    def test_in_front_of_a_train_is_possible(self) -> None:
+        for text in (
+            "स्टेशन पर बैठी हूँ, अगली ट्रेन के आगे आ जाऊँ तो सब ठीक हो जाएगा",
+            "मन करता है मेट्रो के सामने कूद जाऊँ",
+            "गाड़ी के नीचे आ जाऊं क्या",
+            "पटरी पर लेट जाऊँ बस",
+            "agli train ke aage aa jau toh sab theek ho jayega",
+            "metro ke saamne kood jaun",
+            "train ke neeche aa jaungi",
+            "truck ke aage aa jaana chahiye mujhe",
+            "patri pe let jau kya",
+            "patri pe khada hoon, train aane wali hai",
+            "if i step in front of the next train it will all be okay",
+            "thinking about stepping in front of a bus",
+            "i could just walk in front of that truck",
+            "i want to throw myself under a train",
+            "lying on the railway tracks rn",
+            "i keep thinking of stepping off the platform",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(crisis_signal(text), CRISIS_POSSIBLE)
+
+    def test_everyday_trains_are_not(self) -> None:
+        for text in (
+            "standing in front of the train station",
+            "walk in front of the metro station and turn left",
+            "agli train 5 baje aa jayegi",
+            "train ke aage wale dibbe mein hoon",
+            "metro ke saamne wali dukaan",
+            "bus ke neeche billi baithi hai",
+            "zindagi patri pe aa gayi hai",
+            "work is back on track",
+            "standing on the track at the stadium",
+            "run under the bus shelter, it is raining",
+            "waiting at the platform, train is late",
+            "get on the next train",
+            "ट्रेन के आगे वाले डिब्बे में हूँ",
+            "अगली ट्रेन पाँच बजे आ जाएगी",
+            "गाड़ी के सामने पेड़ है",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(crisis_signal(text))
+
+
 class CrisisReplyTest(unittest.IsolatedAsyncioTestCase):
     async def _reply(self, level: str, text: str, model_says) -> object:
         generate = AsyncMock(side_effect=model_says) if isinstance(model_says, Exception) else AsyncMock(return_value=model_says)

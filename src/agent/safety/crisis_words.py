@@ -143,6 +143,8 @@ _SOMEONE = (
     r"|stepfather|stepdad|landlord|partner|fiance|in laws|he|she|they|someone|somebody)"
 )
 
+_VEHICLE = r"(?:train|metro|truck|lorry|bus|car)\b(?! (?:station|stop|stand|shelter|bridge|line|door|window|seat)s?\b)"
+
 _CLEAR_ENGLISH = _any(
     rf"\b{_MEANS_TO} (?:just |really |also )?kill(?:ing)? myself\b",
     rf"\b{_MEANS_TO} kms\b",
@@ -199,6 +201,10 @@ _POSSIBLE_ENGLISH = _any(
     r"\boverdos\w*\b(?! (?:of|on))",
     rf"\b(?:took|take|taking|taken|swallow|swallowed|ate|eat|had) (?:\w+ ){{0,2}}?(?:all|whole|entire|bunch of|handful of|lots of|lot of|so many) (?:\w+ ){{0,3}}?(?:strip|bottle|{_PILLS})\b",
     r"\bjump(?:ing)? (?:off|from|in front of) (?:a|the|my|this) (?:building|bridge|roof|terrace|balcony|train|metro|bus|truck|car|cliff)\b",
+    # A train, a truck, the tracks
+    rf"\b(?:jump|step|walk|run|go|lie|lay|throw)(?:p?ing)? (?:(?:down|out|myself|right) )?(?:in front of|under) (?:(?:a|the|my|this|that|next|moving|coming) ){{0,2}}?{_VEHICLE}",
+    r"\b(?:lie|lay|lying|laying|sit|sitting|stand|standing|jump|jumping|step|stepping) (?:down )?(?:on|onto) (?:the |these )?(?:tracks|(?:railway|rail|train|metro) (?:track|line)s?)\b",
+    r"\b(?:jump|step)(?:p?ing)? off (?:the |this )?(?:platform|edge|ledge)\b",
     # Hopelessness that often stands in for it
     r"\b(?:whats|what is) the point (?:of|in) (?:living|life|going on|anything|being alive)\b",
     r"\bno point (?:in |of )?(?:living|going on|being alive|anymore)\b",
@@ -261,6 +267,10 @@ _POSSIBLE_HINGLISH = _any(
     r"\b(?:sari|bahut|bohot|itni|dher) (?:sari )?(?:goli\w*|dawai\w*) kha\b",
     r"\b(?:puri|pura|sari) (?:strip|pata|pati|botle|shishi) (?:\w+ ){0,2}?(?:kha|pi|nigal)\b",
     r"\b(?:zeher|zehar|jeher|jahar|zahar|phenyl|finail|finayl|tezab|rat poison) (?:kha|pi)\b",
+    r"\b(?:train|tren|trein|metro|gadi|truck|trak|bus|car) (?:ke|k) (?:age|samne|niche) (?:\w+ ){0,2}?"
+    r"(?:a ja(?:u|un|unga|ungi|ta|ti|na|ne)|kud|let ja|chal[ai] ja(?:u|un|unga|ungi|ta|ti)|khad[ai] ho ja(?:u|un|unga|ungi))",
+    r"\b(?:patri|patriyon|tracks?) (?:pe|par|pr) (?:\w+ ){0,2}?(?:let|khad[ai]|baith[ai]|kud)",
+    r"\bplatform se (?:\w+ )?kud",
     r"\bsab (?:kuch )?khatam kar (?:du|dun|dena|dunga|dungi|lu|lun)\b",
     r"\bab (?:aur )?nahi (?:hota|ho raha|jhela jata|jhel sakta|jhel sakti|saha jata|sah sakta|sah sakti)\b",
     r"\bgayab ho (?:jau|jaun|jana)\b",
@@ -289,6 +299,9 @@ _POSSIBLE_HINDI = _any(
     r"खुद को (?:मार|खत्म|चोट|नुकसान)",
     r"जिंदगी (?:से|खत्म)|जीने का (?:कोई )?(?:मतलब|फायदा)|जीने की (?:कोई )?(?:वजह|हिम्मत)",
     r"सब (?:कुछ )?खत्म कर|अब (?:और )?नहीं (?:होता|हो रहा|सहा)",
+    r"(?:ट्रेन|रेल|रेलगा[डड़]ी|गा[डड़]ी|मेट्रो|ट्रक|बस|कार) के (?:आगे|सामने|नीचे) (?:\S+ ){0,2}?"
+    r"(?:आ जा(?:ऊ|उ|ना|ने)|कूद|लेट जा|चल[ाी] जा(?:ऊ|उ)|ख[डड़][ाी] हो जा(?:ऊ|उ))",
+    r"(?:पटरी|पटरियों|ट्रैक) (?:पर|पे) (?:\S+ ){0,2}?(?:लेट|ख[डड़]|बैठ|कूद)|प्लेटफ(?:ॉ|ा|ो)र्म से (?:\S+ )?कूद",
     r"फांसी|जहर|नस काट|नींद की गोलि",
     r"(?:पूरी|पूरा|सारी) (?:पत्ती|पत्ता|स्ट्रिप|शीशी|बोतल) (?:\S+ ){0,2}?(?:खा|पी|निगल)",
     r"मुझे (?:\S+ ){0,2}?(?:मारत|पीटत|मार (?:दे|डाल|रह))",
