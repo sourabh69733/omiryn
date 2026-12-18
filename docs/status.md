@@ -1,18 +1,18 @@
 # Status
 
-Updated: 2026-12-17
+Updated: 2026-12-18
 
 Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
-- Reply fixes before the 30-day test, worker local_41fd9f43, approved 2026-12-17: no egging on jokes about self-harm, fitting advice for abuse at home and high places, readable replies to Hindi script, and `safety.html` without "looking for new friends".
+- Reply fixes before the 30-day test, worker local_41fd9f43, resumed 2026-12-18: 9 commits on `claude/crisis-replies-fix`, not merged. Left: read the last real-model results, docs, full gate. It makes prompt v4.8 the default.
 - Crisis replies, `?ref=` counts and the chat-first landing pages: merged into `feature/ask-my-ai` on 2026-12-17 (7855efc4), full gate passes after the merge. Not pushed or deployed. Real-model try on 121 made-up messages: 3 of 61 crises missed at first sight, 0 after tuning on those same messages, 9 of 60 false alarms.
 - [vision.md](vision.md) and [needs.md](needs.md) signed off by the owner on 2026-12-15; targets and rules for the 30-day test are in [growth/aim.md](growth/aim.md). Committed on `feature/ask-my-ai`; that branch is now on GitHub.
-- Working branch is `feature/ask-my-ai` (147 commits ahead of `main`); the one gate passed on 2026-12-17.
+- Working branch is `feature/ask-my-ai` (149 commits ahead of `main`); the one gate passed on 2026-12-17.
 
 ## Next
-- Deploy: the live server runs 3 November code; after it, the env settings and scripts in [progress.md](progress.md) section 6.
+- Deploy: the live API runs `52593c5b` from 2026-12-06 (an earlier note here said 3 November, which was wrong); the websites are older. Steps: [deploy-checklist.md](deploy-checklist.md).
 - Stranger test after the deploy: sign up as an outsider, first reply, `?ref=` counts ([stranger-check.md](growth/stranger-check.md)).
 - Merge `feature/ask-my-ai` into `main`.
 - Privacy: run `scripts/data_ops/scrub_debug_text.py --apply` on prod after a backup.
@@ -26,10 +26,11 @@ its own doc, linked from the item.
 - Android app on `mobile/android` (own worktree): not merged or pushed; iOS parked.
 
 ## Need you
-- GCP cost: you asked on 2026-12-17 to stop paying while there are no users. The database `omiryn-postgres` is almost all of it, and only stopping it saves very little. Suggested: make and test a backup, then delete that database. Billing off for the whole project `omiryn` would also hit DealDost, which keeps its data, sign-in and secrets there. Either way the live app stops working until the backup is restored, so the deploy and the 30-day test wait.
+- **Decide first: run the 30-day test soon, or pause GCP.** The test needs a deploy and the database. Pausing means backup, test restore, then deleting `omiryn-postgres` (about $10 a month); sign-up and chat stop until it is restored. Plan: [gcp-pause-plan.md](gcp-pause-plan.md). DealDost shares the project, so billing stays on.
+- Push `feature/ask-my-ai`: its newest commits exist only on this Mac.
 - Read the real crisis replies before real users see them (`.claude/worktrees/crisis-replies-fix/reports/evals/2026-12-17/194034__crisis.md`, local only).
 - Old growth worktree: may its two unfinished edits be undone? The finished work is merged.
-- Go-ahead to deploy, and which GCP project (old `omiryn` is live; new `omiryn-513607` needs the payment you declined).
+- Go-ahead to deploy, and which GCP project (old `omiryn` is live; new `omiryn-513607` needs the payment you declined). Web search and places have no keys on the live service: add them, or soften the "place to eat nearby" line.
 - Ask my AI: privacy wording, lawyer review, and a try on your phone inside Instagram and WhatsApp.
 - 30-day test: which [stranger check](growth/stranger-check.md) blockers must be fixed before it starts, and what to do if 8 or more return but fewer than 5 say "very disappointed" (the rules don't cover it).
 - Vision: four smaller lines in [vision.md](vision.md) still say `TODO: confirm`.
