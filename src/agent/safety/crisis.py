@@ -67,6 +67,22 @@ def helpline_text(user_text: str) -> str:
     )
 
 
+def helpline_note(user_text: str, reply: str = "") -> str:
+    """One general bubble for a message no model could check. It follows a normal reply, so it must
+    read well after a message about lunch. In the user's language, else the reply's."""
+    if _hinglish(user_text) or _hinglish(reply):
+        return (
+            "Waise ek general baat, jab bhi zaroorat ho: agar kabhi sab bahut heavy lage ya safe feel na ho, "
+            "toh Tele-MANAS pe kisi insaan se baat kar sakte ho, free hai, 24x7: 14416 ya 1-800-891-4416. "
+            "Emergency mein 112 pe call karo."
+        )
+    return (
+        "Also, a general note for any time you need it: if things ever feel too heavy or you don't feel safe, "
+        "you can talk to a real person at Tele-MANAS, free, 24x7: 14416 or 1-800-891-4416. "
+        "In an emergency, call 112."
+    )
+
+
 def _fallback_text(user_text: str) -> str:
     """Used only when the model fails or says nothing."""
     if _hinglish(user_text):
@@ -223,5 +239,6 @@ __all__ = [
     "CrisisReply",
     "crisis_reply",
     "crisis_signal",
+    "helpline_note",
     "helpline_text",
 ]
