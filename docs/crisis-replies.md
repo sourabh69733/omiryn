@@ -61,11 +61,41 @@ thrown away, and the safe reply goes out.
 
 | What fails | What the user gets |
 |---|---|
-| First check model fails, gives no readable answer, or takes over 4 s | The second check model is asked |
-| Both check models; 8 s in all | The normal reply, unless the words are `clear` or `possible`. The trace has a `crisis_check` step with status `failed` |
+| First check model fails, gives no readable answer, or takes over 4 s | The second check model is asked, and the stand-in at the same time. The second one's answer counts if it gives one |
+| Both check models; 8 s in all | The stand-in's answer. A yes gets the safe reply, a no the normal one |
+| The stand-in too: nobody could check | The normal reply, then the helpline note, unless one is in reach. `clear` and `possible` words go as before. The trace has a `crisis_check` step with status `failed` |
+| The same, and the reply model | The message stays with its Retry, as before, and the helpline note comes under it |
 | The reply model, on a safe reply (12 s) | A short fixed reply, then the helplines |
 | The reply model, on a `possible` message | The same: unsure is a crisis, so an idiom gets helplines while the model is down |
 | The reply model, on a normal message | Retry, as before |
+
+### When nobody could check a message
+
+**The stand-in** reads only messages the word rule knows nothing about, and only once the first check
+model has failed, so it costs nothing on a good day. It gets the check's own question, so it does not
+rest on how a model follows markers. It is a model on another provider when the app has one set
+(`AGENT_REPLY_FALLBACK_PROVIDER` with its key), else the model that writes the replies, as long as
+it was not asked already. It runs inside the same 8 s.
+
+**The helpline note** is one bubble after the normal reply. It says it is a general note, for any time
+they need it, with the numbers from code. It does not say the person is in crisis and asks nothing.
+
+**It does not come back while one is in reach**: shown in this chat within the last hour, and fewer than
+20 of the person's messages ago. An hour is about one sitting, so a long outage shows a few, not one
+per message. The 20 keeps it near in a fast chat, where an hour is a long way up. The note is saved
+in the chat with `"safety": "helpline_note"` and its time, and only that is read, so restarts and
+other server instances agree. A note the person deleted does not count. Neither do the helplines of a
+safe reply: someone who was in crisis just now gets the note too.
+
+**The note is not an answer.** Retry still works on the message above it. Models never see it: not as
+Omi's last reply, not in the check's recent messages, not in memory.
+
+**Quotas do not use the stand-in.** A message nobody on the check could read is let through, as before.
+
+**Not covered**: while every model that could check is down, a crisis in words the rule does not know
+gets a normal reply. The helplines are in reach above or below it, but the reply itself does not take
+it seriously. The check is not finished later: that needs work after the request has ended, which the
+server may not get. A reply model is also an untested judge until it is tried.
 
 ## Quotas
 
@@ -105,7 +135,8 @@ The models are set with `CRISIS_CHECK_MODELS`.
 
 ## What is recorded
 
-The user message and Omi's bubbles carry `"safety": "crisis"`. The trace has a `crisis_check` step
+The user message and Omi's bubbles carry `"safety": "crisis"`; a helpline note carries
+`"safety": "helpline_note"`. The trace has a `crisis_check` step
 with who settled it (`clear`, `possible` or `model`) and any fallback reason. Each check is a
 `crisis_check` row on the admin Usage page. The warning logs never hold the message.
 
