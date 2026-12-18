@@ -15,6 +15,8 @@ from fastapi import BackgroundTasks, HTTPException
 
 from security.auth import CurrentUser
 
+from agent.safety import UncheckedReplyError
+
 from ..chat_service import CommittedReply, save_unanswered_message
 from ..config import WEB_APP_URL
 from ..reply_bursts import BurstOutput, answer_burst, join
@@ -73,6 +75,8 @@ async def handle_channel_message(
         if not isinstance(error, HTTPException):
             logger.exception("channel.reply.failed channel=%s", sender.channel)
         await sender.send_text(chat_id, failure_text(error) if isinstance(error, HTTPException) else REPLY_FAILED)
+        if isinstance(error, UncheckedReplyError):
+            await sender.send_text(chat_id, error.note)
 
 
 def failure_text(error: HTTPException) -> str:

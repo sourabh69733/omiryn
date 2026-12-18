@@ -29,7 +29,13 @@ from agent.cognition.background.memory_run.service import (
     should_schedule_idle_background_cognition,
 )
 from agent.runtime.orchestrator import run_agent_turn
-from agent.safety import crisis_signal, reads_as_crisis
+from agent.safety import (
+    crisis_signal,
+    helpline_note_message,
+    helplines_in_reach,
+    is_helpline_note,
+    reads_as_crisis,
+)
 from agent.shared.clock import utc_now, utc_now_iso
 from agent.shared.timeline import parse_time
 from agent.providers import agent_runtime_status
@@ -348,6 +354,8 @@ async def _run_turn(
         style_source_id=conversation.agent_style_source_id,
         **({"reply_to": pending["reply_to"]} if pending.get("reply_to") else {}),
         **({"unanswered_count": unanswered_count} if unanswered_count > 1 else {}),
+        # From the whole chat: on a Retry the note sits below the message being answered.
+        **({"helplines_in_reach": True} if helplines_in_reach(conversation.messages) else {}),
     )
 
 
@@ -532,16 +540,21 @@ async def commit_reply(
     )
 
 
-def mark_unanswered_failed(user: CurrentUser, conversation_id: str) -> None:
-    """The reply failed: the web chat shows these messages with a Retry."""
+async def mark_unanswered_failed(user: CurrentUser, conversation_id: str, helpline_note: str | None = None) -> None:
+    """The reply failed: the web chat shows these messages with a Retry. `helpline_note` goes under
+    them when nobody could check them for a crisis."""
     conversation = _get_existing_conversation(conversation_id, user)
 
     def mark(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for index in _unanswered_indexes(messages):
             messages[index]["delivery_status"] = REPLY_FAILED
+        if helpline_note:
+            messages.append(helpline_note_message(helpline_note))
         return messages
 
     _change_messages(conversation, user, mark)
+    if helpline_note:
+        await _publish_new_messages(conversation, len(conversation.messages) - 1)
 
 
 async def enforce_reply_quota(user: CurrentUser, conversation_id: str, messages: list[dict[str, Any]]) -> None:
@@ -565,11 +578,12 @@ async def enforce_reply_quota(user: CurrentUser, conversation_id: str, messages:
 
 
 def _unanswered_indexes(messages: list[dict[str, Any]]) -> list[int]:
-    """User messages after Omi's last answer, oldest first. A reaction or a chosen silence is one."""
+    """User messages after Omi's last answer, oldest first. A reaction or a chosen silence is one;
+    a helpline note is not."""
     indexes: list[int] = []
     for index in range(len(messages) - 1, -1, -1):
         message = messages[index]
-        if message.get("deleted"):
+        if message.get("deleted") or is_helpline_note(message):
             continue
         if message.get("role") != "user" or message.get("reaction") or message.get("no_reply"):
             break
