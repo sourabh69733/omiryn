@@ -24,6 +24,7 @@ from agent.providers import _provider_messages, generate_agent_reply
 from agent.providers.shared.messages import reply_window, summarized_through
 from agent.providers.shared.model_catalog import preferred_reply_model
 from agent.runtime.steps import visible_reply
+from agent.safety import without_helpline_notes
 from agent.shared.clock import utc_now
 from agent.shared.timeline import day_part, humanize_gap, parse_time, relative_day, user_zone
 from realtime import conversation_event, realtime_hub
@@ -600,7 +601,7 @@ async def _initiative_text(
     cue: str,
     max_tokens: int,
 ) -> str:
-    messages = conversation["messages"]
+    messages = without_helpline_notes(conversation["messages"])
     package = await asyncio.to_thread(
         build_model_context_package,
         conversation_id=conversation["id"],
