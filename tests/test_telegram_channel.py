@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from agent.runtime.orchestrator import AgentTurnResult
 from agent.runtime.steps import turn_notes as _turn_notes
+from agent.safety import UncheckedReplyError
 from agent.shared.clock import utc_now
 from api.main import app, current_user
 from api.routes import channel_replies
@@ -217,6 +218,18 @@ class TelegramChannelTest(_TelegramTestBase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._sent_texts(), [telegram_routes._REPLY_FAILED])
         self.assertEqual(self._telegram_chat()["messages"][0]["delivery_status"], "failed")
+
+    def test_a_failed_reply_nobody_could_check_also_sends_the_helplines(self) -> None:
+        self._connect()
+        self.sent.reset_mock()
+
+        with patch("api.main.run_agent_turn", AsyncMock(side_effect=UncheckedReplyError("note 14416"))):
+            self._webhook("hi", update_id=2)
+
+        self.assertEqual(self._sent_texts(), [telegram_routes._REPLY_FAILED, "note 14416"])
+        message, note = self._telegram_chat()["messages"]
+        self.assertEqual(message["delivery_status"], "failed")
+        self.assertEqual((note["safety"], note["content"]), ("helpline_note", "note 14416"))
 
     def test_non_text_messages_get_a_short_note(self) -> None:
         self._connect()
