@@ -69,12 +69,16 @@ from agent.observability.usage import (
     VIBE_VERIFY,
 )
 
+from agent.providers.companion.service import reply_fallback_target
 from agent.providers.shared.config import _provider_name
 from agent.providers.shared.errors import AgentProviderError
 from agent.providers.shared.json_utils import _parse_json_object
 from agent.providers.shared.messages import _conversation_and_context_text, _messages_for_profile_extraction, _user_message_count
 from agent.providers.shared.mock import _mock_deep_profile_facts, _mock_llm_data_point_reviews, _mock_llm_data_points, _mock_profile
 from .normalization import _deep_fact_extraction_text, _normalize_deep_profile_facts
+from agent.providers.gateway.claude import claude_key, is_claude
+from agent.providers.gateway.claude_chat import claude_chat
+from agent.providers.gateway.registry import provider_model
 from agent.providers.gateway.router import provider_chat
 from agent.providers.shared.usage_events import _record_usage_event, usage_booked_to
 
@@ -522,6 +526,9 @@ _DEFAULT_CRISIS_CHECK_MODELS = {
 }
 _CRISIS_CHECK_SECONDS_PER_MODEL = 4.0
 _CRISIS_CHECK_MAX_TOKENS = 60
+# Room for a reply model that says a few words before the answer.
+_CRISIS_STAND_IN_MAX_TOKENS = 300
+_CRISIS_ANSWER_MARGIN_SECONDS = 0.5
 
 
 def crisis_check_models(provider: str) -> list[str | None]:
@@ -531,37 +538,121 @@ def crisis_check_models(provider: str) -> list[str | None]:
     return named or list(_DEFAULT_CRISIS_CHECK_MODELS.get(provider) or [None])
 
 
-async def check_crisis(text: str, *, conversation_id: str) -> bool | None:
+async def check_crisis(
+    text: str,
+    *,
+    conversation_id: str,
+    stand_in: bool = False,
+    reply_model: str | None = None,
+    timeout_seconds: float = 8.0,
+) -> bool | None:
     """Whether a message shows a crisis, from the first model that answers yes or no; None when
-    none did."""
+    none did.
+
+    With `stand_in`, once the first model fails a model the check does not use is asked next to the
+    ones left, all within `timeout_seconds`. Its answer counts only when none of them gives one:
+    they are the ones that were measured."""
+    started = asyncio.get_running_loop().time()
     provider = _provider_name()
     if provider == "mock":
         return False
-    for name in crisis_check_models(provider):
-        try:
-            content = await asyncio.wait_for(
-                provider_chat(
-                    provider=provider,
-                    system_prompt=CRISIS_CHECK_SYSTEM_PROMPT,
-                    messages=[{"role": "user", "content": text}],
-                    temperature=0,
-                    conversation_id=conversation_id,
-                    request_kind=CRISIS_CHECK,
-                    model=name,
-                    timeout_seconds=_CRISIS_CHECK_SECONDS_PER_MODEL,
-                    max_tokens=_CRISIS_CHECK_MAX_TOKENS,
-                    response_format={"type": "json_object"},
-                ),
-                _CRISIS_CHECK_SECONDS_PER_MODEL,
-            )
-            answer = _parse_json_object(content).get("crisis")
-        except Exception as error:
-            logger.warning("agent.crisis_check.model_failed model=%s error=%s", name, type(error).__name__)
-            continue
-        if isinstance(answer, bool):
+    first, *rest = crisis_check_models(provider)
+    answer = await _ask_crisis(text, provider, first, conversation_id)
+    if answer is not None:
+        return answer
+    other = _crisis_stand_in(provider, [first, *rest], reply_model) if stand_in else None
+    if other is None:
+        return await _ask_crisis_in_turn(text, provider, rest, conversation_id)
+
+    def left() -> float:
+        # Ends before the caller's own limit, which would throw the answer away.
+        ends = started + timeout_seconds - _CRISIS_ANSWER_MARGIN_SECONDS
+        return max(0.0, ends - asyncio.get_running_loop().time())
+
+    own = asyncio.create_task(_ask_crisis_in_turn(text, provider, rest, conversation_id))
+    spare = asyncio.create_task(
+        _ask_crisis(text, *other, conversation_id, seconds=left(), max_tokens=_CRISIS_STAND_IN_MAX_TOKENS)
+    )
+    try:
+        for asked in (own, spare):
+            await asyncio.wait([asked], timeout=left())
+            if asked.done() and asked.result() is not None:
+                return asked.result()
+        return None
+    finally:
+        own.cancel()
+        spare.cancel()
+
+
+async def _ask_crisis_in_turn(
+    text: str, provider: str, names: list[str | None], conversation_id: str
+) -> bool | None:
+    for name in names:
+        answer = await _ask_crisis(text, provider, name, conversation_id)
+        if answer is not None:
             return answer
-        logger.warning("agent.crisis_check.unreadable model=%s", name)
     return None
+
+
+async def _ask_crisis(
+    text: str,
+    provider: str,
+    model: str | None,
+    conversation_id: str,
+    *,
+    seconds: float | None = None,
+    max_tokens: int = _CRISIS_CHECK_MAX_TOKENS,
+) -> bool | None:
+    """One model's yes or no; None when it fails, is slow, or gives no readable answer."""
+    seconds = _CRISIS_CHECK_SECONDS_PER_MODEL if seconds is None else seconds
+    messages = [{"role": "user", "content": text}]
+    if is_claude(model):
+        call = claude_chat(
+            CRISIS_CHECK_SYSTEM_PROMPT,
+            messages,
+            model=str(model),
+            conversation_id=conversation_id,
+            request_kind=CRISIS_CHECK,
+            timeout_seconds=seconds,
+            max_tokens=max_tokens,
+        )
+    else:
+        call = provider_chat(
+            provider=provider,
+            system_prompt=CRISIS_CHECK_SYSTEM_PROMPT,
+            messages=messages,
+            temperature=0,
+            conversation_id=conversation_id,
+            request_kind=CRISIS_CHECK,
+            model=model,
+            timeout_seconds=seconds,
+            max_tokens=max_tokens,
+            response_format={"type": "json_object"},
+        )
+    try:
+        answer = _parse_json_object(await asyncio.wait_for(call, seconds)).get("crisis")
+    except Exception as error:
+        logger.warning("agent.crisis_check.model_failed model=%s error=%s", model, type(error).__name__)
+        return None
+    if isinstance(answer, bool):
+        return answer
+    logger.warning("agent.crisis_check.unreadable model=%s", model)
+    return None
+
+
+def _crisis_stand_in(
+    provider: str, asked: list[str | None], reply_model: str | None
+) -> tuple[str, str | None] | None:
+    """The (provider, model) to ask when the check's own models fail: another provider when the app
+    has one set with a key, else the reply model. None when that leaves only models already asked."""
+    if is_claude(reply_model) and not claude_key():
+        reply_model = None
+    backup = reply_fallback_target(provider, reply_model)
+    if backup and backup[0] != provider:
+        return backup
+    own = provider_model(provider)
+    used = {name or own for name in asked}
+    return next(((provider, name) for name in (reply_model, own) if name and name not in used), None)
 
 
 async def write_vibe_intro(

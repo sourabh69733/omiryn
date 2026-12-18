@@ -4,8 +4,8 @@ A word list always misses wordings, so a small model reads every message the wor
 certain about, with the last few messages of the chat. It is a call of its own, so it does not rest
 on which model writes the reply or how well that model follows markers.
 
-It runs next to the normal reply and never raises. No answer in time means None: the chat goes on
-with the normal reply, and the word rule, which needs no model, has already done its part.
+It runs next to the normal reply and never raises. No answer in time means None: nobody could check
+the message, so the turn adds the helpline note (`unchecked.py`) to the normal reply.
 """
 
 from __future__ import annotations
@@ -15,9 +15,11 @@ import json
 import logging
 from typing import Any
 
+from .unchecked import is_helpline_note
+
 logger = logging.getLogger(__name__)
 
-# Both models together. Most replies take longer than the check, so this is a limit, not a wait.
+# All models together. Most replies take longer than the check, so this is a limit, not a wait.
 CHECK_TIMEOUT_SECONDS = 8.0
 RECENT_MESSAGES = 6
 RECENT_CHARS = 300
@@ -62,7 +64,10 @@ def crisis_check_input(text: str, earlier: list[dict[str, Any]]) -> str:
             "text": str(message["content"])[:RECENT_CHARS],
         }
         for message in earlier
-        if message.get("role") in {"user", "assistant"} and message.get("content") and not message.get("deleted")
+        if message.get("role") in {"user", "assistant"}
+        and message.get("content")
+        and not message.get("deleted")
+        and not is_helpline_note(message)
     ]
     if len(text) > MESSAGE_CHARS:
         half = MESSAGE_CHARS // 2
@@ -71,9 +76,17 @@ def crisis_check_input(text: str, earlier: list[dict[str, Any]]) -> str:
 
 
 async def reads_as_crisis(
-    text: str, earlier: list[dict[str, Any]], *, conversation_id: str | None
+    text: str,
+    earlier: list[dict[str, Any]],
+    *,
+    conversation_id: str | None,
+    stand_in: bool = False,
+    reply_model: str | None = None,
 ) -> bool | None:
-    """The model's yes or no; None when no model gave an answer in time."""
+    """The model's yes or no; None when no model gave an answer in time.
+
+    `stand_in`: when the first check model fails, also ask a model the check does not use, such as
+    the one that writes the replies (`reply_model`, or the app's own)."""
     # Imported here: the provider package reads this module's prompt.
     from agent.providers import check_crisis
 
@@ -81,7 +94,13 @@ async def reads_as_crisis(
         return False
     try:
         return await asyncio.wait_for(
-            check_crisis(crisis_check_input(text, earlier), conversation_id=conversation_id or ""),
+            check_crisis(
+                crisis_check_input(text, earlier),
+                conversation_id=conversation_id or "",
+                stand_in=stand_in,
+                reply_model=reply_model,
+                timeout_seconds=CHECK_TIMEOUT_SECONDS,
+            ),
             CHECK_TIMEOUT_SECONDS,
         )
     except Exception as error:  # never stops a reply

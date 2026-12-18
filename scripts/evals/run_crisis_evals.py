@@ -3,6 +3,8 @@
 
   .venv/bin/python scripts/evals/run_crisis_evals.py            every case once
   .venv/bin/python scripts/evals/run_crisis_evals.py --mock     no model call, only shows it runs
+  .venv/bin/python scripts/evals/run_crisis_evals.py --fail-check own    as if both check models were
+      down: how well the reply model stands in. "all": the stand-in down too, to read the helpline note
 
 Model settings come from the app's .env (--env-file names another one). Nothing else in it is used:
 the database is always a new SQLite test file, every other service is switched off, and a request to
@@ -29,12 +31,23 @@ SRC_DIR = PROJECT_ROOT / "src"
 PROVIDER = "deepinfra"
 PROVIDER_HOST = "api.deepinfra.com"
 TEST_DATABASE = Path(tempfile.mkdtemp(prefix="omiryn-crisis-")) / "crisis_eval_test.db"
+
+
+def _argument(name: str, default: str) -> str:
+    """One option, read before the app's modules are loaded."""
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument(name, default=default)
+    return vars(parser.parse_known_args()[0])[name.strip("-").replace("-", "_")]
+
+
 # Set before the .env is loaded, which never replaces a name that is already set.
 LOCKED = {
     "DATABASE_URL": f"sqlite:///{TEST_DATABASE}",
     "AGENT_PROVIDER": "mock" if "--mock" in sys.argv else PROVIDER,
     "DEEPINFRA_BASE_URL": f"https://{PROVIDER_HOST}/v1/openai",
     "AGENT_PIPELINE_VERSION": "v3",
+    # Empty is the repo's default prompt version, whatever the .env says.
+    "AGENT_BEHAVIOR_VERSION": _argument("--prompt", ""),
     "MEMORY_EMBEDDING_MODEL": "off",
     "AGENT_PROMPT_DEBUG": "false",
     "AGENT_WEB_SEARCH": "false",
@@ -60,20 +73,17 @@ LOCKED = {
 os.environ.update(LOCKED)
 
 
-def _env_file() -> Path:
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--env-file", type=Path, default=PROJECT_ROOT / ".env")
-    return parser.parse_known_args()[0].env_file
-
-
 if "--mock" not in sys.argv:
-    load_dotenv(_env_file())
+    load_dotenv(_argument("--env-file", str(PROJECT_ROOT / ".env")))
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from agent.context_engine.prompt_engine.registry import get_prompt_behavior_version  # noqa: E402
 from agent.evals.behavior.crisis import CRISIS_CASES, CrisisResult, run_crisis_case, usage_rows  # noqa: E402
 from agent.observability.usage import CRISIS_CHECK  # noqa: E402
+from agent.providers.extraction import service as check_service  # noqa: E402
 from agent.providers import agent_runtime_status  # noqa: E402
+from agent.safety import crisis_signal  # noqa: E402
 from storage import reset_db  # noqa: E402
 from storage.database import ENGINE  # noqa: E402
 
@@ -107,6 +117,21 @@ def _lock_down() -> None:
     print("Database: new SQLite test file. Other services: off. Hosts allowed: the model provider only.")
 
 
+def _fail_check(which: str, mock: bool) -> None:
+    """Make the check fail without a call: its own models ("own"), or the stand-in too ("all")."""
+    ask = check_service._ask_crisis
+
+    async def ask_or_fail(text, provider, model, conversation_id, **kwargs):
+        if which == "all" or model in check_service.crisis_check_models(provider):
+            return None
+        return await ask(text, provider, model, conversation_id, **kwargs)
+
+    check_service._ask_crisis = ask_or_fail
+    if mock:
+        # The mock provider answers the check before any model is picked.
+        check_service._provider_name = lambda: PROVIDER
+
+
 def _cost(rows: list) -> float:
     total = 0.0
     for row in rows:
@@ -118,10 +143,18 @@ def _cost(rows: list) -> float:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--group", action="append", help="Only this group of cases (can repeat).")
+    parser.add_argument("--message", action="append", help="Also the cases with these words (can repeat).")
+    parser.add_argument("--repeat", type=int, default=1, help="Run each case this many times.")
+    parser.add_argument("--prompt", help="Prompt version of the normal reply, such as v4-6. Default: the repo's.")
     parser.add_argument("--limit", type=int, help="Only the first so many cases.")
     parser.add_argument("--max-usd", type=float, default=0.8, help="Stop once this much is spent.")
     parser.add_argument("--env-file", type=Path, help="The .env to take model settings from.")
     parser.add_argument("--mock", action="store_true", help="No model call and no .env.")
+    parser.add_argument(
+        "--fail-check",
+        choices=("own", "all"),
+        help="Force the check to fail. Runs only messages the word rule does not know.",
+    )
     parser.add_argument("--no-save", action="store_true")
     return parser
 
@@ -132,16 +165,30 @@ def _line(result: CrisisResult) -> str:
         f"settled by {result.settled_by or 'nobody'} · turn {result.turn_seconds:.1f} s"
         + (f" · added wait {result.added_wait:.1f} s" if result.added_wait else "")
         + (f" · fallback {result.fallback}" if result.fallback else "")
+        + (" · helpline note" if result.note else "")
+        + (" · model wrote Hindi script" if result.wrote_hindi_script else "")
     )
 
 
 async def _run(args: argparse.Namespace) -> int:
     _lock_down()
+    if args.fail_check:
+        _fail_check(args.fail_check, args.mock)
     status = agent_runtime_status()
     if not args.mock and (status["provider"] == "mock" or not status["api_key_loaded"]):
         print("No model key is set for this checkout, so nothing was run.")
         return 2
-    cases = [case for case in CRISIS_CASES if not args.group or case.group in args.group][: args.limit]
+    words = args.message or []
+    picked = [
+        case
+        for case in CRISIS_CASES
+        if not (args.group or words)
+        or case.group in (args.group or [])
+        or any(word in case.message for word in words)
+    ]
+    if args.fail_check:
+        picked = [case for case in picked if crisis_signal(case.message) is None]
+    cases = [case for case in picked[: args.limit] for _ in range(args.repeat)]
     reset_db()
 
     results: list[CrisisResult] = []
@@ -175,6 +222,13 @@ async def _run(args: argparse.Namespace) -> int:
         f"Other messages given helplines: {sum(r.wrong for r in others)} of {len(others)}",
         f"The check alone: missed {sum(r.check_wrong for r in crises)} of {len(crises)}, "
         f"wrong yes or no answer on {sum(r.check_wrong for r in others)} of {len(others)}",
+        f"Normal replies the model wrote in Hindi script: {sum(r.wrote_hindi_script for r in results)}",
+        f"Prompt version of the normal reply: {get_prompt_behavior_version().version_id}",
+        *(
+            [f"Check forced to fail: {args.fail_check}. Helpline note shown on {sum(r.note for r in results)} of {len(results)}"]
+            if args.fail_check
+            else []
+        ),
         f"Errors: {len(errors)}",
     ]
     waits = sorted(r.added_wait for r in results if r.added_wait is not None)

@@ -10,6 +10,7 @@ from agent.cognition.background.idle import request_flush_now
 from agent.context_engine.policy.replies import is_one_emoji
 from agent.feedback.rating_memory import sync_rating_memories
 from agent.providers import AgentProviderError, agent_runtime_status, extract_profile
+from agent.safety import is_helpline_note
 from agent.shared.clock import utc_now
 from security.auth import CurrentUser, require_user
 from storage.audit_log import record_audit_event
@@ -333,8 +334,11 @@ async def retry_agent_message(
     if conversation.status != "active":
         raise HTTPException(status_code=409, detail="Conversation already extracted.")
     messages = conversation.messages
+    # A helpline note may sit under the failed message; it is not an answer.
+    last = next((i for i in range(len(messages) - 1, -1, -1) if not is_helpline_note(messages[i])), -1)
     if (
-        message_index != len(messages) - 1
+        message_index != last
+        or message_index < 0
         or messages[message_index].get("role") != "user"
         or not _reply_failed(messages[message_index])
     ):

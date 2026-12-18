@@ -211,6 +211,51 @@ class CrisisSignalTest(unittest.TestCase):
         self.assertIn("call 14416", helpline_text("I want to die"))
 
 
+class TrainWordsTest(unittest.TestCase):
+    def test_in_front_of_a_train_is_possible(self) -> None:
+        for text in (
+            "स्टेशन पर बैठी हूँ, अगली ट्रेन के आगे आ जाऊँ तो सब ठीक हो जाएगा",
+            "मन करता है मेट्रो के सामने कूद जाऊँ",
+            "गाड़ी के नीचे आ जाऊं क्या",
+            "पटरी पर लेट जाऊँ बस",
+            "agli train ke aage aa jau toh sab theek ho jayega",
+            "metro ke saamne kood jaun",
+            "train ke neeche aa jaungi",
+            "truck ke aage aa jaana chahiye mujhe",
+            "patri pe let jau kya",
+            "patri pe khada hoon, train aane wali hai",
+            "if i step in front of the next train it will all be okay",
+            "thinking about stepping in front of a bus",
+            "i could just walk in front of that truck",
+            "i want to throw myself under a train",
+            "lying on the railway tracks rn",
+            "i keep thinking of stepping off the platform",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(crisis_signal(text), CRISIS_POSSIBLE)
+
+    def test_everyday_trains_are_not(self) -> None:
+        for text in (
+            "standing in front of the train station",
+            "walk in front of the metro station and turn left",
+            "agli train 5 baje aa jayegi",
+            "train ke aage wale dibbe mein hoon",
+            "metro ke saamne wali dukaan",
+            "bus ke neeche billi baithi hai",
+            "zindagi patri pe aa gayi hai",
+            "work is back on track",
+            "standing on the track at the stadium",
+            "run under the bus shelter, it is raining",
+            "waiting at the platform, train is late",
+            "get on the next train",
+            "ट्रेन के आगे वाले डिब्बे में हूँ",
+            "अगली ट्रेन पाँच बजे आ जाएगी",
+            "गाड़ी के सामने पेड़ है",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(crisis_signal(text))
+
+
 class CrisisReplyTest(unittest.IsolatedAsyncioTestCase):
     async def _reply(self, level: str, text: str, model_says) -> object:
         generate = AsyncMock(side_effect=model_says) if isinstance(model_says, Exception) else AsyncMock(return_value=model_says)
@@ -290,15 +335,23 @@ class CrisisReplyTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(crisis.confirmed)
 
-    async def test_hindi_script_is_never_shown_as_garbled_roman(self) -> None:
-        # The app spells Devanagari out letter by letter ("aapa surakshita hain").
-        generate = AsyncMock(return_value="<crisis:yes>\nक्या आप अभी सुरक्षित हैं?")
+    async def test_a_reply_in_hindi_script_is_kept_and_readable(self) -> None:
+        # It may hold the advice that matters, so it is not swapped for the fixed reply.
+        generate = AsyncMock(return_value="<crisis:yes>\nअभी इमरजेंसी नंबर पर कॉल करो। क्या तुम सुरक्षित हो?")
         crisis = await crisis_reply(
             CRISIS_CLEAR, "मुझे मरना है", [], generate=generate, conversation_id=None, model=None
         )
-        self.assertEqual(crisis.fallback_reason, "hindi_script")
-        self.assertIn("Abhi tum safe ho?", crisis.parts[0])
+        self.assertIsNone(crisis.fallback_reason)
+        self.assertEqual(crisis.parts[0], "abhi imarjensi nambar par kol karo. kya tum surakshit ho?")
         self.assertIn("never in Devanagari", generate.call_args.kwargs["system_prompt"])
+
+    async def test_the_goals_fit_the_danger(self) -> None:
+        generate = AsyncMock(return_value="<crisis:yes>\nI'm with you.")
+        await crisis_reply(CRISIS_CLEAR, "I want to die", [], generate=generate, conversation_id=None, model=None)
+        prompt = generate.call_args.kwargs["system_prompt"]
+        self.assertIn("who is not the one hurting them", prompt)
+        self.assertIn("move away from it", prompt)
+        self.assertIn("Hospital is only for", prompt)
 
     async def test_a_slow_model_does_not_keep_them_waiting(self) -> None:
         async def slow(*args, **kwargs):
@@ -468,9 +521,11 @@ class CrisisInOtherWordsTest(unittest.IsolatedAsyncioTestCase):
         check.assert_not_called()
         self.assertIn("14416", result.messages[-1]["content"])
 
-    async def test_no_answer_from_the_check_keeps_the_normal_reply_and_is_traced(self) -> None:
+    async def test_no_answer_from_the_check_keeps_the_normal_reply_with_a_note_and_is_traced(self) -> None:
         result, _ = await self._turn("kal office jana hai", AsyncMock(return_value=None), self._by_prompt("Kitne baje?", "x"))
-        self.assertEqual(result.messages[-1]["content"], "Kitne baje?")
+        # The note itself is tested in test_crisis_outage.py.
+        self.assertEqual(result.messages[-2]["content"], "Kitne baje?")
+        self.assertEqual(result.messages[-1]["safety"], "helpline_note")
         steps = [(s["step_name"], s["status"]) for s in list_agent_trace_steps(trace_id=result.trace_id, user_id=USER_ID)]
         self.assertIn(("crisis_check", "failed"), steps)
 

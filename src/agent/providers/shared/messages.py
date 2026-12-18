@@ -23,6 +23,7 @@ from .config import (
 )
 from agent.providers.companion.prompts import _context_sources_text, _truncate_for_context
 from agent.providers.companion.quality import _normalized_user_text
+from agent.safety.unchecked import is_helpline_note
 from agent.shared.timeline import current_session_start, day_notes
 from agent.shared.tokens import estimate_tokens
 
@@ -34,7 +35,7 @@ def _messages_for_profile_extraction(messages: list[dict[str, str]]) -> list[dic
     return [
         message
         for message in messages
-        if message.get("quality") != "low_information"
+        if message.get("quality") != "low_information" and not is_helpline_note(message)
     ]
 
 def _user_messages_for_memory_extraction(messages: list[dict[str, str]]) -> list[dict[str, str]]:

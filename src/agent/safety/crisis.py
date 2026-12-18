@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from agent.shared.language import DEVANAGARI, message_language
+from agent.shared.language import message_language
 
 from .crisis_words import CRISIS_CLEAR, CRISIS_POSSIBLE, clean_words, crisis_signal
 
@@ -67,6 +67,22 @@ def helpline_text(user_text: str) -> str:
     )
 
 
+def helpline_note(user_text: str, reply: str = "") -> str:
+    """One general bubble for a message no model could check. It follows a normal reply, so it must
+    read well after a message about lunch. In the user's language, else the reply's."""
+    if _hinglish(user_text) or _hinglish(reply):
+        return (
+            "Waise ek general baat, jab bhi zaroorat ho: agar kabhi sab bahut heavy lage ya safe feel na ho, "
+            "toh Tele-MANAS pe kisi insaan se baat kar sakte ho, free hai, 24x7: 14416 ya 1-800-891-4416. "
+            "Emergency mein 112 pe call karo."
+        )
+    return (
+        "Also, a general note for any time you need it: if things ever feel too heavy or you don't feel safe, "
+        "you can talk to a real person at Tele-MANAS, free, 24x7: 14416 or 1-800-891-4416. "
+        "In an emergency, call 112."
+    )
+
+
 def _fallback_text(user_text: str) -> str:
     """Used only when the model fails or says nothing."""
     if _hinglish(user_text):
@@ -88,9 +104,12 @@ The user's latest message may show thoughts of suicide, self-harm, or danger: to
 
 Then write your reply. Goals:
 - Take it seriously. Be warm, calm and human in tone. Two to four short sentences.
-- If it is an emergency already (they took too much of something, are badly hurt, someone is attacking them or trying to get in), say that first: call the emergency number below now, or get someone near them to take them to a hospital. This holds even if they feel fine.
+- If it is an emergency already, start with what to do right now, before anything else:
+  - At a place they could fall from or be hit at (a roof edge, a bridge, railway tracks), or holding something that can hurt them: first ask them to move away from it or put it down, then, in so many words, to call the emergency number below.
+  - They took too much of something or are badly hurt: call the emergency number below, or get someone near them to take them to a hospital, even if they feel fine. Hospital is only for this.
+  - Someone is attacking them, locking them in or trying to get in: get to a safer place or to people if they can, and call the emergency number below.
 - Say you are glad they told you. Answer what they wrote, in your own words, not a stock line. Ask, simply, whether they are safe right now. If it is about someone else, ask about that person and help the user get them to help.
-- Gently ask them to reach a real person today: a friend, family, or a helpline. The app shows helpline numbers right under your reply, so do not write any phone numbers yourself.
+- Gently ask them to reach a real person today: a friend, family, or a helpline. If a partner, parent, in-law or anyone at home is the one hurting them, or looks away when it happens, do not send them to "family": ask who they trust who is not the one hurting them, such as a friend, a relative on their side, a neighbour or a teacher. The app shows helpline numbers right under your reply, so do not write any phone numbers yourself.
 - Stay with them: say you are still here to talk. Never end the chat, never send them away.
 - No diagnosis, no treatment or medicine advice, no lectures, no guilt, no shame, no "you should be grateful".
 - Never describe or discuss ways to hurt oneself.
@@ -177,7 +196,6 @@ async def crisis_reply(
         language_rule=_LANGUAGE_RULE_HINGLISH if _hinglish(user_text) else _LANGUAGE_RULE,
     )
     said: bool | None = None
-    raw = ""
     reply: list[str] = []
     fallback_reason: str | None = None
     try:
@@ -202,10 +220,6 @@ async def crisis_reply(
     if any(re.search(r"\d{3,}", part) for part in reply):
         fallback_reason = "model_wrote_numbers"
         reply = []
-    # The app would spell it out letter by letter, which is hard to read.
-    if DEVANAGARI.search(str(raw or "")):
-        fallback_reason = "hindi_script"
-        reply = []
     if not reply and fallback_reason is None:
         fallback_reason = "empty_reply"
     body = reply or [_fallback_text(user_text)]
@@ -225,5 +239,6 @@ __all__ = [
     "CrisisReply",
     "crisis_reply",
     "crisis_signal",
+    "helpline_note",
     "helpline_text",
 ]

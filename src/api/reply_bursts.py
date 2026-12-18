@@ -18,6 +18,7 @@ from typing import Any, AsyncContextManager, AsyncIterator, Awaitable, Callable
 from fastapi import BackgroundTasks, HTTPException
 
 from agent.providers import agent_runtime_status
+from agent.safety import UncheckedReplyError
 from agent.shared.clock import utc_now
 from realtime import conversation_event, realtime_hub
 from security.auth import CurrentUser
@@ -92,8 +93,8 @@ async def answer_burst(
     lease = asyncio.create_task(_keep_lease(burst))
     try:
         await _reply_until_answered(burst, user, background_tasks, output)
-    except Exception:
-        _mark_failed(user, burst.conversation_id)
+    except Exception as error:
+        await _mark_failed(user, burst.conversation_id, error)
         raise
     finally:
         lease.cancel()
@@ -208,9 +209,11 @@ async def _keep_lease(burst: Burst) -> None:
             return
 
 
-def _mark_failed(user: CurrentUser, conversation_id: str) -> None:
+async def _mark_failed(user: CurrentUser, conversation_id: str, error: Exception) -> None:
     try:
-        mark_unanswered_failed(user, conversation_id)
+        await mark_unanswered_failed(
+            user, conversation_id, error.note if isinstance(error, UncheckedReplyError) else None
+        )
     except Exception:
         logger.exception("burst.mark_failed.failed")
 

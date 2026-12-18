@@ -19,7 +19,17 @@ from agent.memory_engine.memories.embeddings import embed_memory_query, memory_q
 from agent.providers import assess_user_message_quality, generate_agent_reply
 from agent.providers.shared.messages import reply_window, summarized_through
 from agent.runtime.steps import REPLY_CHECKS, Draft, FinishedReply, ReplyJob, assistant_messages, finish_reply, follow_requests, look_up, read_pasted_links, turn_notes, write_draft
-from agent.safety import CRISIS_BY_MODEL, CRISIS_CLEAR, crisis_reply, crisis_signal, reads_as_crisis
+from agent.safety import (
+    CRISIS_BY_MODEL,
+    CRISIS_CLEAR,
+    UncheckedReplyError,
+    crisis_reply,
+    crisis_signal,
+    helpline_note,
+    helpline_note_message,
+    reads_as_crisis,
+    without_helpline_notes,
+)
 from agent.runtime.story_mode import schedule_story_part, story_autoplay_enabled, story_part_block_reason
 from agent.shared.clock import utc_now_iso
 from storage import (
@@ -61,10 +71,15 @@ async def run_agent_turn(
     agent_name: str | None = None,
     reply_to: dict[str, Any] | None = None,
     unanswered_count: int = 1,
+    helplines_in_reach: bool = False,
 ) -> AgentTurnResult:
     """`unanswered_count` > 1: the user sent several messages in a row;
-    the earlier ones are the last items of `messages` and this reply answers them all."""
+    the earlier ones are the last items of `messages` and this reply answers them all.
+    `helplines_in_reach`: the chat shows a recent helpline note, so a message nobody could check
+    needs no new one."""
     updated_messages = [dict(message) for message in messages]
+    # What models read. The note is the app's, not something Omi said; positions stay the same.
+    messages = without_helpline_notes(messages)
     saved = save_agent_trace(
         {
             "user_id": user_id,
@@ -111,8 +126,25 @@ async def run_agent_turn(
     crisis_check = (
         None
         if crisis_words == CRISIS_CLEAR
-        else asyncio.create_task(reads_as_crisis(unanswered, earlier, conversation_id=conversation_id))
+        else asyncio.create_task(
+            reads_as_crisis(
+                unanswered,
+                earlier,
+                conversation_id=conversation_id,
+                # For "possible" words the reply model is already asked, with the safe reply.
+                stand_in=crisis_words is None,
+                reply_model=model,
+            )
+        )
     )
+
+    def needs_note(in_crisis: bool | None) -> bool:
+        """Traces a check with no answer; True when nobody read the message and no note is near."""
+        if in_crisis is not None:
+            return False
+        note = crisis_words is None and not helplines_in_reach
+        trace.step(1, "crisis_check", "failed", {"level": crisis_words, "helpline_note": note})
+        return note
 
     async def crisis_turn(level: str) -> AgentTurnResult | None:
         """The finished turn with the safe reply; None when the words are only "possible" and the
@@ -120,7 +152,7 @@ async def run_agent_turn(
         crisis = await crisis_reply(
             level,
             user_text,
-            updated_messages,
+            without_helpline_notes(updated_messages),
             # Looked up at call time, like the normal reply, so tests and evals can swap it.
             generate=lambda *args, **kwargs: generate_agent_reply(*args, **kwargs),
             conversation_id=conversation_id,
@@ -157,7 +189,7 @@ async def run_agent_turn(
                 crisis_check.cancel()
             return safe_turn
 
-    direct_reply = direct_turn_reply(user_text, updated_messages)
+    direct_reply = direct_turn_reply(user_text, without_helpline_notes(updated_messages))
     if direct_reply:
         user_message["quality"] = direct_reply.quality
     capture_profile_facts_from_user_message(conversation_id, user_id, user_text, len(updated_messages) - 1, quality_valid)
@@ -168,10 +200,13 @@ async def run_agent_turn(
     })
 
     # 2. A reply that needs no model (a policy answer).
-    if direct_reply and crisis_check and await crisis_check:
-        return await crisis_turn(CRISIS_BY_MODEL)
     if direct_reply:
+        in_crisis = await crisis_check if crisis_check else False
+        if in_crisis:
+            return await crisis_turn(CRISIS_BY_MODEL)
         updated_messages.append({"role": "assistant", "content": direct_reply.reply})
+        if needs_note(in_crisis):
+            updated_messages.append(helpline_note_message(helpline_note(user_text, direct_reply.reply)))
         trace.step(2, "turn_policy", "direct_reply", {
             "reason": direct_reply.reason,
             "confidence": direct_reply.confidence,
@@ -223,7 +258,7 @@ async def run_agent_turn(
     context_summary = context_snapshot.get("summary") or {}
     # Older messages the background summary already covers stay out of the chat history.
     reply_messages = reply_window(
-        updated_messages,
+        without_helpline_notes(updated_messages),
         summarized_through(context_package.context_sources),
         (context_package.user_profile or {}).get("timezone"),
     )
@@ -261,18 +296,18 @@ async def run_agent_turn(
         previous_replies=recent_assistant_replies(messages),
         requests=how_to_talk_requests(context_package.context_sources),
         # With the current message included, the latest question shows what the user just said to it.
-        asked=asked_questions(updated_messages),
+        asked=asked_questions(without_helpline_notes(updated_messages)),
     )
     place = str((context_package.user_profile or {}).get("location") or "") or None
     writing = asyncio.create_task(_write_reply(job, place))
+    add_note = False
     try:
         if crisis_check:
             in_crisis = await crisis_check
-            if in_crisis is None:
-                trace.step(1, "crisis_check", "failed", {"level": crisis_words})
-            elif in_crisis:
+            if in_crisis:
                 await _drop(writing)
                 return await crisis_turn(CRISIS_BY_MODEL)
+            add_note = needs_note(in_crisis)
         written = await writing
     except asyncio.CancelledError:
         writing.cancel()
@@ -280,6 +315,8 @@ async def run_agent_turn(
     except Exception as error:
         trace.step(4, "model_call", "failed", {"error_type": type(error).__name__})
         finish_agent_trace(trace.id, status="failed", summary={"error_type": type(error).__name__})
+        if add_note:
+            raise UncheckedReplyError(helpline_note(user_text)) from error
         raise
     finished, draft = written.finished, written.draft
     trace.step(4, "model_call", "ok", {
@@ -303,6 +340,8 @@ async def run_agent_turn(
     if finished.story and user_id and story_autoplay_enabled() and story_part_block_reason(updated_messages) is None:
         # The user is listening; the next part follows on its own unless they write first.
         schedule_story_part(user_id, conversation_id)
+    if add_note:
+        updated_messages.append(helpline_note_message(helpline_note(user_text, finished.text)))
     save_agent_context_snapshot(context_snapshot)
     trace.step(5, "context_snapshot", "ok", {
         "message_index": context_snapshot["message_index"],
@@ -403,6 +442,8 @@ def _read_together(messages: list[dict[str, Any]], user_text: str, unanswered_co
     """The burst's latest messages as one text, for recall; the chat itself keeps them apart."""
     if unanswered_count <= 1:
         return user_text
+    # A helpline note may sit between a message whose reply failed and the next one.
+    messages = [message for message in messages if message.get("role") != "note"]
     earlier = messages[-min(unanswered_count - 1, _BURST_RECALL_MESSAGES - 1) :]
     lines = [str(message.get("content") or "") for message in earlier if message.get("role") == "user"]
     return "\n".join([*lines, user_text])[-_BURST_RECALL_CHARS:]

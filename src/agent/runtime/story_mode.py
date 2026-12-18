@@ -12,6 +12,8 @@ import os
 import random
 from typing import Any
 
+from agent.safety import is_helpline_note
+
 STORY_PART_JOB = "story_part"
 # Every third automatic part ends with a check-in and waits for the user.
 STORY_CHECK_IN_EVERY = 3
@@ -40,6 +42,8 @@ def auto_parts_since_user(messages: list[dict[str, Any]]) -> int:
 
 def story_part_block_reason(messages: list[dict[str, Any]]) -> str | None:
     """Why no automatic part should follow now, or None when the story may go on."""
+    # A helpline note under a part does not end the story.
+    messages = [message for message in messages if not is_helpline_note(message)]
     if not messages:
         return "empty"
     last = messages[-1]
