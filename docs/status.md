@@ -6,6 +6,7 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
+- Home page example: change it so Omi doesn't text first (your choice on 2026-12-19; that feature stays off). Worker local_41fd9f43, on `claude/crisis-replies-fix`.
 - 30-day test: the owner chose to run it on 2026-12-19 (GCP stays on). Not started: day 1 is the deploy, which still needs a yes.
 - Landing fixes (no more "a place to eat nearby"; the contact form and page counts post to the API's own address) and the stand-in results: merged into `feature/ask-my-ai` on 2026-12-19 (5aee93b3), full gate passes after the merge (2,060 Python tests). Not deployed. The live form can only be tried after the deploy.
 - Reply fixes (no egging on self-harm jokes, fitting crisis advice, readable Hindi, safety page, prompt v4.8 as the default) and the crisis timeout fix (a stand-in model, then a general helpline note when nobody could check a message): merged into `feature/ask-my-ai` on 2026-12-18 (f094f183), full gate passes after the merge (2,056 Python tests). Not deployed. Stand-in tried on the real model on 2026-12-18, both checks forced to fail: 0 of 59 made-up crises missed, 1 of 83 false alarms, $0.16; I checked the raw reports. Details and what is still open: [crisis-replies.md](crisis-replies.md).
@@ -30,7 +31,6 @@ its own doc, linked from the item.
 
 ## Need you
 - Privacy and Terms: the worker changed their wording (places, introductions, Telegram and WhatsApp "may not be available to you yet") and dated both December 19, 2026. Legal text, so read it.
-- Home page shows Omi texting first ("Friday, 7:40 pm"). That feature was switched off on purpose on 2026-11-03 after a 3:22 AM greeting, and on Cloud Run it only runs while someone has the app open. Change the example (my advice), or turn it back on with `PROACTIVE_MESSAGING_ENABLED=true` in `.gcp.env`?
 - Safety page: it still has a Consent section about "deeper connection" and meeting in person. Keep it, or reword it?
 - The GitHub repo is public and now has `feature/ask-my-ai` up to 050b39f5, fixes included (pushed from this Mac on 2026-12-19 at 00:31, not by this manager). Should it be private? Scan of these commits: no keys, passwords or private emails.
 - Read the real crisis replies before real users see them (`.claude/worktrees/crisis-replies-fix/reports/evals/2026-12-17/194034__crisis.md`, local only).
@@ -50,7 +50,7 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
-- local_41fd9f43: crisis and landing fixes, idle; done and merged.
+- local_41fd9f43: on the home page example; crisis and landing fixes done and merged.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
 - local_9767fc3e: growth stage 1 brand, aim, reach (`docs/growth/`), idle.
