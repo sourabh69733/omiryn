@@ -132,8 +132,8 @@ Plain HTML with GSAP and ScrollTrigger. Look (2026-11-02, branch `ui/landing-pap
 
 | Section | State |
 |---|---|
-| Hero | "Meet people who get you." and one button; beside it two vibe shapes (you in ember, the other person in warm grey) with trait chips drift together, blend where they overlap, and a shared-reason chip lands; the other person changes every few seconds. |
-| How it works | Pinned scroll story: three numbered steps beside a phone mock (paper bubbles, ink for yours); highlighted phrases lift off as vibe tags, the other person arrives, a "You & Riya would click" card lands. Phones get the steps as a row, the chat at full size, then the card. |
+| Hero | "Someone to text, any time." and one button; beside it one ember shape (Omi) with the small things you told it as chips. Then a line of yours and Omi's answer that uses one of them ("You: Finally home / Omi: Long day! How did the demo go?"); three sets take turns. |
+| How it works | Pinned scroll story: three numbered steps beside a phone mock (paper bubbles, ink for yours); highlighted phrases lift off as tags into your shape. Then a card, "Friday, 7:40 pm. You're back.": you write first, and Omi's reply remembers the demo and the home food. Phones get the steps as a row, the chat at full size, then the card. |
 | Vibe | "Not people like you. People you'd let in." and a venn: your circle in ember, theirs in ink, shared traits in the middle, "Different, and okay with it." in ember italic. |
 | Reasons | Two slow marquee rows of "matched because" chips with face pairs. |
 | Matches | "Every match comes with a reason." and the draggable card stack (white cards, ember check marks, a gold starter chip, ink Say hi). |
@@ -146,6 +146,8 @@ Portraits are 320 px WebP in `public/static/assets/people/`; source images stay 
 Support email (2026-12-13, branch `feature/ask-my-ai`): one constant, `SUPPORT_EMAIL = "hello@omiryn.com"` in `apps/shared/support.ts`. The web Contact page imports it; the landing build fills `%SUPPORT_EMAIL%` in the HTML and sets `<html data-support-email>` for `landing.js`. The personal address is gone from `apps/` and `src/` (guarded by `tests/test_support_email.py`). Not live-ready: the hello@omiryn.com mailbox does not exist yet, so mail to it bounces. Do not deploy this before that mailbox receives mail.
 
 Promises and the form (2026-12-19): the pages no longer offer places to eat, which the live service cannot look up; small help is now what to cook, what to watch and a weekend plan. Privacy and Terms say places, introductions and Telegram or WhatsApp may not be available yet (the owner should read both). The contact form and the page counts used to post to omiryn.com, which has no API. They now go to the address in `data-api-origin` on each page (the Cloud Run URL; change it on all 8 pages if the API moves), by `fetch` without cookies, since the API refuses cookies from another site and `sendBeacon` always sends them. In local development they stay on the dev server. When sending fails the text stays in the form and the support address is shown. The API already allows omiryn.com and www.omiryn.com by default. Tests: `apps/web/src/lib/landingApi.test.ts`, `tests/test_landing_api_access.py`. Not proven on the live site.
+
+Omi never texts first on these pages (2026-12-19, the owner's decision): messages Omi starts on its own stay off (6r), so every example has the person writing first and Omi remembering in its reply, and no line says Omi follows up, reminds or checks in.
 
 The minimal paper hero with the polaroid shelf and cycling "would click" tag lives in this branch's history (commits up to `7fbbed69`) if it is wanted again.
 
