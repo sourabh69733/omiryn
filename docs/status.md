@@ -7,11 +7,11 @@ its own doc, linked from the item.
 
 ## Now
 - 30-day test: the owner chose to run it on 2026-12-19 (GCP stays on). Not started: day 1 is the deploy, which still needs a yes.
-- Two landing fixes before the deploy: done on `claude/crisis-replies-fix`, 5 commits up to cfa0aabf. No more "a place to eat nearby"; the contact form and page counts post to the API's own address. Checked by me on 2026-12-19 merged with `feature/ask-my-ai`: no conflicts, full gate passes (2,060 Python tests); the live API already accepts posts from omiryn.com and www.omiryn.com and refuses other sites. Not merged. The live form can only be tried after the deploy.
-- Reply fixes (no egging on self-harm jokes, fitting crisis advice, readable Hindi, safety page, prompt v4.8 as the default) and the crisis timeout fix (a stand-in model, then a general helpline note when nobody could check a message): merged into `feature/ask-my-ai` on 2026-12-18 (f094f183), full gate passes after the merge (2,056 Python tests). Not deployed. Stand-in tried on the real model on 2026-12-18, both checks forced to fail: 0 of 59 made-up crises missed, 1 of 83 false alarms, $0.16; I checked the raw reports. Two commits with these results (docs only, up to 26bf1fd1) are still on `claude/crisis-replies-fix`. Details and what is still open: [crisis-replies.md](crisis-replies.md).
+- Landing fixes (no more "a place to eat nearby"; the contact form and page counts post to the API's own address) and the stand-in results: merged into `feature/ask-my-ai` on 2026-12-19 (5aee93b3), full gate passes after the merge (2,060 Python tests). Not deployed. The live form can only be tried after the deploy.
+- Reply fixes (no egging on self-harm jokes, fitting crisis advice, readable Hindi, safety page, prompt v4.8 as the default) and the crisis timeout fix (a stand-in model, then a general helpline note when nobody could check a message): merged into `feature/ask-my-ai` on 2026-12-18 (f094f183), full gate passes after the merge (2,056 Python tests). Not deployed. Stand-in tried on the real model on 2026-12-18, both checks forced to fail: 0 of 59 made-up crises missed, 1 of 83 false alarms, $0.16; I checked the raw reports. Details and what is still open: [crisis-replies.md](crisis-replies.md).
 - Crisis replies, `?ref=` counts and the chat-first landing pages: merged into `feature/ask-my-ai` on 2026-12-17 (7855efc4), full gate passes after the merge. Not pushed or deployed. Real-model try on 121 made-up messages: 3 of 61 crises missed at first sight, 0 after tuning on those same messages, 9 of 60 false alarms.
 - [vision.md](vision.md) and [needs.md](needs.md) signed off by the owner on 2026-12-15; targets and rules for the 30-day test are in [growth/aim.md](growth/aim.md). Committed on `feature/ask-my-ai`; that branch is now on GitHub.
-- Working branch is `feature/ask-my-ai` (176 commits ahead of `main`); the one gate passed on 2026-12-18.
+- Working branch is `feature/ask-my-ai` (188 commits ahead of `main`); the one gate passed on 2026-12-19.
 
 ## Next
 - Crisis check, worth a second run: on the same 142 made-up messages Gemma (the reply model) gave 1 false alarm and the small check model 12, with no crisis missed by either. Gemma as the main check costs about $0.05 more per 1,000 messages. One run each, so not proven yet.
@@ -29,7 +29,6 @@ its own doc, linked from the item.
 - Android app on `mobile/android` (own worktree): not merged or pushed; iOS parked.
 
 ## Need you
-- Landing fixes and the stand-in results: may I merge `claude/crisis-replies-fix` (up to cfa0aabf) into `feature/ask-my-ai`?
 - Privacy and Terms: the worker changed their wording (places, introductions, Telegram and WhatsApp "may not be available to you yet") and dated both December 19, 2026. Legal text, so read it.
 - Home page shows Omi texting first ("Friday, 7:40 pm"). That needs `PROACTIVE_MESSAGING_ENABLED=true`; the live service doesn't set it. Turn it on in `.gcp.env`, or change the example.
 - Safety page: it still has a Consent section about "deeper connection" and meeting in person. Keep it, or reword it?
@@ -51,7 +50,7 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
-- local_41fd9f43: landing fixes, idle; done and checked, waiting for the merge.
+- local_41fd9f43: crisis and landing fixes, idle; done and merged.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
 - local_9767fc3e: growth stage 1 brand, aim, reach (`docs/growth/`), idle.
