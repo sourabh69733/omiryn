@@ -30,6 +30,24 @@ function analyticsAllowed() {
     && navigator.globalPrivacyControl !== true;
 }
 
+// The API is on another address than this site. In local development the dev server passes /api on.
+function apiUrl(path) {
+  const apiOrigin = root.dataset.apiOrigin;
+  return apiOrigin && !isLocal() ? new URL(path, apiOrigin).toString() : path;
+}
+
+// Never with cookies: the API refuses those from another site. So no sendBeacon, which always
+// sends them and does not say that it was refused.
+function postJson(path, payload, options = {}) {
+  return fetch(apiUrl(path), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "omit",
+    body: JSON.stringify(payload),
+    ...options,
+  });
+}
+
 function track(eventName, metadata = {}) {
   if (!analyticsAllowed()) return;
   const payload = {
@@ -45,16 +63,8 @@ function track(eventName, metadata = {}) {
   };
   window.dataLayer = window.dataLayer || [];
   window.dataLayer.push({ event: eventName, ...payload });
-  const body = JSON.stringify(payload);
-  if (navigator.sendBeacon && navigator.sendBeacon("/api/public/events", new Blob([body], { type: "application/json" }))) {
-    return;
-  }
-  fetch("/api/public/events", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body,
-    keepalive: true,
-  }).catch(() => undefined);
+  // keepalive: a tap that leaves the page still gets counted.
+  postJson("/api/public/events", payload, { keepalive: true }).catch(() => undefined);
 }
 
 // The ?ref= tag on this page's link goes on to the app, which counts people by it. Only short
@@ -72,16 +82,26 @@ function withRef(url) {
   return target.toString();
 }
 
+function isLoopback() {
+  return localHosts.has(window.location.hostname);
+}
+
+function isLocalTunnel() {
+  return !isLoopback() && window.location.hostname.startsWith("local");
+}
+
+function isLocal() {
+  return isLoopback() || isLocalTunnel();
+}
+
 function appUrl() {
   const appOrigin = root.dataset.appOrigin || "https://app.omiryn.com";
   const configuredLocalOrigin = root.dataset.localAppOrigin;
   const localAppPort = root.dataset.localAppPort || "5173";
-  const isLoopback = localHosts.has(window.location.hostname);
-  const isLocalTunnel = !isLoopback && window.location.hostname.startsWith("local");
 
-  if (isLoopback || isLocalTunnel) {
+  if (isLocal()) {
     const localOrigin = configuredLocalOrigin
-      || (isLocalTunnel ? window.location.origin : `${window.location.protocol}//${window.location.hostname}:${localAppPort}`);
+      || (isLocalTunnel() ? window.location.origin : `${window.location.protocol}//${window.location.hostname}:${localAppPort}`);
     return new URL("/", localOrigin).toString();
   }
   return new URL("/", appOrigin).toString();
@@ -148,6 +168,20 @@ const sectionObserver = new IntersectionObserver((entries) => {
 
 document.querySelectorAll("section[id]").forEach((section) => sectionObserver.observe(section));
 
+// What to tell the person when it did not go through; null when it did.
+async function sendLead(payload) {
+  const fallback = "Could not send right now.";
+  try {
+    const response = await postJson("/api/public/leads", payload);
+    if (response.ok) return null;
+    const { detail } = await response.json();
+    // The API's own field checks come as a list, which is not for people to read.
+    return typeof detail === "string" ? detail : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 document.querySelectorAll("form[data-form='lead']").forEach((form) => {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -166,23 +200,14 @@ document.querySelectorAll("form[data-form='lead']").forEach((form) => {
       },
     };
     if (status) status.textContent = "Sending...";
-    try {
-      const response = await fetch("/api/public/leads", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
-        throw new Error(error.detail || "Could not send.");
-      }
-      form.reset();
-      if (status) status.textContent = "Got it. I will follow up soon.";
-      track("lead_submitted", { channel: payload.channel, intent: payload.intent });
-    } catch (caught) {
-      const message = caught instanceof Error ? caught.message : "Could not send right now.";
+    const problem = await sendLead(payload);
+    if (problem) {
       const supportEmail = root.dataset.supportEmail;
-      if (status) status.textContent = supportEmail ? `${message} You can also email ${supportEmail}.` : message;
+      if (status) status.textContent = supportEmail ? `${problem} You can also email ${supportEmail}.` : problem;
+      return;
     }
+    form.reset();
+    if (status) status.textContent = "Got it. I will follow up soon.";
+    track("lead_submitted", { channel: payload.channel, intent: payload.intent });
   });
 });

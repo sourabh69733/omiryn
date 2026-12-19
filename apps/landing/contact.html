@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-app-origin="https://app.omiryn.com">
+<html lang="en" data-app-origin="https://app.omiryn.com" data-api-origin="https://omiryn-66496865626.asia-south1.run.app">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -51,7 +51,7 @@
         <form class="lead-form" id="contact-lead-form" data-form="lead">
           <h3>Contact Omiryn</h3>
           <label><span>Email</span><input name="contact" type="email" autocomplete="email" required placeholder="you@example.com"></label>
-          <label><span>Message</span><textarea name="message" rows="5" required placeholder="Write your question or feedback..."></textarea></label>
+          <label><span>Message</span><textarea name="message" rows="5" required minlength="10" maxlength="1000" placeholder="Write your question or feedback..."></textarea></label>
           <input type="hidden" name="channel" value="email">
           <input type="hidden" name="intent" value="feedback">
           <button class="btn-primary" type="submit">Send message</button>
@@ -76,6 +76,6 @@
       <span class="footer-copy">© 2026 Omiryn</span>
     </div>
   </footer>
-  <script src="/static/landing.js?v=20260930-pages"></script>
+  <script src="/static/landing.js?v=20261219-api"></script>
 </body>
 </html>
