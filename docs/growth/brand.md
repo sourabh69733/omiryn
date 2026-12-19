@@ -116,6 +116,6 @@ consent.
 - Short (2 or 3 sentences): Omi is an AI you can text any time, in Hinglish
   or English. It remembers what matters to you and brings it up when you're
   back, and helps with small stuff: what to cook, what to watch, a plan for the
-  weekend. Built by one person in India. `TODO: confirm`
+  weekend. Built by one person in India. (Confirmed by the owner on 2026-12-20.)
 - Link: https://omiryn.com (the app is at https://app.omiryn.com).
   `TODO: confirm` which one outreach should point to (see `stranger-check.md`).
