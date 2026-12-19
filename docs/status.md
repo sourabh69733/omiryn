@@ -6,6 +6,8 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
+- 30-day test: the owner chose to run it on 2026-12-19 (GCP stays on). Not started: day 1 is the deploy, which still needs a yes.
+- Two landing fixes before the deploy: drop "a place to eat nearby" (no search keys on the live service), and send the contact form and page events to the real API address. Worker local_41fd9f43, started 2026-12-19, on `claude/crisis-replies-fix`.
 - Reply fixes (no egging on self-harm jokes, fitting crisis advice, readable Hindi, safety page, prompt v4.8 as the default) and the crisis timeout fix (a stand-in model, then a general helpline note when nobody could check a message): merged into `feature/ask-my-ai` on 2026-12-18 (f094f183), full gate passes after the merge (2,056 Python tests). Not deployed. Stand-in tried on the real model on 2026-12-18, both checks forced to fail: 0 of 59 made-up crises missed, 1 of 83 false alarms, $0.16; I checked the raw reports. Two commits with these results (docs only, up to 26bf1fd1) are still on `claude/crisis-replies-fix`. Details and what is still open: [crisis-replies.md](crisis-replies.md).
 - Crisis replies, `?ref=` counts and the chat-first landing pages: merged into `feature/ask-my-ai` on 2026-12-17 (7855efc4), full gate passes after the merge. Not pushed or deployed. Real-model try on 121 made-up messages: 3 of 61 crises missed at first sight, 0 after tuning on those same messages, 9 of 60 false alarms.
 - [vision.md](vision.md) and [needs.md](needs.md) signed off by the owner on 2026-12-15; targets and rules for the 30-day test are in [growth/aim.md](growth/aim.md). Committed on `feature/ask-my-ai`; that branch is now on GitHub.
@@ -28,13 +30,16 @@ its own doc, linked from the item.
 
 ## Need you
 - Safety page: it still has a Consent section about "deeper connection" and meeting in person. Keep it, or reword it?
-- **Decide first: run the 30-day test soon, or pause GCP.** The test needs a deploy and the database. Pausing means backup, test restore, then deleting `omiryn-postgres` (about $10 a month); sign-up and chat stop until it is restored. Plan: [gcp-pause-plan.md](gcp-pause-plan.md). DealDost shares the project, so billing stays on.
 - The GitHub repo is public and now has `feature/ask-my-ai` up to 050b39f5, fixes included (pushed from this Mac on 2026-12-19 at 00:31, not by this manager). Should it be private? Scan of these commits: no keys, passwords or private emails.
 - Read the real crisis replies before real users see them (`.claude/worktrees/crisis-replies-fix/reports/evals/2026-12-17/194034__crisis.md`, local only).
 - Old growth worktree: may its two unfinished edits be undone? The finished work is merged.
-- Go-ahead to deploy, and which GCP project (old `omiryn` is live; new `omiryn-513607` needs the payment you declined). Web search and places have no keys on the live service: add them, or soften the "place to eat nearby" line.
+- Go-ahead to deploy to the old `omiryn` project (it is the live one), after the landing fixes are merged and the branch is in `main`.
+- Before the deploy: check `.gcp.env` holds every setting the live service needs, since the script replaces them all.
+- Spending: set a limit at DeepInfra, and allow a budget alert on the GCP project. Read on 2026-12-19: no monitoring alerts exist; daily backups succeed, but a restore was never tested.
+- Someone outside your Google account to sign in on a phone right after the deploy, then delete the account again.
 - Ask my AI: privacy wording, lawyer review, and a try on your phone inside Instagram and WhatsApp.
-- 30-day test: which [stranger check](growth/stranger-check.md) blockers must be fixed before it starts, and what to do if 8 or more return but fewer than 5 say "very disappointed" (the rules don't cover it).
+- 30-day test rule: what to do if 8 or more return but fewer than 5 say "very disappointed" (the rules don't cover it). Must be set before day 1.
+- 30-day test: my split of the [stranger check](growth/stranger-check.md) blockers. Must be done: new pages and app live, outside sign-in, crisis replies, spend limit, delete account. Can wait: slow first reply after a quiet spell (11 s), the `api.omiryn.com` address, matching. OK?
 - Vision: four smaller lines in [vision.md](vision.md) still say `TODO: confirm`.
 - `docs/growth/reach-queue.md` is not committed: it names real Blind posters (handle, employer, link to their post). Keep it local, or have those parts removed first.
 - Set up the `hello@omiryn.com` mailbox.
@@ -43,7 +48,7 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
-- local_41fd9f43: reply fixes, crisis timeout fix and the real-model try, idle; done, code merged, two docs commits left to merge.
+- local_41fd9f43: on the two landing fixes; crisis work done and merged, two docs commits left to merge.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
 - local_9767fc3e: growth stage 1 brand, aim, reach (`docs/growth/`), idle.
