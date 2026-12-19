@@ -30,7 +30,7 @@ its own doc, linked from the item.
 
 ## Need you
 - Privacy and Terms: the worker changed their wording (places, introductions, Telegram and WhatsApp "may not be available to you yet") and dated both December 19, 2026. Legal text, so read it.
-- Home page shows Omi texting first ("Friday, 7:40 pm"). That needs `PROACTIVE_MESSAGING_ENABLED=true`; the live service doesn't set it. Turn it on in `.gcp.env`, or change the example.
+- Home page shows Omi texting first ("Friday, 7:40 pm"). That feature was switched off on purpose on 2026-11-03 after a 3:22 AM greeting, and on Cloud Run it only runs while someone has the app open. Change the example (my advice), or turn it back on with `PROACTIVE_MESSAGING_ENABLED=true` in `.gcp.env`?
 - Safety page: it still has a Consent section about "deeper connection" and meeting in person. Keep it, or reword it?
 - The GitHub repo is public and now has `feature/ask-my-ai` up to 050b39f5, fixes included (pushed from this Mac on 2026-12-19 at 00:31, not by this manager). Should it be private? Scan of these commits: no keys, passwords or private emails.
 - Read the real crisis replies before real users see them (`.claude/worktrees/crisis-replies-fix/reports/evals/2026-12-17/194034__crisis.md`, local only).
