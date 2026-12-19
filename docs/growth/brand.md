@@ -114,8 +114,8 @@ consent.
 - One line (under 100 characters): Omi: someone to text any time, who
   remembers your life. `TODO: confirm`
 - Short (2 or 3 sentences): Omi is an AI you can text any time, in Hinglish
-  or English. It remembers what matters to you, follows up on your plans and
-  helps with small things like places to go or what to watch. Built by one
-  person in India. `TODO: confirm`
+  or English. It remembers what matters to you and brings it up when you're
+  back, and helps with small stuff: what to cook, what to watch, a plan for the
+  weekend. Built by one person in India. `TODO: confirm`
 - Link: https://omiryn.com (the app is at https://app.omiryn.com).
   `TODO: confirm` which one outreach should point to (see `stranger-check.md`).
