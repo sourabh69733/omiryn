@@ -145,6 +145,8 @@ Portraits are 320 px WebP in `public/static/assets/people/`; source images stay 
 
 Support email (2026-12-13, branch `feature/ask-my-ai`): one constant, `SUPPORT_EMAIL = "hello@omiryn.com"` in `apps/shared/support.ts`. The web Contact page imports it; the landing build fills `%SUPPORT_EMAIL%` in the HTML and sets `<html data-support-email>` for `landing.js`. The personal address is gone from `apps/` and `src/` (guarded by `tests/test_support_email.py`). Not live-ready: the hello@omiryn.com mailbox does not exist yet, so mail to it bounces. Do not deploy this before that mailbox receives mail.
 
+Promises and the form (2026-12-19): the pages no longer offer places to eat, which the live service cannot look up; small help is now what to cook, what to watch and a weekend plan. Privacy and Terms say places, introductions and Telegram or WhatsApp may not be available yet (the owner should read both). The contact form and the page counts used to post to omiryn.com, which has no API. They now go to the address in `data-api-origin` on each page (the Cloud Run URL; change it on all 8 pages if the API moves), by `fetch` without cookies, since the API refuses cookies from another site and `sendBeacon` always sends them. In local development they stay on the dev server. When sending fails the text stays in the form and the support address is shown. The API already allows omiryn.com and www.omiryn.com by default. Tests: `apps/web/src/lib/landingApi.test.ts`, `tests/test_landing_api_access.py`. Not proven on the live site.
+
 The minimal paper hero with the polaroid shelf and cycling "would click" tag lives in this branch's history (commits up to `7fbbed69`) if it is wanted again.
 
 ### UI next
