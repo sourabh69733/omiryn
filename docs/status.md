@@ -6,6 +6,7 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
+- [brand.md](growth/brand.md) short description: reword it to match the new landing pages (your choice on 2026-12-20). Worker local_41fd9f43, on `claude/crisis-replies-fix`.
 - Home page example: every example has the person writing first and Omi remembering in its reply; no line says Omi follows up or reminds. Merged into `feature/ask-my-ai` on 2026-12-20 (3915b3eb), full gate passes after the merge (2,060 Python tests). Not deployed.
 - 30-day test: the owner chose to run it on 2026-12-19 (GCP stays on). Not started: day 1 is the deploy, which still needs a yes.
 - Landing fixes (no more "a place to eat nearby"; the contact form and page counts post to the API's own address) and the stand-in results: merged into `feature/ask-my-ai` on 2026-12-19 (5aee93b3), full gate passes after the merge (2,060 Python tests). Not deployed. The live form can only be tried after the deploy.
@@ -30,7 +31,7 @@ its own doc, linked from the item.
 - Android app on `mobile/android` (own worktree): not merged or pushed; iOS parked.
 
 ## Need you
-- [brand.md](growth/brand.md) short description (lines 117-118) still says Omi "follows up on your plans" and helps with "places to go". Change it before outreach posts use it?
+- Outreach drafts in `docs/growth/reach-queue.md` (local only): about 12 post drafts still say Omi follows up or checks in on plans and finds places nearby. Have them reworded too, before any post goes out?
 - Privacy and Terms: the worker changed their wording (places, introductions, Telegram and WhatsApp "may not be available to you yet") and dated both December 19, 2026. Legal text, so read it.
 - Safety page: it still has a Consent section about "deeper connection" and meeting in person. Keep it, or reword it?
 - The GitHub repo is public and has `feature/ask-my-ai` up to 6c380c0a (pushed from this Mac on 2026-12-20 at 00:24, not by this manager); the home page merge after it is only on this Mac. Should the repo be private? Scan of everything pushed: no keys, passwords or private emails.
@@ -51,7 +52,7 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
-- local_41fd9f43: crisis fixes, landing fixes and the home page example, idle; all done and merged.
+- local_41fd9f43: on the brand.md wording; crisis fixes, landing fixes and the home page example done and merged.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
 - local_9767fc3e: growth stage 1 brand, aim, reach (`docs/growth/`), idle.
