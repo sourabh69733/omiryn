@@ -131,16 +131,19 @@ const blobObserver = new IntersectionObserver((entries) => {
 blobs.forEach((b) => blobObserver.observe(b.el));
 
 /* ─────────── Hero: Omi and the small things it remembers ─────────── */
-// Illustrative, not a real user: what someone new in a city might have told Omi, and Omi's follow-up.
+// Illustrative, not a real user: what someone new in a city might have told Omi. Then they text
+// again, and Omi's answer uses it. Always a reply: Omi does not text first.
 const REMEMBERED = [
-  { chips: ["New in Pune", "Chai > coffee", "Rent due on the 5th"], line: "“Rent kal hai, yaad hai na?”" },
-  { chips: ["Demo on Friday", "Misses home food", "Gym at 7, mostly"], line: "“So, how did the demo go?”" },
-  { chips: ["Flatmate: Rohan", "Hinglish mostly", "Wants a weekend plan"], line: "“Rohan ke saath weekend ka plan bana?”" },
+  { chips: ["New in Pune", "Chai > coffee", "Rent due on the 5th"], you: "Naye shoes le loon?", omi: "Pehle rent, 5 ko due hai na?" },
+  { chips: ["Demo on Friday", "Misses home food", "Gym at 7, mostly"], you: "Finally home", omi: "Long day! How did the demo go?" },
+  { chips: ["Flatmate: Rohan", "Hinglish mostly", "Wants a weekend plan"], you: "Bored this weekend", omi: "Rohan ke saath movie ka plan?" },
 ];
 const vs = $("#vs");
 const omi = blobs.find((b) => b.el.id === "blob-omi");
 const heroChips = $$(".blob-chip", omi.el);
 const vsReason = $("#vs-reason");
+vsReason.innerHTML = `<small></small><span></span>`;
+const [vsYou, vsOmi] = vsReason.children;
 let rememberIndex = 0;
 let heroLoop = null;
 let heroVisible = true;
@@ -153,7 +156,8 @@ new IntersectionObserver(([entry]) => {
 
 function loadRemembered(set) {
   heroChips.forEach((chip, i) => (chip.textContent = set.chips[i] || ""));
-  vsReason.textContent = set.line;
+  vsYou.textContent = `You: ${set.you}`;
+  vsOmi.textContent = `Omi: ${set.omi}`;
 }
 
 function showRemembered() {
@@ -169,12 +173,14 @@ function rememberCycle() {
   return heroLoop
     .call(() => loadRemembered(set))
     .set([...heroChips, vsReason], { autoAlpha: 0, scale: 0.6 })
+    .set(vsOmi, { autoAlpha: 0 })
     // What you told Omi floats in, one thing at a time.
     .to(heroChips, { autoAlpha: 1, scale: 1, stagger: 0.35, duration: 0.45, ease: "back.out(2)" })
     .to(omi, { energy: 1.8, duration: 0.6, yoyo: true, repeat: 1, ease: "sine.inOut" }, "-=0.2")
-    // Then Omi brings it up later.
+    // Later you text again, and Omi still knows.
     .to(vsReason, { autoAlpha: 1, scale: 1, duration: 0.5, ease: "back.out(2.2)" }, "+=0.3")
-    .to({}, { duration: 2.6 })
+    .to(vsOmi, { autoAlpha: 1, duration: 0.3 }, "+=0.45")
+    .to({}, { duration: 2.8 })
     .to([...heroChips, vsReason], { autoAlpha: 0, scale: 0.8, duration: 0.35, stagger: 0.05 });
 }
 
@@ -182,10 +188,12 @@ function rememberCycle() {
 const story = $("#how");
 const stage = $("#o-story-stage");
 const sYou = blobs.find((b) => b.el.id === "s-you");
-const bubbles = $$(".o-story .o-msg");
+const bubbles = $$(".o-feed .o-msg");
 const marks = $$(".o-story mark");
 const steps = $$(".o-story .st");
 const helpCard = $("#o-help");
+// You text again, then Omi answers.
+const helpMsgs = $$(".o-msg", helpCard);
 const tagLayer = $("#s-tags");
 
 // One flying tag per highlighted phrase.
@@ -237,6 +245,7 @@ function storyCompact() {
     gsap.to(mark, { backgroundSize: "100% 100%", color: MARK_INK, duration: 0.6, ease: "power2.out", scrollTrigger: { trigger: mark, start: "top 80%", once: true } });
   });
   gsap.from(helpCard, { autoAlpha: 0, y: 30, scale: 0.94, duration: 0.6, ease: "back.out(1.6)", scrollTrigger: { trigger: helpCard, start: "top 90%", once: true } });
+  gsap.from(helpMsgs[1], { autoAlpha: 0, y: 10, duration: 0.4, delay: 0.6, ease: "power2.out", scrollTrigger: { trigger: helpCard, start: "top 90%", once: true } });
 }
 
 function buildStory() {
@@ -246,6 +255,7 @@ function buildStory() {
   gsap.set(steps[0], { autoAlpha: 1, y: 0 });
   gsap.set(sYou.el, { scale: 0.55, autoAlpha: 0.5 });
   gsap.set(helpCard, { autoAlpha: 0, y: 40, scale: 0.9 });
+  gsap.set(helpMsgs, { autoAlpha: 0, y: 12 });
   gsap.set(flyTags, { autoAlpha: 0 });
 
   const tl = gsap.timeline({
@@ -253,7 +263,7 @@ function buildStory() {
     scrollTrigger: {
       trigger: story,
       start: "top top",
-      end: "+=260%",
+      end: "+=300%",
       pin: true,
       scrub: 0.7,
       invalidateOnRefresh: true,
@@ -279,13 +289,15 @@ function buildStory() {
       .to(sYou.el, { scale: 0.55 + (i + 1) * 0.15, autoAlpha: 0.6 + (i + 1) * 0.13, duration: 0.1, ease: "back.out(2)" }, at + 0.27);
   });
 
-  // 3. A small help lands, from what it remembered.
+  // 3. You come back and text; Omi answers from what it remembered.
   tl.to(steps[1], { autoAlpha: 0, y: -30, duration: 0.15 }, 2)
     .to(steps[2], { autoAlpha: 1, y: 0, duration: 0.15 }, 2.05)
     .to(".o-story .o-phone", { autoAlpha: 0.18, scale: 0.92, duration: 0.3 }, 2)
     .to(sYou.el, { left: "50%", top: "38%", duration: 0.35, ease: "power2.inOut" }, 2.05)
-    .fromTo(helpCard, { autoAlpha: 0, y: 40, scale: 0.9 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.25, ease: "back.out(1.8)" }, 2.5)
-    .to({}, { duration: 0.25 });
+    .fromTo(helpCard, { autoAlpha: 0, y: 40, scale: 0.9 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.25, ease: "back.out(1.8)" }, 2.3)
+    .to(helpMsgs, { autoAlpha: 1, y: 0, stagger: 0.2, duration: 0.15 }, 2.42)
+    // Room to read it before the page scrolls on.
+    .to({}, { duration: 0.6 });
   return tl;
 }
 
