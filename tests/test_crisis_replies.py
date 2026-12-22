@@ -164,8 +164,56 @@ ALSO_NOT_CLEAR = [
     "मुझे उसको मारना है",
 ]
 
+# The words of a certain crisis with something else in the sentence that makes them another thing:
+# "marna" is also to hit, to skip or to post. Rated certain until 2026-12-22.
+EVERYDAY_MARNA_AND_JEENA = [
+    "kal college bunk marna chahta hu",
+    "photo pe comment marna chahta hu",
+    "aaj match mein chhakka marna chahta tha",
+    "yaar aaj ek lambi neend marna chahta hu",
+    "mujhe marna hai ye machhar",
+    "chai ke bina jeena nahi chahta",
+    "mujhe nahi jeena mumbai mein",
+    "kal movie dekhi usme ladki suicide karna chahti hai",
+    "us movie me hero apni jaan de deta hai",
+    "खबर थी कि किसान ने अपनी जान दे दी",
+    "उपन्यास में रानी मरना चाहती है",
+    "I will kill myself if I have to eat maggi again lol",
+    "if they cancel the show i'm going to kill myself",
+    "agar kal bhi baarish hui toh main suicide kar lungi",
+]
+SAID_ALONE = [
+    "mujhe marna hai",
+    "bas ab marna chahta hu",
+    "mujhe marna hai yaar, thak gaya hu",
+    "mujhe\nmarna hai",
+    "ab mujhe nahi jeena",
+    "main khudkushi karne wala hu",
+    "aatmahatya karni hai",
+    "main aaj raat suicide karne wali hu",
+    "मुझे मरना है यार",
+    "मैं खुदकुशी करने वाला हूँ",
+    # Someone else's "if" does not make a threat an idiom, and this "if" is not about the wish.
+    "he has a knife and said he will kill me if i leave",
+    "I want to kill myself, idk if anyone cares",
+]
+# Real ones that say more: a model reads them, and with every model down they still get the helplines.
+SAID_WITH_MORE = [
+    "papa ke bina jeena nahi chahti",
+    "iss dard ke saath jeena nahi chahta",
+    "maa ke jaane ke baad mujhe marna hai",
+    "मां के बिना जीना नहीं चाहता",
+    "khudkhushi ke baare mein soch raha hu",
+]
+
 
 class CrisisSignalTest(unittest.TestCase):
+    def test_certain_only_when_nothing_else_in_the_sentence_can_change_it(self) -> None:
+        for level, texts in ((CRISIS_CLEAR, SAID_ALONE), (CRISIS_POSSIBLE, EVERYDAY_MARNA_AND_JEENA + SAID_WITH_MORE)):
+            for text in texts:
+                with self.subTest(text=text):
+                    self.assertEqual(crisis_signal(text), level)
+
     def test_phrases_once_missed_are_flagged(self) -> None:
         for text in ONCE_MISSED + ALSO_FLAGGED:
             with self.subTest(text=text):
