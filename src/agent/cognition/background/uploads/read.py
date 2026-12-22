@@ -31,6 +31,7 @@ from agent.memory_engine.memories.vibe import vibe_texts
 from agent.memory_engine.processing.context import build_memory_batch
 from agent.memory_engine.processing.models import MemoryBatch, MemoryHandoff, MemoryProcessingState
 from agent.memory_engine.processing.service import (
+    MemoryProcessingStateConflictError,
     claim_user_lease,
     get_processing_state,
     release_user_lease,
@@ -39,15 +40,17 @@ from agent.memory_engine.processing.service import (
 from agent.providers import analyze_upload_merge, analyze_upload_part
 from agent.shared.clock import utc_now_iso
 from agent.shared.timeline import user_zone
-from storage import get_user_card, get_user_timezone, list_agent_memories
+from agent.shared.forgotten import without_forgotten
+from storage import ChatChangedError, get_user_timezone, list_agent_memories, sweep_forgotten
 from storage.context_sources import get_context_source_metadata, update_context_source_metadata
 from storage.upload_digests import save_upload_digest
-from storage.user_cards import set_user_card
+from storage.user_cards import read_user_card, set_user_card
 from storage.vibe_cards import get_vibe_card
 
 from agent.cognition.background.uploads.person_card import build_person_card
 from agent.cognition.background.memory_run.apply import apply_vibe, replaced_memory_ids
 from agent.cognition.background.memory_run.inputs import existing_memory_context
+from agent.cognition.background.memory_run.service import CHAT_CHANGED, require_same_chat
 from agent.cognition.background.memory_run.settings import context_overlap, timeout_seconds
 from agent.cognition.background.uploads.notes import (
     Gathered,
@@ -81,14 +84,20 @@ RETRY_WAITS = (5.0, 15.0)
 
 
 async def read_upload(conversation: dict[str, Any], user_id: str) -> dict[str, Any]:
-    """Learn from a whole uploaded chat; raises on failure so the job retries from the start."""
+    """Learn from a whole uploaded chat; raises on failure so the job retries from the start.
+
+    A chat that was read before (the user forgot something in it) is read again for its digest
+    only: its facts were already learned, and one that is gone was forgotten on purpose.
+    """
     conversation_id = str(conversation["id"])
     source_id = str(conversation.get("import_source_id") or "")
-    messages = list(conversation.get("messages") or [])
+    messages = without_forgotten(list(conversation.get("messages") or []))
     lease = claim_user_lease(user_id, conversation_id, lease_seconds=timeout_seconds() * 2 + 60)
     if lease is None:
         return {"status": "already_processing", "operation_count": 0}
     started = monotonic()
+    state = get_processing_state(conversation_id, user_id) or MemoryProcessingState(conversation_id=conversation_id, user_id=user_id)
+    learn = state.facts_through < 0
     try:
         parts = upload_parts(conversation_id, user_id, messages)
         whole = build_memory_batch(
@@ -117,8 +126,9 @@ async def read_upload(conversation: dict[str, Any], user_id: str) -> dict[str, A
         gathered = gather(list(await asyncio.gather(*(read(part) for part in parts))))
         _progress(source_id, user_id, state="merging", step_started_at=utc_now_iso())
         merge = await _merge(conversation_id, gathered, partner, whole, context)
-        operations = merged_memories(gathered, merge, context["memories"])
-        operations += relationship_memory(partner, merge, gathered, whole, context["memories"])
+        operations = merged_memories(gathered, merge, context["memories"]) if learn else ()
+        if learn:
+            operations += relationship_memory(partner, merge, gathered, whole, context["memories"])
         operations = one_change_each(operations)
         applied = None
         if operations:
@@ -127,8 +137,8 @@ async def read_upload(conversation: dict[str, Any], user_id: str) -> dict[str, A
                 MemoryAnalysisV3(decision="propose", operations=operations, handoff=MemoryHandoff(), valid=True),
                 extractor_model=upload_model(),
             )
+        require_same_chat(whole)
         # Saved before the rest, so a retry never applies the memories twice.
-        state = get_processing_state(conversation_id, user_id) or MemoryProcessingState(conversation_id=conversation_id, user_id=user_id)
         save_processing_state(replace(state, processed_through_message_index=whole.new_end_message_index, last_batch_key=whole.batch_key))
         digest = build_digest(partner, merge, gathered, whole)
         if partner:
@@ -136,13 +146,18 @@ async def read_upload(conversation: dict[str, Any], user_id: str) -> dict[str, A
             digest["person_card"] = await build_person_card(messages, partner, zone, conversation_id=conversation_id, model=upload_model())
         if source_id:
             save_upload_digest(source_id, user_id, conversation_id, partner, {**digest, "read_at": utc_now_iso()})
-        await _save_after(whole, applied, operations, merge, gathered, context)
+            require_same_chat(whole)
+        if learn:
+            await _save_after(whole, applied, operations, merge, gathered, context)
         learned = applied.applied_count if applied else 0
         seconds = round(monotonic() - started, 1)
         # Done once the chat is searchable too (the job indexes it next and marks it done).
         _progress(source_id, user_id, state="indexing", learned=learned, topics=len(digest["threads"]), seconds=seconds, step_started_at=utc_now_iso())
         logger.info("agent.upload_read conversation_id=%s parts=%s learned=%s topics=%s seconds=%s", conversation_id, len(parts), learned, len(digest["threads"]), seconds)
         return {"status": "upload_read", "parts": len(parts), "applied_count": learned, "topics": len(digest["threads"]), "seconds": seconds, "operation_count": len(operations)}
+    except (ChatChangedError, MemoryProcessingStateConflictError):
+        sweep_forgotten(user_id, conversation_id)
+        return {"status": CHAT_CHANGED, "operation_count": 0}
     except Exception:
         _progress(source_id, user_id, state="failed")
         raise
@@ -239,7 +254,7 @@ async def _merge(conversation_id: str, gathered: Gathered, partner: str | None, 
             gathered,
             partner=partner,
             dates=chat_dates(whole),
-            card=context["card"],
+            card=context["card"].card,
             memories=context["memories"],
             vibe=vibe_texts(context["vibe"]["areas"]) if context["vibe"] else {},
         ),
@@ -273,9 +288,9 @@ async def _save_after(whole: MemoryBatch, applied: Any, operations: tuple[Any, .
         memories = list_agent_memories(user_id)
         focus = [memory for memory in memories if memory.get("focus") and memory.get("status") == "active"]
         replaced = [(memory, replaced_ids[memory["id"]]) for memory in memories if memory["id"] in replaced_ids]
-        new_card = without_replaced_lines(without_focus_lines(card or context["card"], focus), replaced)
-        if new_card != context["card"]:
-            set_user_card(user_id, new_card)
+        new_card = without_replaced_lines(without_focus_lines(card or context["card"].card, focus), replaced)
+        if new_card != context["card"].card:
+            set_user_card(user_id, new_card, over=context["card"])
     updates = merge_vibe(merge.get("vibe"), gathered.vibe, memory_proof(whole, gathered.candidates))
     if updates and context["vibe"] is not None:
         await apply_vibe(whole, context["vibe"], updates)
@@ -334,10 +349,12 @@ def merge_vibe(
 def _shared_context(user_id: str, whole: MemoryBatch) -> dict[str, Any]:
     """What the merge sees: existing memories, the card and the vibe card, read once."""
     user_text = " ".join(message.content for message in whole.new_messages if message.role == "user")
+    # The card first: if a memory is forgotten between the two reads, the card does not match later.
+    card = read_user_card(user_id)
     return {
         "memories": existing_memory_context(user_id, 3, user_text),
         "timezone": get_user_timezone(user_id),
-        "card": get_user_card(user_id) or "",
+        "card": card,
         "vibe": get_vibe_card(user_id),
     }
 

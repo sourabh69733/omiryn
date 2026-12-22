@@ -19,13 +19,15 @@ from agent.matching.notes import refresh_match_notes
 from agent.matching.style import rebuild_user_style
 from agent.memory_engine.memories.focus import focus_state, without_focus_lines
 from agent.memory_engine.memories.user_card import validate_user_card
+from agent.memory_engine.processing.service import claim_user_lease, release_user_lease
 from agent.providers import rebuild_user_card_text
 from agent.shared.clock import utc_now
 from agent.shared.timeline import parse_time, user_zone
-from storage import get_user_card, get_user_timezone, list_agent_memories
-from storage.user_cards import card_rebuilt_at, set_user_card
+from storage import get_user_timezone, list_agent_memories
+from storage.user_cards import card_rebuilt_at, read_user_card, set_user_card
 
 from agent.cognition.background.cards.prompt import CARD_REBUILD_SYSTEM_PROMPT
+from agent.cognition.background.memory_run.settings import user_lease_seconds
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +36,8 @@ REBUILD_EVERY = timedelta(days=1)
 MAX_MEMORIES = 80
 # Jobs are keyed by chat; the card belongs to the user, so it uses this fixed key.
 _JOB_KEY = "user-card"
-
-
+_BUSY_RETRY_SECONDS = 60.0
+_CHANGED_RETRY_SECONDS = 5.0
 
 
 def card_rebuild_due(user_id: str, now: datetime | None = None) -> bool:
@@ -43,11 +45,11 @@ def card_rebuild_due(user_id: str, now: datetime | None = None) -> bool:
     return last is None or (now or utc_now()) - last >= REBUILD_EVERY
 
 
-def schedule_card_rebuild(user_id: str) -> bool:
+def schedule_card_rebuild(user_id: str, *, delay_seconds: float = 0) -> bool:
     """Queue a rebuild when it is due and there is something to build from."""
     if not card_rebuild_due(user_id) or not any(memory["status"] == "active" for memory in list_agent_memories(user_id)):
         return False
-    schedule_job(CARD_REBUILD_JOB, user_id, _JOB_KEY, delay_seconds=0)
+    schedule_job(CARD_REBUILD_JOB, user_id, _JOB_KEY, delay_seconds=delay_seconds)
     return True
 
 
@@ -66,11 +68,29 @@ async def run_card_rebuild_job(job: dict[str, Any]) -> dict[str, Any]:
 
 
 async def rebuild_user_card(user_id: str, now: datetime | None = None) -> dict[str, Any]:
-    now = now or utc_now()
+    """One rebuild, never next to a background run or upload of the same user: each writes the
+    card from what it read before its model call, so the one that ends last would win."""
+    lease = claim_user_lease(user_id, _JOB_KEY, lease_seconds=user_lease_seconds())
+    if lease is None:
+        return _again(user_id, "already_processing", _BUSY_RETRY_SECONDS)
+    try:
+        return await _rebuild(user_id, now or utc_now())
+    finally:
+        release_user_lease(user_id, lease)
+
+
+def _again(user_id: str, status: str, delay_seconds: float) -> dict[str, Any]:
+    schedule_job(CARD_REBUILD_JOB, user_id, _JOB_KEY, delay_seconds=delay_seconds)
+    return {"status": status}
+
+
+async def _rebuild(user_id: str, now: datetime) -> dict[str, Any]:
+    # Before the memories: if one is forgotten between the two reads, the card does not match later.
+    before = read_user_card(user_id)
     memories = card_memories(user_id, now)
     if not memories:
         return {"status": "nothing_to_build"}
-    current = get_user_card(user_id) or ""
+    current = before.card
     zone = user_zone(get_user_timezone(user_id))
     raw = await rebuild_user_card_text(
         json.dumps({"today": now.astimezone(zone).date().isoformat(), "memories": memories, "current_user_card": current}, ensure_ascii=False),
@@ -81,7 +101,9 @@ async def rebuild_user_card(user_id: str, now: datetime | None = None) -> dict[s
         return {"status": "no_card"}
     focus = [memory for memory in list_agent_memories(user_id) if memory.get("focus") and memory.get("status") == "active"]
     card = without_focus_lines(card, focus)
-    set_user_card(user_id, card, rebuilt=True)
+    if not set_user_card(user_id, card, rebuilt=True, over=before):
+        # Something was forgotten, or saved, while the model wrote: this card may still hold it.
+        return _again(user_id, "card_changed", _CHANGED_RETRY_SECONDS)
     logger.info("agent.card_rebuild user_id=%s lines=%s changed=%s", user_id, len(card.splitlines()), card != current)
     return {"status": "rebuilt", "changed": card != current}
 
