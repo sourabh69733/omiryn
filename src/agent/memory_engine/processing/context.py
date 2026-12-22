@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 
 from agent.safety import is_helpline_note
+from agent.shared.forgotten import without_forgotten
 
 from .models import (
     MemoryBatch,
@@ -33,6 +34,9 @@ def build_memory_batch(
     The cursor controls which messages are new. The meaningful-user limit bounds
     work, while assistant and low-information messages inside that range remain
     available for interpretation. Only new user messages may become evidence.
+
+    While a chat is read again (state.facts_through), a batch never mixes messages facts were
+    already learned from with new ones, and nothing in it is evidence.
     """
     if context_overlap < 0:
         raise ValueError("context_overlap cannot be negative")
@@ -44,8 +48,13 @@ def build_memory_batch(
         raise ValueError("memory processing state does not belong to this conversation")
 
     cursor = state.processed_through_message_index if state else -1
-    indexed = [_normalized_message(message, index) for index, message in enumerate(messages)]
+    facts_through = state.facts_through if state else -1
+    indexed = _normalized_messages(messages)
     pending = [message for message in indexed if int(message["message_index"]) > cursor]
+    read_again = [message for message in pending if int(message["message_index"]) <= facts_through]
+    summary_only = any(_is_meaningful_user_message(message) for message in read_again)
+    if summary_only:
+        pending = read_again
     if not pending:
         return None
 
@@ -59,7 +68,10 @@ def build_memory_batch(
 
     batch_messages = tuple(
         [_memory_message(message, scope="context") for message in context_rows]
-        + [_memory_message(message, scope="new") for message in new_rows]
+        + [
+            _memory_message(message, scope="new", evidence=int(message["message_index"]) > facts_through)
+            for message in new_rows
+        ]
     )
     meaningful_count = sum(_is_meaningful_user_message(message) for message in new_rows)
     return MemoryBatch(
@@ -71,6 +83,18 @@ def build_memory_batch(
         new_end_message_index=end_index,
         meaningful_user_message_count=meaningful_count,
         previous_handoff=state.handoff if state else MemoryHandoff(),
+        summary_only=summary_only,
+    )
+
+
+def batch_still_matches(batch: MemoryBatch, messages: list[dict[str, object]]) -> bool:
+    """Whether the chat still says what this batch was built from, at the same positions."""
+    now = {int(message["message_index"]): message for message in _normalized_messages(messages)}
+    return all(
+        (current := now.get(message.message_index)) is not None
+        and current["role"] == message.role
+        and current["content"] == message.content
+        for message in batch.messages
     )
 
 
@@ -95,6 +119,10 @@ def _batch_end_index(
     return int(pending[-1]["message_index"])
 
 
+def _normalized_messages(messages: list[dict[str, object]]) -> list[dict[str, object]]:
+    return [_normalized_message(message, index) for index, message in enumerate(without_forgotten(messages))]
+
+
 def _normalized_message(message: dict[str, object], index: int) -> dict[str, object]:
     return {
         **message,
@@ -107,7 +135,7 @@ def _normalized_message(message: dict[str, object], index: int) -> dict[str, obj
     }
 
 
-def _memory_message(message: dict[str, object], *, scope: MemoryScope) -> MemoryMessage:
+def _memory_message(message: dict[str, object], *, scope: MemoryScope, evidence: bool = True) -> MemoryMessage:
     role = str(message["role"])
     content = str(message["content"])
     return MemoryMessage(
@@ -115,7 +143,7 @@ def _memory_message(message: dict[str, object], *, scope: MemoryScope) -> Memory
         role=role,
         content=content,
         scope=scope,
-        evidence_eligible=scope == "new" and role == "user" and bool(content.strip()),
+        evidence_eligible=evidence and scope == "new" and role == "user" and bool(content.strip()),
         sent_at=message.get("created_at") if isinstance(message.get("created_at"), str) else None,
         initiated_by_companion=role == "assistant" and bool(message.get("proactive")),
         replying_to=_replying_to(message),

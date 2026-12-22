@@ -52,14 +52,17 @@ def _memory(value: str = "Bengaluru") -> dict[str, object]:
 
 
 def _batch(message: str):
+    messages = [
+        {"role": "user", "content": "I live in Bengaluru."},
+        {"role": "assistant", "content": "Got it."},
+        {"role": "user", "content": message},
+    ]
+    # As in the app: a batch is built from the stored chat, and saved only while it still says so.
+    storage.save_conversation({"id": CONVERSATION_ID, "status": "active", "messages": messages}, USER_ID)
     batch = build_memory_batch(
         conversation_id=CONVERSATION_ID,
         user_id=USER_ID,
-        messages=[
-            {"role": "user", "content": "I live in Bengaluru."},
-            {"role": "assistant", "content": "Got it."},
-            {"role": "user", "content": message},
-        ],
+        messages=messages,
         state=MemoryProcessingState(
             conversation_id=CONVERSATION_ID,
             user_id=USER_ID,

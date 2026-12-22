@@ -10,6 +10,7 @@ from typing import Any
 
 from storage.memories import apply_agent_memory_operation_batch
 
+from agent.memory_engine.processing.context import batch_still_matches
 from agent.memory_engine.processing.models import MemoryBatch
 from agent.shared.clock import utc_now
 from agent.shared.timeline import parse_time
@@ -59,7 +60,8 @@ def apply_validated_memory_analysis_v3(
             "conversation_id": batch.conversation_id,
             "batch_key": batch.batch_key,
             "operations": operations,
-        }
+        },
+        still_says=lambda messages: batch_still_matches(batch, messages),
     )
     return MemoryApplicationResultV3(
         batch_key=batch.batch_key,
