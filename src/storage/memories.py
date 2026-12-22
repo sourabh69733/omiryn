@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from sqlalchemy import func, or_, select
@@ -21,6 +21,7 @@ from agent.shared.memory_models import (
 )
 from security.encryption import decrypt_json, maybe_encrypt_json
 
+from .conversations import lock_messages
 from .database import ENGINE
 from .schema import (
     agent_conversations,
@@ -30,6 +31,7 @@ from .schema import (
     agent_memory_reviews,
     memory_operation_applications,
 )
+from .user_cards import clear_user_card
 from .utils import _isoformat_utc, _protect_text, _require_user_id, _unprotect_text
 
 
@@ -164,16 +166,17 @@ def update_agent_memory_allowed_uses(
     owner_id = _require_user_id(user_id, "agent memory")
     normalized = sorted({MemoryUse(str(value)).value for value in allowed_uses})
     with ENGINE.begin() as connection:
-        result = connection.execute(
-            agent_memories.update()
-            .where(
-                agent_memories.c.id == memory_id,
-                agent_memories.c.user_id == owner_id,
-            )
-            .values(allowed_uses_json=normalized, updated_at=func.now())
-        )
-        if not result.rowcount:
+        owned = (agent_memories.c.id == memory_id, agent_memories.c.user_id == owner_id)
+        before = connection.execute(select(agent_memories.c.allowed_uses_json).where(*owned)).first()
+        if before is None:
             return None
+        connection.execute(
+            agent_memories.update().where(*owned).values(allowed_uses_json=normalized, updated_at=func.now())
+        )
+        in_replies = MemoryUse.REPLY_CONTEXT.value
+        if (in_replies in (before[0] or [])) != (in_replies in normalized):
+            # Every reply reads the card, so it is made again from the memories replies may use.
+            clear_user_card(connection, owner_id)
         row = (
             connection.execute(
                 select(agent_memories).where(
@@ -188,63 +191,81 @@ def update_agent_memory_allowed_uses(
 
 
 def delete_agent_memory(memory_id: str, user_id: str) -> bool:
-    """Permanently delete one owned memory and its private supporting records."""
+    """Delete one owned memory and its own supporting records, nothing else. When the user is the
+    one forgetting it, use forgetting.forget_memory: what was made from it has to go too."""
     owner_id = _require_user_id(user_id, "agent memory")
     with ENGINE.begin() as connection:
-        existing = connection.execute(
-            select(agent_memories.c.id).where(
-                agent_memories.c.id == memory_id,
-                agent_memories.c.user_id == owner_id,
-            )
-        ).first()
-        if not existing:
-            return False
-        connection.execute(
-            agent_memory_reviews.delete().where(
-                agent_memory_reviews.c.memory_id == memory_id,
-                agent_memory_reviews.c.user_id == owner_id,
-            )
+        return _delete_memory_rows(connection, memory_id, owner_id)
+
+
+def _delete_memory_rows(connection, memory_id: str, owner_id: str) -> bool:
+    existing = connection.execute(
+        select(agent_memories.c.id).where(
+            agent_memories.c.id == memory_id,
+            agent_memories.c.user_id == owner_id,
         )
-        connection.execute(
-            agent_memory_evidence.delete().where(
-                agent_memory_evidence.c.memory_id == memory_id,
-                agent_memory_evidence.c.user_id == owner_id,
-            )
+    ).first()
+    if not existing:
+        return False
+    connection.execute(
+        agent_memory_reviews.delete().where(
+            agent_memory_reviews.c.memory_id == memory_id,
+            agent_memory_reviews.c.user_id == owner_id,
         )
-        connection.execute(
-            agent_memory_embeddings.delete().where(
-                agent_memory_embeddings.c.memory_id == memory_id,
-                agent_memory_embeddings.c.user_id == owner_id,
-            )
+    )
+    connection.execute(
+        agent_memory_evidence.delete().where(
+            agent_memory_evidence.c.memory_id == memory_id,
+            agent_memory_evidence.c.user_id == owner_id,
         )
-        connection.execute(
-            memory_operation_applications.delete().where(
-                memory_operation_applications.c.user_id == owner_id,
-                or_(
-                    memory_operation_applications.c.target_memory_id == memory_id,
-                    memory_operation_applications.c.result_memory_id == memory_id,
-                ),
-            )
+    )
+    connection.execute(
+        agent_memory_embeddings.delete().where(
+            agent_memory_embeddings.c.memory_id == memory_id,
+            agent_memory_embeddings.c.user_id == owner_id,
         )
-        connection.execute(
-            agent_memories.update()
-            .where(
-                agent_memories.c.user_id == owner_id,
-                agent_memories.c.supersedes_memory_id == memory_id,
-            )
-            .values(supersedes_memory_id=None, updated_at=func.now())
+    )
+    connection.execute(
+        memory_operation_applications.delete().where(
+            memory_operation_applications.c.user_id == owner_id,
+            or_(
+                memory_operation_applications.c.target_memory_id == memory_id,
+                memory_operation_applications.c.result_memory_id == memory_id,
+            ),
         )
-        result = connection.execute(
-            agent_memories.delete().where(
-                agent_memories.c.id == memory_id,
-                agent_memories.c.user_id == owner_id,
-            )
+    )
+    connection.execute(
+        agent_memories.update()
+        .where(
+            agent_memories.c.user_id == owner_id,
+            agent_memories.c.supersedes_memory_id == memory_id,
         )
+        .values(supersedes_memory_id=None, updated_at=func.now())
+    )
+    result = connection.execute(
+        agent_memories.delete().where(
+            agent_memories.c.id == memory_id,
+            agent_memories.c.user_id == owner_id,
+        )
+    )
     return bool(result.rowcount)
 
 
-def apply_agent_memory_operation_batch(payload: dict[str, Any]) -> dict[str, Any]:
-    """Atomically and idempotently apply one validated v3 lifecycle batch."""
+class ChatChangedError(RuntimeError):
+    """The chat no longer says what the background model was shown."""
+
+
+def apply_agent_memory_operation_batch(
+    payload: dict[str, Any],
+    *,
+    still_says: Callable[[list[dict[str, Any]]], bool] | None = None,
+) -> dict[str, Any]:
+    """Atomically and idempotently apply one validated v3 lifecycle batch.
+
+    `still_says` gets the chat's messages as they are now, under the row lock, and tells whether
+    they are still the ones the operations were made from. If not, nothing is written and
+    ChatChangedError is raised: the user may have deleted the message in between.
+    """
     user_id = _require_user_id(str(payload.get("user_id") or ""), "memory batch")
     conversation_id = str(payload.get("conversation_id") or "").strip()
     batch_key = str(payload.get("batch_key") or "").strip()
@@ -257,6 +278,8 @@ def apply_agent_memory_operation_batch(payload: dict[str, Any]) -> dict[str, Any
 
     with ENGINE.begin() as connection:
         _require_owned_conversation(connection, conversation_id, user_id)
+        if still_says is not None and not still_says(lock_messages(connection, user_id, conversation_id) or []):
+            raise ChatChangedError("the chat changed while it was being read")
         existing = _application_rows(connection, user_id, conversation_id, batch_key)
         if existing:
             _validate_idempotent_retry(existing, operations)
@@ -808,6 +831,7 @@ __all__ = [
     "apply_agent_memory_add_batch",
     "apply_agent_memory_operation_batch",
     "create_agent_memory",
+    "ChatChangedError",
     "delete_agent_memory",
     "get_agent_memory",
     "list_agent_memories",

@@ -30,8 +30,11 @@ from .schema import (
     memory_processing_states,
     memory_operation_applications,
     conversation_states,
+    data_point_extraction_debug,
+    memory_batch_failures,
     thread_operation_applications,
 )
+from .user_cards import clear_user_card
 from .utils import (
     _isoformat_utc,
     _owned_update_values,
@@ -224,6 +227,27 @@ def update_conversation(
     return _conversation_from_row(stored, messages)
 
 
+def lock_messages(connection, owner_id: str, conversation_id: str) -> list[dict[str, Any]] | None:
+    """The chat's messages as stored now, with its row locked until this transaction ends, so
+    nothing can change them between the check and the write. None when the chat is not there."""
+    row = connection.execute(
+        select(agent_conversations.c.messages_json)
+        .where(agent_conversations.c.id == conversation_id, agent_conversations.c.user_id == owner_id)
+        .with_for_update()
+    ).first()
+    return None if row is None else list(_unprotect_messages(owner_id, row[0]) or [])
+
+
+def write_messages(connection, owner_id: str, conversation_id: str, messages: list[dict[str, Any]]) -> None:
+    """Save messages read with lock_messages in the same transaction. updated_at stays, so the
+    chat does not move in History."""
+    connection.execute(
+        agent_conversations.update()
+        .where(agent_conversations.c.id == conversation_id, agent_conversations.c.user_id == owner_id)
+        .values(messages_json=_protect_messages(owner_id, messages))
+    )
+
+
 def set_conversation_archived(conversation_id: str, user_id: str, archived: bool) -> tuple[bool, str | None]:
     """(found, archived_at). Leaves updated_at alone, so archiving never moves a chat in History."""
     owner_id = _require_user_id(user_id, "conversation")
@@ -357,6 +381,16 @@ def delete_conversation(conversation_id: str, user_id: str | None = None) -> boo
         if not existing:
             return False
 
+        # The card may repeat what was learned here. A chat nothing was learned from (a temporary
+        # one, say) leaves it alone.
+        learned = any(
+            connection.execute(
+                select(table.c.conversation_id).where(table.c.conversation_id == conversation_id, table.c.user_id == owner_id).limit(1)
+            ).first()
+            for table in (memory_processing_states, agent_memory_evidence)
+        )
+        if learned:
+            clear_user_card(connection, owner_id)
         connection.execute(
             agent_usage_events.delete().where(
                 agent_usage_events.c.conversation_id == conversation_id,
@@ -432,12 +466,19 @@ def delete_conversation(conversation_id: str, user_id: str | None = None) -> boo
         )
         # Topics that lived only in this chat go with it, so Omi never brings them up again.
         _delete_threads_only_from(connection, owner_id, {conversation_id})
-        for table in (thread_operation_applications, conversation_states):
+        for table in (thread_operation_applications, conversation_states, memory_batch_failures):
             connection.execute(
                 table.delete().where(
                     table.c.conversation_id == conversation_id, table.c.user_id == owner_id
                 )
             )
+        # Records of background runs hold the text they proposed.
+        connection.execute(
+            data_point_extraction_debug.delete().where(
+                data_point_extraction_debug.c.source_id == conversation_id,
+                data_point_extraction_debug.c.user_id == owner_id,
+            )
+        )
         connection.execute(
             agent_conversations.delete().where(
                 agent_conversations.c.id == conversation_id,
