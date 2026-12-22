@@ -35,6 +35,8 @@ from agent.cognition.background.memory_run.settings import (
 from agent.config import agent_pipeline_config
 from agent.context_engine.threads import apply_validated_thread_proposal, background_thread_candidates
 from agent.memory_engine.memories.application import apply_validated_memory_analysis_v3
+from agent.memory_engine.memories.echo import without_companion_echoes
+from agent.memory_engine.memories.same_key import settle_same_keys
 from agent.memory_engine.memories.talk_requests import without_unclear_requests
 from agent.memory_engine.memories.embeddings import embed_memory_query, index_agent_memories, refresh_user_memory_embeddings
 from agent.memory_engine.memories.vibe import rejected_texts, vibe_texts
@@ -319,6 +321,12 @@ async def _run_claimed_background_cognition(
             active_self_note_ids={str(note["id"]) for note in inputs.self_notes or []},
             open_question_ids={str(question["id"]) for question in inputs.open_questions or []},
         )
+        if memory_version == 3 and cognition.memory.valid:
+            # Omi's own words never become facts about the user. A check that cannot be reached is
+            # an outage, like the call above, not a batch that keeps failing on its content.
+            model_answered = False
+            cognition = replace(cognition, memory=await without_companion_echoes(cognition.memory, batch))
+            model_answered = True
         analysis = cognition.memory
         if memory_version == 3 and not analysis.valid:
             return _invalid_result(batch, state, analysis, raw, memory_version)
@@ -326,6 +334,8 @@ async def _run_claimed_background_cognition(
         # 1. Memories.
         if analysis.valid and writes_memories:
             try:
+                if memory_version == 3:
+                    analysis = await settle_same_keys(batch, await without_unclear_requests(batch, analysis))
                 application_result = await _apply_memories(batch, analysis, model, memory_version)
             except ChatChangedError:
                 raise
@@ -391,7 +401,6 @@ def require_same_chat(batch: MemoryBatch) -> None:
 async def _apply_memories(batch: MemoryBatch, analysis: Any, model: str | None, memory_version: int) -> Any:
     if memory_version != 3:
         return apply_validated_memory_analysis(batch, analysis)
-    analysis = await without_unclear_requests(batch, analysis)
     result = apply_validated_memory_analysis_v3(batch, analysis, extractor_model=background_model(model))
     await index_agent_memories(result.memories, conversation_id=batch.conversation_id)
     # Heals memories whose embedding failed in an earlier run.
