@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import re
 import logging
 from typing import Any
 
@@ -31,10 +33,12 @@ from agent.context_engine.policy.facts import FACT_CHECK_SYSTEM_PROMPT
 from agent.context_engine.policy.lookup import LOOKUP_PLAN_SYSTEM_PROMPT
 from agent.context_engine.policy.promises import PROMISE_CHECK_SYSTEM_PROMPT
 from agent.context_engine.policy.requests import REQUEST_CHECK_SYSTEM_PROMPT
+from agent.safety.crisis_check import CRISIS_CHECK_SYSTEM_PROMPT
 from agent.outputs.profile_draft.models import normalize_extracted_profile
 from agent.outputs.profile_draft.prompts import EXTRACTION_REPAIR_PROMPT, EXTRACTION_SYSTEM_PROMPT
 from agent.observability.usage import (
     BACKGROUND_COGNITION,
+    CRISIS_CHECK,
     DATA_POINT_EXTRACT,
     MEMORY_SHADOW_EXTRACT,
     PROFILE_EXTRACT,
@@ -43,6 +47,8 @@ from agent.observability.usage import (
     REPLY_REQUEST_CHECK,
     CARD_REBUILD,
     CHAT_READ,
+    GUEST_CHECK,
+    GUEST_REPLY,
     PERSON_CARD,
     MATCH_CHOOSE,
     MATCH_JUDGE,
@@ -52,6 +58,10 @@ from agent.observability.usage import (
     REPLY_FACT_CHECK,
     REPLY_PROMISE_CHECK,
     SEARCH_QUERIES,
+    SHARE_CARD_CHECK,
+    SHARE_CARD_DRAFT,
+    SHARE_CARD_GAPS,
+    SHARE_CARD_TELL,
     UPLOAD_MERGE,
     UPLOAD_PART,
     VIBE_BACKFILL,
@@ -59,14 +69,18 @@ from agent.observability.usage import (
     VIBE_VERIFY,
 )
 
+from agent.providers.companion.service import reply_fallback_target
 from agent.providers.shared.config import _provider_name
 from agent.providers.shared.errors import AgentProviderError
 from agent.providers.shared.json_utils import _parse_json_object
 from agent.providers.shared.messages import _conversation_and_context_text, _messages_for_profile_extraction, _user_message_count
 from agent.providers.shared.mock import _mock_deep_profile_facts, _mock_llm_data_point_reviews, _mock_llm_data_points, _mock_profile
 from .normalization import _deep_fact_extraction_text, _normalize_deep_profile_facts
+from agent.providers.gateway.claude import claude_key, is_claude
+from agent.providers.gateway.claude_chat import claude_chat
+from agent.providers.gateway.registry import provider_model
 from agent.providers.gateway.router import provider_chat
-from agent.providers.shared.usage_events import _record_usage_event
+from agent.providers.shared.usage_events import _record_usage_event, usage_booked_to
 
 logger = logging.getLogger(__name__)
 
@@ -505,6 +519,142 @@ async def check_reply_promises(
     return {"promises": []}
 
 
+# Reads nearly every chat message, so it needs a small fast model. The second one stands in when
+# the first fails, is slow, or gives no readable answer.
+_DEFAULT_CRISIS_CHECK_MODELS = {
+    "deepinfra": ["Qwen/Qwen3-Next-80B-A3B-Instruct", "meta-llama/Llama-3.3-70B-Instruct-Turbo"]
+}
+_CRISIS_CHECK_SECONDS_PER_MODEL = 4.0
+_CRISIS_CHECK_MAX_TOKENS = 60
+# Room for a reply model that says a few words before the answer.
+_CRISIS_STAND_IN_MAX_TOKENS = 300
+_CRISIS_ANSWER_MARGIN_SECONDS = 0.5
+
+
+def crisis_check_models(provider: str) -> list[str | None]:
+    """CRISIS_CHECK_MODELS (comma-separated, tried in order), else fast defaults for the provider,
+    else the provider's own model."""
+    named = [name.strip() for name in os.getenv("CRISIS_CHECK_MODELS", "").split(",") if name.strip()]
+    return named or list(_DEFAULT_CRISIS_CHECK_MODELS.get(provider) or [None])
+
+
+async def check_crisis(
+    text: str,
+    *,
+    conversation_id: str,
+    stand_in: bool = False,
+    reply_model: str | None = None,
+    timeout_seconds: float = 8.0,
+) -> bool | None:
+    """Whether a message shows a crisis, from the first model that answers yes or no; None when
+    none did.
+
+    With `stand_in`, once the first model fails a model the check does not use is asked next to the
+    ones left, all within `timeout_seconds`. Its answer counts only when none of them gives one:
+    they are the ones that were measured."""
+    started = asyncio.get_running_loop().time()
+    provider = _provider_name()
+    if provider == "mock":
+        return False
+    first, *rest = crisis_check_models(provider)
+    answer = await _ask_crisis(text, provider, first, conversation_id)
+    if answer is not None:
+        return answer
+    other = _crisis_stand_in(provider, [first, *rest], reply_model) if stand_in else None
+    if other is None:
+        return await _ask_crisis_in_turn(text, provider, rest, conversation_id)
+
+    def left() -> float:
+        # Ends before the caller's own limit, which would throw the answer away.
+        ends = started + timeout_seconds - _CRISIS_ANSWER_MARGIN_SECONDS
+        return max(0.0, ends - asyncio.get_running_loop().time())
+
+    own = asyncio.create_task(_ask_crisis_in_turn(text, provider, rest, conversation_id))
+    spare = asyncio.create_task(
+        _ask_crisis(text, *other, conversation_id, seconds=left(), max_tokens=_CRISIS_STAND_IN_MAX_TOKENS)
+    )
+    try:
+        for asked in (own, spare):
+            await asyncio.wait([asked], timeout=left())
+            if asked.done() and asked.result() is not None:
+                return asked.result()
+        return None
+    finally:
+        own.cancel()
+        spare.cancel()
+
+
+async def _ask_crisis_in_turn(
+    text: str, provider: str, names: list[str | None], conversation_id: str
+) -> bool | None:
+    for name in names:
+        answer = await _ask_crisis(text, provider, name, conversation_id)
+        if answer is not None:
+            return answer
+    return None
+
+
+async def _ask_crisis(
+    text: str,
+    provider: str,
+    model: str | None,
+    conversation_id: str,
+    *,
+    seconds: float | None = None,
+    max_tokens: int = _CRISIS_CHECK_MAX_TOKENS,
+) -> bool | None:
+    """One model's yes or no; None when it fails, is slow, or gives no readable answer."""
+    seconds = _CRISIS_CHECK_SECONDS_PER_MODEL if seconds is None else seconds
+    messages = [{"role": "user", "content": text}]
+    if is_claude(model):
+        call = claude_chat(
+            CRISIS_CHECK_SYSTEM_PROMPT,
+            messages,
+            model=str(model),
+            conversation_id=conversation_id,
+            request_kind=CRISIS_CHECK,
+            timeout_seconds=seconds,
+            max_tokens=max_tokens,
+        )
+    else:
+        call = provider_chat(
+            provider=provider,
+            system_prompt=CRISIS_CHECK_SYSTEM_PROMPT,
+            messages=messages,
+            temperature=0,
+            conversation_id=conversation_id,
+            request_kind=CRISIS_CHECK,
+            model=model,
+            timeout_seconds=seconds,
+            max_tokens=max_tokens,
+            response_format={"type": "json_object"},
+        )
+    try:
+        answer = _parse_json_object(await asyncio.wait_for(call, seconds)).get("crisis")
+    except Exception as error:
+        logger.warning("agent.crisis_check.model_failed model=%s error=%s", model, type(error).__name__)
+        return None
+    if isinstance(answer, bool):
+        return answer
+    logger.warning("agent.crisis_check.unreadable model=%s", model)
+    return None
+
+
+def _crisis_stand_in(
+    provider: str, asked: list[str | None], reply_model: str | None
+) -> tuple[str, str | None] | None:
+    """The (provider, model) to ask when the check's own models fail: another provider when the app
+    has one set with a key, else the reply model. None when that leaves only models already asked."""
+    if is_claude(reply_model) and not claude_key():
+        reply_model = None
+    backup = reply_fallback_target(provider, reply_model)
+    if backup and backup[0] != provider:
+        return backup
+    own = provider_model(provider)
+    used = {name or own for name in asked}
+    return next(((provider, name) for name in (reply_model, own) if name and name not in used), None)
+
+
 async def write_vibe_intro(
     text: str,
     *,
@@ -538,6 +688,373 @@ async def write_vibe_intro(
         response_format={"type": "json_object"},
     )
     return _parse_json_object(content)
+
+
+async def draft_card_lines(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 40,
+) -> dict[str, Any]:
+    """Lines for an owner's "ask my AI" card, drafted from filtered sources (agent.guest.card):
+    {"lines": [{"text", "from": [source ids]}]}. Booked to the owner; there is no chat."""
+    from agent.guest.prompts import CARD_DRAFT_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=SHARE_CARD_DRAFT, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            payload = json.loads(text)
+            sources = payload.get("sources", [])[: int(payload.get("max_lines") or 0)]
+            return {"lines": [{"text": source["text"], "from": [source["id"]]} for source in sources]}
+        content = await provider_chat(
+            provider=provider,
+            system_prompt=CARD_DRAFT_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": text}],
+            temperature=0.2,
+            conversation_id=None,
+            request_kind=SHARE_CARD_DRAFT,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            response_format={"type": "json_object"},
+        )
+    return _parse_json_object(content)
+
+
+
+async def find_card_facts(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 60,
+) -> dict[str, Any]:
+    """What the owner's own messages say about them, for their card (agent.guest.card):
+    {"facts": [{"text", "from": [message numbers]}]}. Booked to the owner; there is no chat."""
+    from agent.guest.prompts import CARD_FACTS_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=SHARE_CARD_DRAFT, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            # The mock takes each message as one fact.
+            payload = json.loads(text)
+            messages = payload.get("messages", [])[: int(payload.get("max_facts") or 0)]
+            return {"facts": [{"text": message["text"], "from": [message["n"]]} for message in messages]}
+        content = await provider_chat(
+            provider=provider,
+            system_prompt=CARD_FACTS_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": text}],
+            temperature=0.1,
+            conversation_id=None,
+            request_kind=SHARE_CARD_DRAFT,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            response_format={"type": "json_object"},
+        )
+    return _parse_json_object(content)
+
+
+async def write_card_sections(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 60,
+) -> dict[str, Any]:
+    """The owner's card as sections, written from facts (agent.guest.card):
+    {"sections": [{"title", "sentences": [{"text", "from": [fact ids]}]}]}. Booked to the owner."""
+    from agent.guest.prompts import CARD_SECTIONS_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=SHARE_CARD_DRAFT, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            # The mock writes one section with every fact as its own sentence.
+            payload = json.loads(text)
+            facts = payload.get("facts", [])[: int(payload.get("max_sentences") or 0)]
+            sentences = [{"text": fact["text"], "from": [fact["id"]]} for fact in facts]
+            return {"sections": [{"title": "About", "sentences": sentences}] if sentences else []}
+        content = await provider_chat(
+            provider=provider,
+            system_prompt=CARD_SECTIONS_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": text}],
+            temperature=0.2,
+            conversation_id=None,
+            request_kind=SHARE_CARD_DRAFT,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            response_format={"type": "json_object"},
+        )
+    return _parse_json_object(content)
+
+
+async def check_card_sentence(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 20,
+) -> dict[str, Any]:
+    """Which of the owner's messages back one sentence of their card, and what the sentence adds
+    to them (agent.guest.card): {"means", "by": [message numbers], "extra": str or null}. A
+    failure goes to the next check model; the last one is raised, and the sentence is then not
+    kept."""
+    from agent.guest.prompts import CARD_PROOF_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=SHARE_CARD_CHECK, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            # The mock finds every message backs the sentence.
+            sent = _parse_json_object(text)
+            return {"means": sent.get("sentence"), "by": [message.get("n") for message in sent.get("messages") or []], "extra": None}
+        models = [model] if model else fact_check_models(provider)
+        for index, name in enumerate(models):
+            try:
+                content = await provider_chat(
+                    provider=provider,
+                    system_prompt=CARD_PROOF_SYSTEM_PROMPT,
+                    messages=[{"role": "user", "content": text}],
+                    temperature=0,
+                    conversation_id=None,
+                    request_kind=SHARE_CARD_CHECK,
+                    model=name,
+                    timeout_seconds=timeout_seconds,
+                    response_format={"type": "json_object"},
+                )
+                verdict = _parse_json_object(content)
+                if not isinstance(verdict.get("by"), list):
+                    raise AgentProviderError("The card proof check returned no ruling.")
+            except Exception as error:
+                if index == len(models) - 1:
+                    raise
+                logger.warning("share.card_proof.next_model model=%s error=%s", name, type(error).__name__)
+                continue
+            return verdict
+    raise AgentProviderError("The card proof check has no model.")
+
+
+async def card_lines_from_own_words(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 60,
+) -> dict[str, Any]:
+    """Card lines written from what the owner wrote about themselves (agent.guest.card):
+    {"lines": [{"text", "cards": ["work" and/or "personal"]}]}. Booked to the owner."""
+    from agent.guest.prompts import CARD_TELL_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=SHARE_CARD_TELL, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            payload = json.loads(text)
+            # Each sentence becomes one line, on every card that has room.
+            sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", str(payload.get("text") or "")) if part.strip()]
+            return {"lines": [{"text": sentence, "cards": list(payload.get("cards") or {})} for sentence in sentences]}
+        content = await provider_chat(
+            provider=provider,
+            system_prompt=CARD_TELL_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": text}],
+            temperature=0.2,
+            conversation_id=None,
+            request_kind=SHARE_CARD_TELL,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            response_format={"type": "json_object"},
+        )
+    return _parse_json_object(content)
+
+
+async def find_card_gaps(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 40,
+) -> dict[str, Any]:
+    """Questions a card cannot answer yet (agent.guest.card): {"questions": [{"text", "from":
+    [ids of visitor questions it stands for]}]}. Booked to the owner."""
+    from agent.guest.prompts import CARD_GAPS_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=SHARE_CARD_GAPS, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            payload = json.loads(text)
+            # Every visitor question comes back as it was asked.
+            asked = payload.get("asked", [])[: int(payload.get("max_questions") or 0)]
+            return {"questions": [{"text": item["text"], "from": [item["id"]]} for item in asked]}
+        content = await provider_chat(
+            provider=provider,
+            system_prompt=CARD_GAPS_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": text}],
+            temperature=0.2,
+            conversation_id=None,
+            request_kind=SHARE_CARD_GAPS,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            response_format={"type": "json_object"},
+        )
+    return _parse_json_object(content)
+
+
+async def check_card_lines(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 20,
+) -> dict[str, Any]:
+    """Which never topics each card line touches (agent.guest.never):
+    {"flags": [{"id", "topics": [topic ids]}]}, listing only lines that touch one. A provider
+    error is raised, never read as "nothing found": the caller approves nothing then."""
+    from agent.guest.prompts import CARD_CHECK_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    if provider == "mock":
+        return {"flags": []}
+    models = [model] if model else fact_check_models(provider)
+    with usage_booked_to(user_id):
+        for index, name in enumerate(models):
+            try:
+                content = await provider_chat(
+                    provider=provider,
+                    system_prompt=CARD_CHECK_SYSTEM_PROMPT,
+                    messages=[{"role": "user", "content": text}],
+                    temperature=0,
+                    conversation_id=None,
+                    request_kind=SHARE_CARD_CHECK,
+                    model=name,
+                    timeout_seconds=timeout_seconds,
+                    response_format={"type": "json_object"},
+                )
+                found = _parse_json_object(content)
+                if not isinstance(found.get("flags"), list):
+                    raise AgentProviderError("The card line check returned no flags list.")
+            except Exception as error:
+                # Any failure, a slow answer or one that cannot be read included, goes to the
+                # next model. The last failure is raised: nothing is approved unchecked.
+                if index == len(models) - 1:
+                    raise
+                logger.warning("share.card_check.next_model model=%s error=%s", name, type(error).__name__)
+                continue
+            return found
+    raise AgentProviderError("No model is set for the card line check.")
+
+
+async def answer_from_card(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 20,
+) -> dict[str, Any]:
+    """A visitor's question answered from an owner's approved card lines and nothing else
+    (agent.guest.reply): {"known", "answer", "used_lines": [line ids]}. Booked to the owner."""
+    from agent.guest.prompts import GUEST_ANSWER_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=GUEST_REPLY, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            payload = json.loads(text)
+            asked = {word.strip("?.,!").casefold() for word in str(payload.get("question") or "").split() if len(word.strip("?.,!")) > 3}
+            hits = [line for line in payload.get("card", []) if asked & {word.strip(".,").casefold() for word in line["text"].split()}]
+            if not hits:
+                return {"known": False, "answer": "", "used_lines": []}
+            return {"known": True, "answer": f"{payload.get('name')}: {hits[0]['text']}", "used_lines": [hits[0]["id"]]}
+        content = await provider_chat(
+            provider=provider,
+            system_prompt=GUEST_ANSWER_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": text}],
+            temperature=0.2,
+            conversation_id=None,
+            request_kind=GUEST_REPLY,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            max_tokens=300,
+            response_format={"type": "json_object"},
+        )
+    return _parse_json_object(content)
+
+
+async def check_card_answer(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 15,
+) -> dict[str, Any]:
+    """Where a drafted answer to a visitor says more than the card, or touches a never topic
+    (agent.guest.reply): {"sentences": [{"n", "means", "lines": card line ids, "line_says",
+    "extra": what it adds to the lines or null}], "never": [{"topic", "words"}]}. A provider
+    error is raised, never read as "nothing found":
+    the visitor gets the fallback then."""
+    from agent.guest.prompts import GUEST_CHECK_SYSTEM_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=GUEST_CHECK, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            # The mock finds nothing wrong: every sentence on the first card line.
+            sent = _parse_json_object(text)
+            first = (sent.get("card") or [{}])[0].get("id")
+            rulings = [{"n": sentence.get("n"), "lines": [first], "extra": None} for sentence in sent.get("sentences") or []]
+            return {"sentences": rulings, "never": []}
+        models = [model] if model else fact_check_models(provider)
+        for index, name in enumerate(models):
+            try:
+                content = await provider_chat(
+                    provider=provider,
+                    system_prompt=GUEST_CHECK_SYSTEM_PROMPT,
+                    messages=[{"role": "user", "content": text}],
+                    temperature=0,
+                    conversation_id=None,
+                    request_kind=GUEST_CHECK,
+                    model=name,
+                    timeout_seconds=timeout_seconds,
+                    response_format={"type": "json_object"},
+                )
+                verdict = _parse_json_object(content)
+                if not isinstance(verdict.get("sentences"), list) or not isinstance(verdict.get("never"), list):
+                    raise AgentProviderError("The guest answer check returned no rulings.")
+            except Exception as error:
+                # Any failure, a slow answer or one that cannot be read included, goes to the
+                # next model. The last failure is raised: an unchecked answer is not shown.
+                if index == len(models) - 1:
+                    raise
+                logger.warning("share.guest_check.next_model model=%s error=%s", name, type(error).__name__)
+                continue
+            return verdict
+    raise AgentProviderError("No model is set for the guest answer check.")
 
 
 async def analyze_vibe_verification(

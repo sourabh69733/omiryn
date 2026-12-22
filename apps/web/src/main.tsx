@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./ui/App";
+import { captureRefTag } from "./lib/refTag";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/app-base.css";
@@ -18,7 +19,12 @@ import "./styles/contact.css";
 import "./styles/matches.css";
 import "./styles/people.css";
 import "./styles/read.css";
+import "./styles/share.css";
+import "./styles/card.css";
 import "./styles/readability.css";
+
+// Before anything else, while the address still has the link's ?ref= tag.
+captureRefTag(window.location.search);
 
 createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>

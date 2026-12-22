@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from agent.providers.gateway import clients
-from agent.providers.shared.messages import _fit_history, _provider_messages, flatten_tool_messages
+from agent.providers.shared.messages import _fit_history, _provider_messages
 from agent.runtime.steps import ReplyJob
 from agent.runtime.steps.unsure_search import search_when_unsure
 from agent.tools import ToolCall, ToolResult, tool_result_messages
@@ -58,7 +58,6 @@ class ToolMessageMappingTest(unittest.TestCase):
         self.assertEqual([message["role"] for message in sent], ["assistant", "assistant", "tool"])
 
     def test_trimming_history_never_leaves_a_result_without_its_call(self) -> None:
-        protocol = flatten_tool_messages([]) and None  # keeps the import honest; flatten is tested above
         messages = _provider_messages([*HISTORY, {"role": "user", "content": "x " * 20}] * 3)
         fitted = _fit_history(messages, budget=60)
         roles = [message["role"] for message in fitted]

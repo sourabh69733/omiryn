@@ -10,7 +10,7 @@ test("standalone admin shell provides the required auth and app controls", async
   }
   assert.ok(html.includes("/src/main.js"), "expected /src/main.js in standalone admin shell");
   assert.ok(!html.includes("/admin/static/"), "standalone shell must not load backend static assets");
-  for (const href of ["/", "/users", "/experience", "/growth", "/usage", "/system", "/requests", "/pools", "/reports", "/reads"]) {
+  for (const href of ["/", "/users", "/experience", "/growth", "/usage", "/system", "/requests", "/pools", "/reports", "/reads", "/links"]) {
     assert.ok(html.includes(`href="${href}"`), "expected route link " + href);
   }
   assert.ok(!html.includes('href="/admin'), "standalone shell must not link to backend admin routes");
@@ -30,6 +30,7 @@ test("admin shell keeps the auth contract and talks to the fast endpoints", asyn
     read("./pages/pools.js"),
     read("./pages/reports.js"),
     read("./pages/reads.js"),
+    read("./pages/links.js"),
   ]);
   const all = [main, ...pages].join("\n");
 

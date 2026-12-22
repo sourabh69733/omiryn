@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 
+from agent.safety import is_helpline_note
+
 from .models import (
     MemoryBatch,
     MemoryHandoff,
@@ -100,7 +102,8 @@ def _normalized_message(message: dict[str, object], index: int) -> dict[str, obj
         # to a filtered window and must not redefine evidence identity.
         "message_index": index,
         "role": str(message.get("role") or ""),
-        "content": str(message.get("content") or ""),
+        # Like a deleted message: the place stays, and nothing is learned from a helpline note.
+        "content": "" if is_helpline_note(message) else str(message.get("content") or ""),
     }
 
 

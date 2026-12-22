@@ -6,7 +6,7 @@ from .hub import realtime_hub
 
 realtime_fanout = RealtimeFanout(realtime_hub)
 realtime_hub.attach_fanout(realtime_fanout)
-from .tickets import RealtimeTicketError, issue_realtime_ticket, verify_realtime_ticket
+from .tickets import RealtimeTicketError, issue_realtime_ticket, verify_realtime_ticket  # noqa: E402
 
 __all__ = [
     "RealtimeEvent",

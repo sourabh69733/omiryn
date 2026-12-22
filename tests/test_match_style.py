@@ -3,7 +3,7 @@ lines for the match judge, and hard gaps (no common language, no common hours) f
 Nothing is judged, and too few messages gives no lines."""
 
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import storage

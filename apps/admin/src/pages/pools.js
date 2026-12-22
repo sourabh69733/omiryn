@@ -1,8 +1,9 @@
 // Pools page: list, one open pool, and the operator actions (create, pick, propose, ask, send again, introduce, set plan, status).
-import { pickProgressLabel, planChanges, renderPickResult, renderPoolList, renderPoolView } from "../pools.js";
+import { pickProgressLabel, planChanges, pollPick, renderPickResult, renderPoolList, renderPoolView } from "../pools.js";
 import { esc, skeleton } from "../ui.js";
 
-const state = { pools: [], selectedPoolId: null, view: null, pick: null };
+// `picks` holds the last pick result per pool, so a pick that finishes while another pool is open shows on its own pool.
+const state = { pools: [], selectedPoolId: null, view: null, picks: {} };
 
 export async function render({ root, api, setStatus, isCurrent }) {
   root.innerHTML = skeleton(3);
@@ -30,12 +31,11 @@ export async function render({ root, api, setStatus, isCurrent }) {
       </table></div></div>
     </section>
     <section class="panel pool-detail" id="pool-detail" hidden></section>`;
-  bind(root, api, setStatus);
+  bind(root, api, setStatus, isCurrent);
   if (state.selectedPoolId) await openPool(root, api, setStatus, state.selectedPoolId);
 }
 
 async function openPool(root, api, setStatus, poolId) {
-  if (state.selectedPoolId !== poolId) state.pick = null;
   state.selectedPoolId = poolId;
   root.querySelector("#pool-list").innerHTML = renderPoolList(state.pools, poolId);
   const detail = root.querySelector("#pool-detail");
@@ -44,30 +44,14 @@ async function openPool(root, api, setStatus, poolId) {
   try {
     state.view = await api(`/api/admin/pools/${encodeURIComponent(poolId)}`);
     detail.innerHTML = renderPoolView(state.view);
-    detail.querySelector("#pool-pick-result").innerHTML = renderPickResult(state.pick, state.view);
+    detail.querySelector("#pool-pick-result").innerHTML = renderPickResult(state.picks[poolId], state.view);
   } catch (error) {
     detail.innerHTML = `<div class="empty bad">${esc(error.message)}</div>`;
     setStatus(error.message, "bad");
   }
 }
 
-// The pick is a background job on the server: start it, then ask how it stands until it is done.
-// A big pool takes minutes; the server keeps what it has judged, so a reload loses nothing.
-const PICK_POLL_MS = 3000;
-
-async function runPick(api, poolId, onProgress) {
-  const address = `/api/admin/pools/${encodeURIComponent(poolId)}/pick`;
-  let run = (await api(address, { method: "POST" })).run;
-  while (run && ["queued", "running"].includes(run.status)) {
-    onProgress(run);
-    await new Promise((resolve) => setTimeout(resolve, PICK_POLL_MS));
-    run = (await api(address)).run;
-  }
-  if (!run || run.status !== "done") throw new Error(`The pick did not finish${run?.error ? ` (${run.error})` : ""}. Pairs judged so far are kept; start it again.`);
-  return run.proposal;
-}
-
-function bind(root, api, setStatus) {
+function bind(root, api, setStatus, isCurrent) {
   const reopen = () => openPool(root, api, setStatus, state.selectedPoolId);
 
   root.querySelector("#pool-create").addEventListener("submit", async (event) => {
@@ -126,8 +110,12 @@ function bind(root, api, setStatus) {
         setStatus(`Sending again to ${count} ${count === 1 ? "person" : "people"}. Reload in a minute to see if it arrived.`);
       } else if (button.dataset.pick) {
         button.textContent = "Picking… (runs model checks)";
-        state.pick = await runPick(api, button.dataset.pick, (run) => { button.textContent = pickProgressLabel(run); });
-        setStatus("Pick done. Nothing reaches anyone until you ask or introduce.");
+        const poolId = button.dataset.pick;
+        const proposal = await pollPick(api, poolId, { onProgress: (run) => { button.textContent = pickProgressLabel(run); }, stillHere: isCurrent });
+        if (proposal === null) return; // the page was left: nothing to show
+        state.picks[poolId] = proposal;
+        const name = state.pools.find((pool) => pool.id === poolId)?.name || "the pool";
+        setStatus(state.selectedPoolId === poolId ? "Pick done. Nothing reaches anyone until you ask or introduce." : `Pick done for ${name}. Open it to see the pairs.`);
       }
       await reopen();
     } catch (error) {

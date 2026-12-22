@@ -26,11 +26,14 @@ from admin.queries import (
     utc_day,
     utc_now,
 )
+from api.ref_tag import clean_ref_tag
 from storage import histogram_percentile, merge_histograms
 from storage.schema import agent_usage_events, api_request_stats, app_events, match_pairs, public_events, user_profiles
 
 SIGN_IN_PUBLIC_EVENTS = ("sign_in_screen_viewed", "sign_in_started", "sign_in_failed", "sign_in_abandoned")
 EXPERIENCE_EVENTS = ("page_left", "page_speed", "rage_click", "client_error")
+# The signed-in event that carries the first link's ?ref= tag.
+REF_EVENT = "setup_completed"
 # A visit shorter than this that ends by going elsewhere counts as a quick exit.
 QUICK_EXIT_MS = 5000
 # Web Vitals, in the order the page shows them.
@@ -357,7 +360,16 @@ def admin_growth(weeks: int = 8) -> dict[str, Any]:
             select(match_pairs.c.status, func.count()).group_by(match_pairs.c.status)
         ).all()}
 
-    data = run_parallel({"activity": active_days, "funnel": funnel_rows, "pairs": pair_statuses})
+    def ref_rows(connection: Any) -> list[Any]:
+        # The web app sends the first link's ?ref= tag once, on the setup event.
+        return connection.execute(
+            select(app_events.c.user_id, app_events.c.metadata_json)
+            .where(app_events.c.event_name == REF_EVENT, real_users(app_events.c.user_id))
+            .order_by(app_events.c.created_at)
+            .limit(MAX_EVENT_ROWS)
+        ).all()
+
+    data = run_parallel({"activity": active_days, "funnel": funnel_rows, "pairs": pair_statuses, "refs": ref_rows})
     first_seen = {user_id: as_datetime(at) for user_id, at in data["activity"]["first"] if at is not None}
     active: dict[str, set[date]] = defaultdict(set)
     for user_id, day in data["activity"]["days"]:
@@ -370,6 +382,7 @@ def admin_growth(weeks: int = 8) -> dict[str, Any]:
         "cohorts": _cohorts(first_seen, active, first_monday, weeks, today),
         "getting_started": _getting_started(data["funnel"], first_seen, active, funnel_since, today),
         "matching": _matching_funnel(data["pairs"]),
+        "by_ref": _by_ref(data["refs"], data["funnel"], first_seen, active, today),
     }
 
 
@@ -444,6 +457,37 @@ def _getting_started(funnel: dict[str, Any], first_seen: dict[str, Any], active:
         },
         "minutes_to_first_reply_p50": percentile(minutes_to_reply, 0.5),
     }
+
+
+def _first_ref_by_user(rows: Iterable[Any]) -> dict[str, str]:
+    """Each person's first valid tag; rows come oldest first."""
+    tags: dict[str, str] = {}
+    for user_id, metadata in rows:
+        tag = clean_ref_tag(metadata.get("ref") if isinstance(metadata, dict) else None)
+        if user_id and tag and user_id not in tags:
+            tags[str(user_id)] = tag
+    return tags
+
+
+def _by_ref(rows: Iterable[Any], funnel: dict[str, Any], first_seen: dict[str, Any], active: dict[str, set[date]], today: date) -> list[dict[str, Any]]:
+    """Per ?ref= tag: people, people who got a reply from Omi, and people active in their second
+    week (days 7 to 13, of those who joined at least 13 days ago). Same definitions as
+    "Got a reply from Omi" and the second-week note in Getting started, over all time."""
+    members: dict[str, list[str]] = defaultdict(list)
+    for user, tag in _first_ref_by_user(rows).items():
+        members[tag].append(user)
+    first_reply = funnel["first_reply"]
+    result = []
+    for tag, users in members.items():
+        eligible = [u for u in users if u in first_seen and (today - first_seen[u].date()).days >= 13]
+        result.append({
+            "ref": tag,
+            "people": len(users),
+            "got_reply": sum(u in first_reply for u in users),
+            "second_week_eligible": len(eligible),
+            "second_week_active": sum(_came_back(first_seen[u].date(), active.get(u, set()), 7, 13) for u in eligible),
+        })
+    return sorted(result, key=lambda row: (-row["people"], row["ref"]))
 
 
 def _matching_funnel(statuses: dict[str, int]) -> dict[str, Any]:

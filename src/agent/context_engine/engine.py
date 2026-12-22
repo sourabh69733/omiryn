@@ -32,6 +32,7 @@ from agent.context_engine.prompt_engine.blocks import (
 from agent.context_engine.prompt_engine.registry import get_prompt_behavior_version
 from agent.context_engine.assembly.sources import build_reply_context
 from agent.context_engine.state.turn import active_turn_state
+from agent.safety import without_helpline_notes
 from agent.shared.timeline import conversation_time
 from storage import get_conversation, get_user_timezone
 
@@ -248,6 +249,6 @@ def _planning_messages(
     user_text: str,
 ) -> list[dict[str, Any]]:
     conversation = get_conversation(conversation_id, user_id)
-    messages = [dict(message) for message in (conversation or {}).get("messages") or []]
+    messages = without_helpline_notes([dict(message) for message in (conversation or {}).get("messages") or []])
     messages.append({"role": "user", "content": user_text})
     return messages

@@ -39,9 +39,10 @@ How the agent's background work and models behave on Cloud Run. Details: [progre
 
 | Item | Status | Notes |
 |---|---|---|
-| Landing site and early access form | Done | `apps/landing`; lead form stores intent "feedback". |
+| Landing site | Done | `apps/landing`. 2026-12-13: the home page now sells the chat under test (someone to text any time, remembers, small helps); match, vibe and early access sections and the form are gone, share image left out until a new one is made (`omiryn-og.png` still reads "Meet people who get you"). 2026-12-19: no page promises places, matching, Telegram or WhatsApp as working now, and the contact form and page counts go to the API's own address (`data-api-origin`). Not deployed; send one test message from the live contact page after the deploy. |
 | Vibe check by link | Missing | A friend opens a link, chats with Omi about 2 minutes with no login, both get a result card. Sign-in only after the result. The friend's chat is used for the score and then deleted. |
 | Shareable result card | Missing | Image for WhatsApp and Instagram. |
+| Ask my AI link | Built, off | Branch `feature/ask-my-ai` (2026-12-09), not merged or deployed. An owner shares a link; a visitor with no account asks an AI that answers only from card lines the owner approved. To go live: merge, deploy server and web (four new tables are created on start), set `SHARE_LINKS_ENABLED=1` on the server. Before that: your OK on the privacy wording, a lawyer's read, a try on a real phone inside Instagram and WhatsApp, and the attack set run again on the live model. Plan: `docs/ask-my-ai-plan.md`. |
 | Omiryn inside ChatGPT (later) | Missing | An Omiryn app via OpenAI's Apps SDK (an MCP server with tools like `build_vibe`, `show_my_vibe`, `find_matches`, plus match cards in the chat). The same server works as a Claude connector. With the user's OK, what ChatGPT knows becomes first impressions that Omi confirms in chat before matching. OpenAI controls listing. Earlier attempt: `docs/chatgpt-action-openapi.yaml`. |
 | Chat on Discord | Missing | Planned: needs an always-on bot worker (Discord's Gateway) and an Omiryn server; reuses the Telegram channel layer. See progress.md section 6. |
 | Chat on WhatsApp | Partial | v1 built on the Cloud API: same flow as Telegram. Needs Meta business verification and a real number for users; replies only within 24 hours; Meta's AI chatbot policy is a ban risk. |
@@ -57,7 +58,7 @@ How the agent's background work and models behave on Cloud Run. Details: [progre
 | Rate limits and AI quotas | Done | Durable per-user quotas and burst protection. |
 | Report and block | Missing | Required on every match card and user-to-user chat. |
 | Message moderation | Missing | Abuse, sexual content, scams and contact-sharing pressure in user-to-user chat. |
-| Crisis replies | Missing | Self-harm and danger signals get a safe reply and helpline information. |
+| Crisis replies | Built, tried on the real models with made-up messages; a person must read the replies | 2026-12-13: Tele-MANAS 14416 / 1-800-891-4416 and 112 added by code, before memory, persona and quotas; English, Hinglish, Hindi. 2026-12-17: the word rule knows more phrases and no longer calls idioms certain; a small model reads every other message, so a crisis said in other words is seen; the quota asks it before refusing. Tests in `tests/test_crisis_replies.py`. 2026-12-18: 1 of 79 made-up crises missed, when both check models timed out. Since then the reply model stands in for the check, and a message nobody could check gets a general helpline note (`tests/test_crisis_outage.py`); with Gemma as the stand-in, 0 of 59 made-up crises were missed. Open: no alert to the owner, proactive messages do not check a recent crisis. See [the spec](crisis-replies.md). |
 | Fake and duplicate accounts | Missing | One account per person, basic checks before matching. |
 | Safety alerts | Missing | Alerts for repeated reports and throttling (also in the security checklist). |
 
@@ -113,7 +114,8 @@ Ship when all of these are done; everything else can follow.
 - [ ] Vibe page: sensitive areas private (removed lines stay removed: done) (step 4)
 - [ ] Matching, match flow and user-to-user chat (steps 5 to 7)
 - [ ] Day-3 and day-7 check and the still-talking signal (step 8)
-- [ ] Report, block, moderation and crisis replies
+- [x] Crisis replies (2026-12-13; see section 3 for what is still open)
+- [ ] Report, block and moderation
 - [ ] Delete account works in production; AI provider data terms confirmed
 - [ ] Production hosting, backups, error and spend alerts
 - [ ] Activation, match rate and 7-day still-talking events recorded

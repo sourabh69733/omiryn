@@ -51,6 +51,9 @@ DEEPINFRA_AVAILABLE_MODELS=mistralai/Mistral-Small-3.2-24B-Instruct-2506
 # vars, so settings must be here (or exported) to survive a deploy.
 MEMORY_BACKGROUND_V2_MODEL=Qwen/Qwen3-235B-A22B-Instruct-2507
 AGENT_REPLY_FALLBACK_MODEL=meta-llama/Llama-3.3-70B-Instruct-Turbo
+# Reply backup on another provider (needs its key secret). If set, change the model above to one of
+# that provider's models, or empty it to use the provider's own model.
+AGENT_REPLY_FALLBACK_PROVIDER=
 VIBE_VERIFY_MODEL=deepseek-ai/DeepSeek-V3.2
 DEEPINFRA_INPUT_COST_PER_1M=0.10
 DEEPINFRA_OUTPUT_COST_PER_1M=0.32

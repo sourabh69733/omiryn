@@ -138,6 +138,9 @@ def encrypt_existing_sensitive_data(
 
 
 def _looks_encrypted_context_content(value: object) -> bool:
+    # Imported here like the rest of this script: `src` is on the path only once main() ran.
+    from security.encryption import is_encrypted_blob
+
     if not isinstance(value, str):
         return is_encrypted_blob(value)
     import json

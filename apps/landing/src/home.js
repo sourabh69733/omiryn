@@ -1,5 +1,5 @@
 // Home page motion. One main animation per section:
-// hero vibe fingerprints, pinned how-it-works story, venn, reasons marquee, card stack.
+// hero (Omi and the things it remembers), pinned how-it-works story.
 // Everything renders in a readable final state when the user prefers reduced motion.
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
@@ -53,120 +53,6 @@ $$('a[href^="#"]').forEach((link) => {
     target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
   });
 });
-
-/* ─────────── Marquee of "matched because" ─────────── */
-const REASONS = [
-  "both hate small talk",
-  "same 2am overthinking",
-  "chai over coffee, always",
-  "different teams, same banter",
-  "both laugh at bad puns",
-  "night owls",
-  "side quests every weekend",
-  "disagree on pineapple pizza, still vibe",
-  "same taste in bad movies",
-  "both believe in second chances",
-];
-function setupMarquee() {
-  $$(".o-marquee-row").forEach((row, rowIndex) => {
-    const list = rowIndex ? [...REASONS].reverse() : REASONS;
-    const chips = list
-      .map((text, i) => `<span class="o-chip-m"><span class="pair"><span data-avatar="${i}"></span><span data-avatar="${i + 3}"></span></span><small>matched because</small> ${text}</span>`)
-      .join("");
-    // Two copies so the CSS loop is seamless.
-    row.innerHTML = `<div class="o-marquee-track">${chips}</div><div class="o-marquee-track" aria-hidden="true">${chips}</div>`;
-    paintAvatars(row);
-  });
-}
-
-/* ─────────── Card stack ─────────── */
-const MATCHES = [
-  { a: 3, name: "Riya", reasons: ["You both laugh at terrible puns", "Both think weekends are for side quests"], starter: "Best bad movie ever?" },
-  { a: 1, name: "Arjun", reasons: ["Same 2am overthinking", "Different on cricket vs football, both find it funny"], starter: "Your 2am rabbit hole" },
-  { a: 4, name: "Sana", reasons: ["Both hate small talk", "Both believe in second chances"], starter: "A take you'll defend forever" },
-  { a: 7, name: "Dev", reasons: ["Chai loyalists", "Both want to build something of your own"], starter: "Dream side project?" },
-];
-const stack = $("#o-stack");
-function renderCards() {
-  stack.innerHTML = MATCHES.map((m) => `
-    <article class="o-card">
-      <div class="o-card-top">
-        <div class="pair"><span data-avatar="0"></span><span data-avatar="${m.a}"></span></div>
-        <div><small>New match</small><strong>You &amp; ${m.name}</strong></div>
-      </div>
-      <p class="o-card-label">You matched because</p>
-      <ul>${m.reasons.map((r) => `<li>${r}</li>`).join("")}</ul>
-      <p class="o-card-label">Start with</p>
-      <span class="o-card-starter">${m.starter}</span>
-      <span class="o-card-cta">Say hi</span>
-    </article>`).join("");
-  paintAvatars(stack);
-}
-
-const cards = () => $$(".o-card", stack);
-function layoutStack(animate = true) {
-  cards().forEach((card, i) => {
-    const props = {
-      x: 0,
-      y: i * 14,
-      rotation: [0, -4, 4, -2][i] ?? 0,
-      scale: 1 - i * 0.05,
-      zIndex: 10 - i,
-      opacity: i > 3 ? 0 : 1,
-    };
-    card.setAttribute("aria-hidden", i === 0 ? "false" : "true");
-    animate && !reduce ? gsap.to(card, { ...props, duration: 0.5, ease: "back.out(1.6)" }) : gsap.set(card, props);
-  });
-}
-function sendTopToBack(direction = 1) {
-  const top = cards()[0];
-  if (!top) return;
-  const finish = () => {
-    stack.appendChild(top);
-    layoutStack();
-  };
-  if (reduce) return finish();
-  gsap.to(top, {
-    x: direction * 420,
-    rotation: direction * 22,
-    opacity: 0,
-    duration: 0.4,
-    ease: "power2.in",
-    onComplete: finish,
-  });
-}
-
-function setupCards() {
-  renderCards();
-  layoutStack(false);
-  $("#o-stack-next").addEventListener("click", () => sendTopToBack(1));
-
-  // Pointer drag on the top card: flick past the threshold to send it back.
-  let drag = null;
-  stack.addEventListener("pointerdown", (event) => {
-    const top = cards()[0];
-    if (!top || !top.contains(event.target)) return;
-    drag = { card: top, startX: event.clientX, startY: event.clientY };
-    top.setPointerCapture(event.pointerId);
-    top.classList.add("is-dragging");
-  });
-  stack.addEventListener("pointermove", (event) => {
-    if (!drag) return;
-    const dx = event.clientX - drag.startX;
-    const dy = event.clientY - drag.startY;
-    gsap.set(drag.card, { x: dx, y: dy * 0.3, rotation: dx / 14 });
-  });
-  const endDrag = (event) => {
-    if (!drag) return;
-    const dx = event.clientX - drag.startX;
-    drag.card.classList.remove("is-dragging");
-    if (Math.abs(dx) > 90) sendTopToBack(Math.sign(dx));
-    else layoutStack();
-    drag = null;
-  };
-  stack.addEventListener("pointerup", endDrag);
-  stack.addEventListener("pointercancel", endDrag);
-}
 
 /* ─────────── Vibe fingerprints ─────────── */
 // Each .blob gets an SVG shape that slowly wobbles like a lava lamp. Shapes are
@@ -244,88 +130,70 @@ const blobObserver = new IntersectionObserver((entries) => {
 });
 blobs.forEach((b) => blobObserver.observe(b.el));
 
-/* ─────────── Hero: you meet someone new, again and again ─────────── */
-const PARTNERS = [
-  { face: 4, c: ["#e2d9c8", "#7a7266"], traits: ["Football", "Gym at 6am"], shared: "Bad puns", reason: "both laugh at bad puns" },
-  { face: 2, c: ["#f3e3b8", "#c88a1d"], traits: ["Coffee person", "Early bird"], shared: "No small talk", reason: "both hate small talk" },
-  { face: 5, c: ["#d9d2c5", "#4a443b"], traits: ["Not so sure about god", "Books"], shared: "2am thinker", reason: "same 2am overthinking" },
-  { face: 8, c: ["#ffd9cf", "#bc2e0f"], traits: ["Football", "Hills > beaches"], shared: "Side quests", reason: "both live for side quests" },
+/* ─────────── Hero: Omi and the small things it remembers ─────────── */
+// Illustrative, not a real user: what someone new in a city might have told Omi. Then they text
+// again, and Omi's answer uses it. Always a reply: Omi does not text first.
+const REMEMBERED = [
+  { chips: ["New in Pune", "Chai > coffee", "Rent due on the 5th"], you: "Naye shoes le loon?", omi: "Pehle rent, 5 ko due hai na?" },
+  { chips: ["Demo on Friday", "Misses home food", "Gym at 7, mostly"], you: "Finally home", omi: "Long day! How did the demo go?" },
+  { chips: ["Flatmate: Rohan", "Hinglish mostly", "Wants a weekend plan"], you: "Bored this weekend", omi: "Rohan ke saath movie ka plan?" },
 ];
 const vs = $("#vs");
-const you = blobs.find((b) => b.el.id === "blob-you");
-const them = blobs.find((b) => b.el.id === "blob-them");
-const vsGlow = $("#vs-glow");
+const omi = blobs.find((b) => b.el.id === "blob-omi");
+const heroChips = $$(".blob-chip", omi.el);
 const vsReason = $("#vs-reason");
-let partnerIndex = 0;
+vsReason.innerHTML = `<small></small><span></span>`;
+const [vsYou, vsOmi] = vsReason.children;
+let rememberIndex = 0;
 let heroLoop = null;
 let heroVisible = true;
 
-// Pause the meet loop while the hero is off screen; it resumes where it left off.
+// Pause the loop while the hero is off screen; it resumes where it left off.
 new IntersectionObserver(([entry]) => {
   heroVisible = entry.isIntersecting;
   if (heroLoop) heroVisible ? heroLoop.resume() : heroLoop.pause();
 }).observe($("#hero"));
 
-function loadPartner(partner) {
-  $(".blob-face", them.el).src = photo(partner.face - 1);
-  setBlobColors(them, partner.c[0], partner.c[1]);
-  const [t1, t2, shared] = $$(".blob-chip", them.el);
-  t1.textContent = partner.traits[0];
-  t2.textContent = partner.traits[1];
-  shared.textContent = partner.shared;
-  $(".blob-chip.is-shared", you.el).textContent = partner.shared;
-  vsReason.textContent = `✦ ${partner.reason}`;
+function loadRemembered(set) {
+  heroChips.forEach((chip, i) => (chip.textContent = set.chips[i] || ""));
+  vsYou.textContent = `You: ${set.you}`;
+  vsOmi.textContent = `Omi: ${set.omi}`;
 }
 
-function showMerged() {
-  // Final, readable state: both people overlapping with the shared reason.
-  loadPartner(PARTNERS[0]);
-  gsap.set(you.el, { left: "41.5%" });
-  gsap.set(them.el, { left: "58.5%", autoAlpha: 1 });
-  gsap.set([vsGlow, vsReason], { autoAlpha: 1, scale: 1 });
+function showRemembered() {
+  // Final, readable state.
+  loadRemembered(REMEMBERED[0]);
+  gsap.set([...heroChips, vsReason], { autoAlpha: 1, scale: 1 });
 }
 
-function meetCycle() {
-  const partner = PARTNERS[partnerIndex % PARTNERS.length];
-  partnerIndex += 1;
-  const theirChips = $$(".blob-chip", them.el);
-  const sharedChips = [$(".blob-chip.is-shared", you.el), $(".blob-chip.is-shared", them.el)];
-
-  heroLoop = gsap.timeline({ paused: !heroVisible, onComplete: meetCycle });
+function rememberCycle() {
+  const set = REMEMBERED[rememberIndex % REMEMBERED.length];
+  rememberIndex += 1;
+  heroLoop = gsap.timeline({ paused: !heroVisible, onComplete: rememberCycle });
   return heroLoop
-    .call(() => loadPartner(partner))
-    .set(them.el, { left: "112%", autoAlpha: 0, scale: 0.6 })
-    .set([vsGlow, vsReason], { autoAlpha: 0, scale: 0.6 })
-    .set(sharedChips, { autoAlpha: 0, scale: 0.6, y: 0 })
-    // Someone new arrives.
-    .to(them.el, { left: "70%", autoAlpha: 1, scale: 1, duration: 1.1, ease: "expo.out" })
-    .fromTo(theirChips.slice(0, 2), { autoAlpha: 0, scale: 0.6 }, { autoAlpha: 1, scale: 1, stagger: 0.1, duration: 0.4, ease: "back.out(2)" }, "-=0.5")
-    .to(sharedChips, { autoAlpha: 1, scale: 1, duration: 0.4, ease: "back.out(2)" }, "-=0.2")
-    .to({}, { duration: 0.5 })
-    // They drift together; the overlap lights up.
-    .to(you.el, { left: "41.5%", duration: 1.3, ease: "power3.inOut" }, "meet")
-    .to(them.el, { left: "58.5%", duration: 1.3, ease: "power3.inOut" }, "meet")
-    .to(sharedChips, { autoAlpha: 0, scale: 0.6, y: -10, duration: 0.3 }, "meet")
-    .to(vsGlow, { autoAlpha: 1, scale: 1, duration: 0.7, ease: "back.out(1.6)" }, "meet+=0.9")
-    .to(vsReason, { autoAlpha: 1, scale: 1, duration: 0.5, ease: "back.out(2.2)" }, "meet+=1.1")
-    .to([you, them], { energy: 1.8, duration: 0.6, yoyo: true, repeat: 1, ease: "sine.inOut" }, "meet+=0.9")
-    .to({}, { duration: 2.2 })
-    // They part ways; someone else is next.
-    .to([vsGlow, vsReason], { autoAlpha: 0, scale: 0.8, duration: 0.35 })
-    .to(theirChips.slice(0, 2), { autoAlpha: 0, duration: 0.25 }, "<")
-    .to(them.el, { left: "112%", autoAlpha: 0, scale: 0.7, duration: 0.8, ease: "power2.in" }, "part")
-    .to(you.el, { left: "30%", duration: 1, ease: "power3.inOut" }, "part");
+    .call(() => loadRemembered(set))
+    .set([...heroChips, vsReason], { autoAlpha: 0, scale: 0.6 })
+    .set(vsOmi, { autoAlpha: 0 })
+    // What you told Omi floats in, one thing at a time.
+    .to(heroChips, { autoAlpha: 1, scale: 1, stagger: 0.35, duration: 0.45, ease: "back.out(2)" })
+    .to(omi, { energy: 1.8, duration: 0.6, yoyo: true, repeat: 1, ease: "sine.inOut" }, "-=0.2")
+    // Later you text again, and Omi still knows.
+    .to(vsReason, { autoAlpha: 1, scale: 1, duration: 0.5, ease: "back.out(2.2)" }, "+=0.3")
+    .to(vsOmi, { autoAlpha: 1, duration: 0.3 }, "+=0.45")
+    .to({}, { duration: 2.8 })
+    .to([...heroChips, vsReason], { autoAlpha: 0, scale: 0.8, duration: 0.35, stagger: 0.05 });
 }
 
 /* ─────────── How it works: pinned scroll story ─────────── */
 const story = $("#how");
 const stage = $("#o-story-stage");
 const sYou = blobs.find((b) => b.el.id === "s-you");
-const sThem = blobs.find((b) => b.el.id === "s-them");
-const bubbles = $$(".o-story .o-msg");
+const bubbles = $$(".o-feed .o-msg");
 const marks = $$(".o-story mark");
 const steps = $$(".o-story .st");
-const matchPop = $("#o-matchpop");
+const helpCard = $("#o-help");
+// You text again, then Omi answers.
+const helpMsgs = $$(".o-msg", helpCard);
 const tagLayer = $("#s-tags");
 
 // One flying tag per highlighted phrase.
@@ -365,8 +233,8 @@ function storyStatic() {
   gsap.set(marks, { backgroundSize: "100% 100%", color: MARK_INK });
 }
 
-// Phones: steps as a list, the chat at full size, then the match. The chat is always visible (a
-// fast flick must never show an empty phone); only the highlights and the match card animate in.
+// Phones: steps as a list, the chat at full size, then the help card. The chat is always visible (a
+// fast flick must never show an empty phone); only the highlights and the help card animate in.
 function storyCompact() {
   story.classList.add("is-static", "is-compact");
   if (reduce) {
@@ -376,7 +244,8 @@ function storyCompact() {
   marks.forEach((mark) => {
     gsap.to(mark, { backgroundSize: "100% 100%", color: MARK_INK, duration: 0.6, ease: "power2.out", scrollTrigger: { trigger: mark, start: "top 80%", once: true } });
   });
-  gsap.from(matchPop, { autoAlpha: 0, y: 30, scale: 0.94, duration: 0.6, ease: "back.out(1.6)", scrollTrigger: { trigger: matchPop, start: "top 90%", once: true } });
+  gsap.from(helpCard, { autoAlpha: 0, y: 30, scale: 0.94, duration: 0.6, ease: "back.out(1.6)", scrollTrigger: { trigger: helpCard, start: "top 90%", once: true } });
+  gsap.from(helpMsgs[1], { autoAlpha: 0, y: 10, duration: 0.4, delay: 0.6, ease: "power2.out", scrollTrigger: { trigger: helpCard, start: "top 90%", once: true } });
 }
 
 function buildStory() {
@@ -385,8 +254,8 @@ function buildStory() {
   gsap.set(steps, { autoAlpha: 0, y: 30 });
   gsap.set(steps[0], { autoAlpha: 1, y: 0 });
   gsap.set(sYou.el, { scale: 0.55, autoAlpha: 0.5 });
-  gsap.set(sThem.el, { xPercent: 140, autoAlpha: 0 });
-  gsap.set(matchPop, { autoAlpha: 0, y: 40, scale: 0.9 });
+  gsap.set(helpCard, { autoAlpha: 0, y: 40, scale: 0.9 });
+  gsap.set(helpMsgs, { autoAlpha: 0, y: 12 });
   gsap.set(flyTags, { autoAlpha: 0 });
 
   const tl = gsap.timeline({
@@ -394,7 +263,7 @@ function buildStory() {
     scrollTrigger: {
       trigger: story,
       start: "top top",
-      end: "+=260%",
+      end: "+=300%",
       pin: true,
       scrub: 0.7,
       invalidateOnRefresh: true,
@@ -420,14 +289,15 @@ function buildStory() {
       .to(sYou.el, { scale: 0.55 + (i + 1) * 0.15, autoAlpha: 0.6 + (i + 1) * 0.13, duration: 0.1, ease: "back.out(2)" }, at + 0.27);
   });
 
-  // 3. Someone who fits arrives, you overlap, the match lands.
+  // 3. You come back and text; Omi answers from what it remembered.
   tl.to(steps[1], { autoAlpha: 0, y: -30, duration: 0.15 }, 2)
     .to(steps[2], { autoAlpha: 1, y: 0, duration: 0.15 }, 2.05)
     .to(".o-story .o-phone", { autoAlpha: 0.18, scale: 0.92, duration: 0.3 }, 2)
-    .to(sYou.el, { left: "45%", top: "38%", duration: 0.35, ease: "power2.inOut" }, 2.05)
-    .to(sThem.el, { xPercent: 0, autoAlpha: 1, duration: 0.35, ease: "power2.inOut" }, 2.1)
-    .fromTo(matchPop, { autoAlpha: 0, y: 40, scale: 0.9 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.25, ease: "back.out(1.8)" }, 2.5)
-    .to({}, { duration: 0.25 });
+    .to(sYou.el, { left: "50%", top: "38%", duration: 0.35, ease: "power2.inOut" }, 2.05)
+    .fromTo(helpCard, { autoAlpha: 0, y: 40, scale: 0.9 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.25, ease: "back.out(1.8)" }, 2.3)
+    .to(helpMsgs, { autoAlpha: 1, y: 0, stagger: 0.2, duration: 0.15 }, 2.42)
+    // Room to read it before the page scrolls on.
+    .to({}, { duration: 0.6 });
   return tl;
 }
 
@@ -435,11 +305,9 @@ function buildStory() {
 // Hero runs now. Everything below the fold is set up in small steps once the
 // browser is idle, or right away on the first scroll or anchor click. The
 // motion is the same, it just stops competing with the first paint.
-if (reduce) showMerged();
+if (reduce) showRemembered();
 
 const belowFold = [
-  setupMarquee,
-  setupCards,
   () => (compact ? storyCompact() : reduce ? storyStatic() : buildStory()),
   () => !reduce && setupScrollMotion(),
   () => ScrollTrigger.refresh(),
@@ -461,12 +329,12 @@ if (location.hash || window.scrollY > 0) flushBelowFold();
 else window.addEventListener("load", () => idle(runNextStep, { timeout: 1000 }), { once: true });
 
 if (!reduce) {
-  // Hero intro: words rise, then subtext and button, then your vibe appears.
+  // Hero intro: words rise, then subtext and button, then Omi appears.
   gsap.timeline({ defaults: { ease: "expo.out" } })
     .from(".o-h1 .w > span", { yPercent: 110, duration: 0.9, stagger: 0.07 })
     .from("[data-intro]", { y: 20, autoAlpha: 0, duration: 0.8, stagger: 0.1 }, "-=0.6")
-    .from(you.el, { scale: 0, autoAlpha: 0, duration: 1.2, ease: "elastic.out(1, 0.6)" }, 0.3)
-    .add(meetCycle, 1);
+    .from(omi.el, { scale: 0, autoAlpha: 0, duration: 1.2, ease: "elastic.out(1, 0.6)" }, 0.3)
+    .add(rememberCycle, 1);
 
   // Shapes wobble on the shared ticker.
   gsap.ticker.add((time) => drawBlobs(time));
@@ -495,20 +363,6 @@ function setupScrollMotion() {
     onEnter: (batch) => gsap.to(batch, { y: 0, autoAlpha: 1, duration: 1, stagger: 0.12, ease: "expo.out" }),
   });
 
-  // Venn: circles slide together as you scroll, shared traits pop in the middle.
-  gsap.timeline({ scrollTrigger: { trigger: ".venn", start: "top 85%", end: "center 55%", scrub: 0.8 } })
-    .fromTo(".venn-a", { xPercent: -35, rotation: -8 }, { xPercent: 0, rotation: 0 }, 0)
-    .fromTo(".venn-b", { xPercent: 35, rotation: 8 }, { xPercent: 0, rotation: 0 }, 0)
-    .fromTo(".venn-mid span", { scale: 0, autoAlpha: 0 }, { scale: 1, autoAlpha: 1, stagger: 0.1 }, 0.4)
-    .fromTo(".venn-note", { autoAlpha: 0, y: 20 }, { autoAlpha: 1, y: 0 }, 0.7);
-
-  // Card stack deals in.
-  gsap.from(".o-card", {
-    scrollTrigger: { trigger: "#o-stack", start: "top 80%", once: true },
-    y: 120, rotation: () => gsap.utils.random(-25, 25), autoAlpha: 0, stagger: 0.1, duration: 0.9, ease: "back.out(1.4)",
-    onComplete: () => layoutStack(),
-  });
-
   // Big final headline scales up with scroll.
   gsap.fromTo(".o-final-title", { scale: 0.85 }, { scale: 1, scrollTrigger: { trigger: ".o-final", start: "top bottom", end: "center center", scrub: true } });
 }
@@ -532,7 +386,7 @@ if (!reduce && finePointer) {
     btn.addEventListener("pointerleave", () => { mx(0); my(0); });
   });
 
-  // The fingerprints lean toward the cursor a little.
+  // Omi leans toward the cursor a little.
   const vx = gsap.quickTo(vs, "x", { duration: 1.2, ease: "power3" });
   const vy = gsap.quickTo(vs, "y", { duration: 1.2, ease: "power3" });
   $("#hero").addEventListener("pointermove", (e) => {

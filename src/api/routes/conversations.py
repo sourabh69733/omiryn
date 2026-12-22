@@ -10,6 +10,7 @@ from agent.cognition.background.idle import request_flush_now
 from agent.context_engine.policy.replies import is_one_emoji
 from agent.feedback.rating_memory import sync_rating_memories
 from agent.providers import AgentProviderError, agent_runtime_status, extract_profile
+from agent.safety import is_helpline_note
 from agent.shared.clock import utc_now
 from security.auth import CurrentUser, require_user
 from storage.audit_log import record_audit_event
@@ -62,13 +63,13 @@ from ..models import (
     TypingSignal,
     UserMessage,
 )
-from ..usage_limits import CHAT_MESSAGE_LIMIT, enforce_user_action_limit
 
 from ..chat_service import (
     WEB_CHANNEL,
     _change_messages,
     _new_conversation,
     _reply_failed,
+    enforce_reply_quota,
     set_user_reaction,
 )
 from ..reply_bursts import post_web_message, retry_web_message
@@ -333,13 +334,16 @@ async def retry_agent_message(
     if conversation.status != "active":
         raise HTTPException(status_code=409, detail="Conversation already extracted.")
     messages = conversation.messages
+    # A helpline note may sit under the failed message; it is not an answer.
+    last = next((i for i in range(len(messages) - 1, -1, -1) if not is_helpline_note(messages[i])), -1)
     if (
-        message_index != len(messages) - 1
+        message_index != last
+        or message_index < 0
         or messages[message_index].get("role") != "user"
         or not _reply_failed(messages[message_index])
     ):
         raise HTTPException(status_code=409, detail="This message has nothing to retry.")
-    enforce_user_action_limit(_user_id(user), CHAT_MESSAGE_LIMIT)
+    await enforce_reply_quota(user, conversation.id, messages)
     _remember_user_timezone(user, timezone_header)
     return await retry_web_message(conversation, user, background_tasks)
 

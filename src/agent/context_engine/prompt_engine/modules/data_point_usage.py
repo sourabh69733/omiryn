@@ -6,7 +6,7 @@ from agent.context_engine.contracts.models import ConversationPlan
 
 
 def data_point_usage_prompt(plan: ConversationPlan) -> str:
-    return f"""Data point usage:
+    return """Data point usage:
 - Use learned data points as compact memory, not as labels to recite.
 - Prefer data points over long old chat history when both say the same thing.
 - If recent unextracted user messages are present, treat them as fresh evidence.

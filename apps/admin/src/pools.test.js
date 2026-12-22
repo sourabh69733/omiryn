@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  esc, nameOf, pairPillLabel, pairStatusLabel, pickProgressLabel, planChanges, readinessLine, renderPairs, renderPickResult, renderPoolList, renderSuggestions, toLocalInput, unreachedLines,
+  esc, nameOf, pairPillLabel, pairStatusLabel, pickProgressLabel, planChanges, pollPick, readinessLine, renderPairs, renderPickResult, renderPoolList, renderSuggestions, toLocalInput, unreachedLines,
   weekdayName,
 } from "./pools.js";
 
@@ -111,4 +111,41 @@ test("the plan form sends only what changed", () => {
   assert.equal(toLocalInput(""), "");
   assert.equal(toLocalInput("not a date"), "");
   assert.equal(new Date(toLocalInput("2026-12-06T12:30:00Z")).toISOString(), "2026-12-06T12:30:00.000Z"); // round trip in any zone
+});
+
+function fakePickApi(runs) {
+  const calls = [];
+  const api = async (address, init) => {
+    calls.push(init?.method || "GET");
+    return { run: runs[Math.min(calls.length - 1, runs.length - 1)] };
+  };
+  return { api, calls };
+}
+
+test("pollPick follows the run to the end and returns the proposal", async () => {
+  const proposal = { pairs: [], judged: 3 };
+  const { api, calls } = fakePickApi([
+    { status: "queued", updated_at: "t1" },
+    { status: "running", updated_at: "t2" },
+    { status: "done", updated_at: "t3", proposal },
+  ]);
+  const seen = [];
+  assert.equal(await pollPick(api, "p1", { sleep: async () => {}, onProgress: (run) => seen.push(run.status) }), proposal);
+  assert.deepEqual(calls, ["POST", "GET", "GET"]);
+  assert.deepEqual(seen, ["queued", "running"]);
+});
+
+test("pollPick stops when the page is left, and gives up on a run that does not move", async () => {
+  const { api, calls } = fakePickApi([{ status: "running", updated_at: "t1" }]);
+  let here = true;
+  assert.equal(await pollPick(api, "p1", { sleep: async () => { here = false; }, stillHere: () => here }), null);
+  assert.deepEqual(calls, ["POST"]);
+  // The run never changes: after the stall limit it throws instead of polling for ever.
+  let clock = 0;
+  const still = fakePickApi([{ status: "running", updated_at: "same" }]);
+  await assert.rejects(pollPick(still.api, "p1", { sleep: async (ms) => { clock += ms; }, now: () => clock, pollMs: 60000, stallMs: 300000 }), /has not moved for 5 minutes/);
+  assert.equal(still.calls.length, 7); // POST, then GETs until more than five minutes passed with no change
+  // A failed run says so.
+  const failed = fakePickApi([{ status: "failed", error: "RuntimeError" }]);
+  await assert.rejects(pollPick(failed.api, "p1", { sleep: async () => {} }), /did not finish \(RuntimeError\)/);
 });

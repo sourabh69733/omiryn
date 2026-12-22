@@ -24,20 +24,36 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "dbip-city-lite.mmdb"
 
 
+def _global_address(text: str) -> str | None:
+    try:
+        return text if ipaddress.ip_address(text).is_global else None
+    except ValueError:
+        return None
+
+
+def _trusted_hops() -> int:
+    try:
+        return max(1, int(os.getenv("FORWARDED_FOR_TRUSTED_HOPS", "1")))
+    except ValueError:
+        return 1
+
+
 def client_ip(forwarded_for: str | None, peer_host: str | None) -> str | None:
-    """The user's public IP: the first X-Forwarded-For entry (Cloud Run), else the peer.
+    """The caller's public IP, read from X-Forwarded-For, else the peer.
+
+    A caller can send this header too. Each proxy of ours appends the address it saw to the
+    end, so only the last entries are ours and everything before them is the caller's word.
+    Cloud Run alone adds one entry, so the last public address is the caller
+    (FORWARDED_FOR_TRUSTED_HOPS=1, the default). With a load balancer in front it is the second
+    from the end (set 2). Limits are counted by this address, so the first entry must never be
+    used: it is the one a caller can make up.
 
     Local development has no public IP; IP_LOCATION_DEV_IP stands in for it there.
     """
-    for candidate in [*(forwarded_for or "").split(","), peer_host or ""]:
-        text = candidate.strip()
-        try:
-            address = ipaddress.ip_address(text)
-        except ValueError:
-            continue
-        if address.is_global:
-            return text
-    return os.getenv("IP_LOCATION_DEV_IP", "").strip() or None
+    public = [text for text in ((part.strip()) for part in (forwarded_for or "").split(",")) if _global_address(text)]
+    if public:
+        return public[-min(_trusted_hops(), len(public))]
+    return _global_address((peer_host or "").strip()) or os.getenv("IP_LOCATION_DEV_IP", "").strip() or None
 
 
 def matches_timezone(place: dict[str, str] | None, timezone_name: str | None) -> bool:

@@ -169,6 +169,15 @@ def admin_reads_endpoint(days: int = 30, admin: CurrentUser = Depends(require_ad
     return admin_reads(days=days)
 
 
+@router.get("/api/admin/links")
+def admin_links_endpoint(days: int = 30, admin: CurrentUser = Depends(require_admin_user)) -> dict[str, object]:
+    """Ask my AI links: owners, links, visitors, questions, flags and cost. Counts only, never a line or a question."""
+    from admin.links import admin_links
+
+    record_audit_event("admin.view_links", actor_id=admin.id, actor_role="admin")
+    return admin_links(days=days)
+
+
 @router.get("/api/admin/growth")
 def admin_growth_endpoint(weeks: int = 8, admin: CurrentUser = Depends(require_admin_user)) -> dict[str, object]:
     record_audit_event("admin.view_growth", actor_id=admin.id, actor_role="admin")

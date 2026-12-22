@@ -116,6 +116,7 @@ const UNREACHED_WHY = {
   no_chat: "they have no chat with Omi yet",
   chat_moved: "they were writing at that moment",
   nothing_written: "Omi wrote nothing",
+  error: "something failed while Omi wrote or sent it",
 };
 
 /** One line per person the ask or the introduction did not reach, in plain words. */
@@ -265,6 +266,35 @@ export function renderPoolView(view) {
       <h3>Members</h3>
       <div class="request-list pool-members" id="pool-members">${renderMembers(view)}</div>
     </section>`;
+}
+
+/**
+ * Start the pool's pick and follow the server's job until it is done. Returns the proposal, or
+ * null when the page was left (polling stops then). Throws when the run failed, or when it has not
+ * moved for `stallMs`: a live run is touched at least once a minute, so a still one means the
+ * server is asleep or the job was lost. `sleep` and `now` are passed in so tests need no timers.
+ */
+export async function pollPick(api, poolId, { onProgress = () => {}, stillHere = () => true, sleep, now = () => Date.now(), pollMs = 3000, stallMs = 10 * 60 * 1000 } = {}) {
+  const wait = sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const address = `/api/admin/pools/${encodeURIComponent(poolId)}/pick`;
+  let run = (await api(address, { method: "POST" })).run;
+  let stamp = run?.updated_at;
+  let movedAt = now();
+  while (run && ["queued", "running"].includes(run.status)) {
+    if (!stillHere()) return null;
+    onProgress(run);
+    await wait(pollMs);
+    if (!stillHere()) return null;
+    run = (await api(address)).run;
+    if (run?.updated_at !== stamp) {
+      stamp = run?.updated_at;
+      movedAt = now();
+    } else if (now() - movedAt > stallMs) {
+      throw new Error(`The pick has not moved for ${Math.round(stallMs / 60000)} minutes; the server may be asleep. Pairs judged so far are kept. Click again later to carry on.`);
+    }
+  }
+  if (!run || run.status !== "done") throw new Error(`The pick did not finish${run?.error ? ` (${run.error})` : ""}. Pairs judged so far are kept; start it again.`);
+  return run.proposal;
 }
 
 /** The pick button while the server's job runs: how many pairs are checked and how many are left. */

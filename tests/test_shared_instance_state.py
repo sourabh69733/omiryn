@@ -5,18 +5,16 @@ delivery IDs already seen. A job that finds the user watching on another instanc
 over instead of saving a message that instance's socket would never push.
 """
 
-import asyncio
 import os
 import unittest
 from unittest.mock import AsyncMock, patch
 
 import storage
-from agent.jobs.worker import JobWorker
 from agent.proactive import service as proactive_service
 from agent.proactive.story import run_story_part_job
 from agent.shared.clock import utc_now
 from realtime.hub import InMemoryRealtimeHub
-from storage import claim_channel_message, finish_burst, join_burst, list_conversations, reset_db
+from storage import claim_channel_message, finish_burst, join_burst, reset_db
 
 USER_ID = "shared-user"
 CONVERSATION_ID = "shared-chat"

@@ -13,6 +13,8 @@ export const pageFromPath = (): Page => {
   // The read of one uploaded chat: /read/<upload id>.
   if (window.location.pathname.startsWith("/read/")) return "read";
   if (window.location.pathname.startsWith("/profile/privacy")) return "privacy";
+  // Ask my AI: the card and its links, opened from Profile.
+  if (window.location.pathname.startsWith("/profile/card")) return "card";
   if (window.location.pathname.startsWith("/profile")) return "profile";
   return "chat";
 };
@@ -28,6 +30,7 @@ export const pathForPage: Record<Page, string> = {
   read: "/read",
   profile: "/profile",
   privacy: "/profile/privacy",
+  card: "/profile/card",
   contact: "/contact"
 };
 

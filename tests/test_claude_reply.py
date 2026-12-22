@@ -1,7 +1,6 @@
 """Claude as the reply model: what is sent, what comes back, who gets it, and the usual model
 stepping in when Claude cannot reply. No network: the SDK client is replaced."""
 
-import json
 import os
 import unittest
 from types import SimpleNamespace
@@ -134,6 +133,13 @@ class ReplyRoutingTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await generate_agent_reply(self.MESSAGES, model=HAIKU, system_prompt="s"), "from the provider")
             claude.assert_not_awaited()
             self.assertIsNone(usual.await_args.kwargs["model"])
+
+    async def test_a_failed_claude_reply_goes_to_the_backup_provider(self) -> None:
+        backup = {"AGENT_REPLY_FALLBACK_PROVIDER": "fireworks", "FIREWORKS_API_KEY": "test-key", "FIREWORKS_MODEL": "fireworks-default"}
+        with patch.dict(os.environ, backup), patch("agent.providers.companion.service.claude_chat", AsyncMock(side_effect=AgentProviderError("down"))), patch("agent.providers.companion.service.provider_chat", AsyncMock(return_value="from the backup")) as usual:
+            self.assertEqual(await generate_agent_reply(self.MESSAGES, model=HAIKU, system_prompt="s"), "from the backup")
+            sent = usual.await_args.kwargs
+            self.assertEqual((sent["provider"], sent["model"]), ("fireworks", "fireworks-default"))
 
 
 class ReplyModelSettingsTest(unittest.TestCase):

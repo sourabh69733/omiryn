@@ -21,7 +21,7 @@ except ModuleNotFoundError:  # pragma: no cover
 if load_dotenv:
     load_dotenv(PROJECT_ROOT / ".env")
 
-from storage import database_url
+from storage import database_url  # noqa: E402  (needs the path and .env set above)
 
 
 def backup_database(output_dir: str | Path | None = None) -> Path:

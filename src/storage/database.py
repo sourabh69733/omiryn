@@ -41,6 +41,10 @@ PRIVATE_USER_OWNED_TABLE_NAMES = (
     "channel_links",
     "channel_link_codes",
     "match_pool_members",
+    "share_card_lines",
+    "share_links",
+    "share_sessions",
+    "share_questions",
 )
 
 
@@ -192,6 +196,7 @@ def _ensure_runtime_columns() -> None:
             "import_source_id",
             "channel",
         ),
+        "share_card_lines": ("detail",),
     }
     with ENGINE.begin() as connection:
         for table_name, column_names in required_columns.items():

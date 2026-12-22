@@ -4,6 +4,7 @@
 import { apiFetch } from "./api";
 import { APP_RELEASE, sessionId, trackAppEvent } from "./appLogger";
 import { signInErrorFromUrl } from "./experienceMetrics";
+import { refMetadata } from "./refTag";
 
 const STARTED_KEY = "omiryn.signInStartedAt";
 
@@ -31,7 +32,7 @@ export function trackTry(eventName: PublicTryEvent, metadata: Record<string, str
 }
 
 export function trackSignInScreen() {
-  trackPublicEvent("sign_in_screen_viewed");
+  trackPublicEvent("sign_in_screen_viewed", refMetadata());
 }
 
 export function trackSignInStarted() {
@@ -40,7 +41,7 @@ export function trackSignInStarted() {
   } catch {
     // Without storage the duration is unknown; the step itself is still recorded.
   }
-  trackPublicEvent("sign_in_started");
+  trackPublicEvent("sign_in_started", refMetadata());
 }
 
 export function trackSignInFailed(reason: string) {

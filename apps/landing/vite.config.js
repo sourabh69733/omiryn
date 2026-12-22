@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import fs from "node:fs";
 import path from "node:path";
+import { withSupportEmail } from "../shared/support.ts";
 
 const landingRoot = path.resolve("apps/landing");
 const apiProxyTarget = process.env.VITE_API_PROXY_TARGET ?? `http://127.0.0.1:${process.env.APP_PORT ?? "8001"}`;
@@ -38,6 +39,17 @@ function landingRoutesPlugin() {
   };
 }
 
+// Dev and build: fill the one support address from apps/shared/support.ts.
+function landingSupportEmailPlugin() {
+  return {
+    name: "omiryn-landing-support-email",
+    transformIndexHtml: {
+      order: "pre",
+      handler: (html) => withSupportEmail(html)
+    }
+  };
+}
+
 // Build only: inline our small stylesheets and load Google Fonts without
 // blocking first paint. Both were render-blocking on mobile Lighthouse.
 function landingCriticalCssPlugin() {
@@ -62,7 +74,7 @@ function landingCriticalCssPlugin() {
 export default defineConfig({
   root: landingRoot,
   publicDir: "public",
-  plugins: [landingRoutesPlugin(), landingCriticalCssPlugin()],
+  plugins: [landingSupportEmailPlugin(), landingRoutesPlugin(), landingCriticalCssPlugin()],
   // Own dep cache: the web app's dev server shares node_modules/.vite and would
   // otherwise invalidate our pre-bundled GSAP ("504 Outdated Optimize Dep").
   cacheDir: path.resolve("node_modules/.vite-landing"),

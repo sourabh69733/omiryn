@@ -1,7 +1,6 @@
 """Omi's own words never become memories; the card is rebuilt from memories about once a day."""
 
 import json
-import os
 import unittest
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch

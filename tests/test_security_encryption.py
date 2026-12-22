@@ -169,3 +169,37 @@ class StorageEncryptionTest(unittest.TestCase):
                 list_context_sources("conversation-a", "user-a")[0]["content"],
                 "legacy private context",
             )
+
+    def test_backfill_script_run_again_skips_rows_that_are_already_encrypted(self) -> None:
+        key = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
+
+        with patch.dict("os.environ", {"ENCRYPTION_MASTER_KEY": key}):
+            save_conversation(
+                {
+                    "id": "conversation-a",
+                    "status": "active",
+                    "messages": [{"role": "user", "content": "private message"}],
+                },
+                "user-a",
+            )
+            save_context_source(
+                {
+                    "user_id": "user-a",
+                    "conversation_id": "conversation-a",
+                    "source_type": "manual_notes",
+                    "title": "Note",
+                    "content": "private context",
+                }
+            )
+            with ENGINE.begin() as connection:
+                before = connection.execute(select(conversation_context_sources.c.content)).scalar_one()
+
+            # The second run of the backfill meets only encrypted rows. It must skip them, not stop.
+            result = encrypt_existing_sensitive_data()
+
+            with ENGINE.begin() as connection:
+                after = connection.execute(select(conversation_context_sources.c.content)).scalar_one()
+            self.assertEqual((result["conversation_encrypted"], result["conversation_skipped"]), (0, 1))
+            self.assertEqual((result["context_encrypted"], result["context_skipped"]), (0, 1))
+            self.assertEqual(after, before)
+            self.assertEqual(list_context_sources("conversation-a", "user-a")[0]["content"], "private context")

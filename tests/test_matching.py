@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 from agent.matching import check_compatibility, comparable_areas, compatibility_score, readiness_from, validate_match_reasons
-from agent.matching.compatibility import match_reasons_input, shareable_areas
+from agent.matching.compatibility import shareable_areas
 from agent.shared.vibe import BASIC_AREA_IDS, DEEPER_AREA_IDS, PRIVATE_AREA_IDS
 from api.main import app, current_user
 from security.auth import CurrentUser

@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en" data-app-origin="https://app.omiryn.com">
+<html lang="en" data-app-origin="https://app.omiryn.com" data-api-origin="https://omiryn-66496865626.asia-south1.run.app">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Omiryn | Meet People Who Get You</title>
-  <meta name="description" content="Chat with Omiryn. It learns your vibe and introduces you to people you'll actually click with.">
+  <title>Omiryn | Someone to text, any time</title>
+  <meta name="description" content="Moved to a new city for work? Omi is someone to text any time, in Hinglish or English, who remembers your life and helps with the small stuff.">
   <meta name="robots" content="index,follow">
   <meta name="theme-color" content="#f3eee4">
   <meta name="color-scheme" content="light">
@@ -15,19 +15,15 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="format-detection" content="telephone=no">
   <meta property="og:site_name" content="Omiryn">
-  <meta property="og:title" content="Omiryn | Meet people who get you">
-  <meta property="og:description" content="Chat with an AI that learns your vibe and introduces you to people you'll actually click with.">
+  <meta property="og:title" content="Omi: someone to text any time, who remembers your life">
+  <meta property="og:description" content="Moved to a new city for work? Omi is someone to text any time, in Hinglish or English, who remembers your life and helps with the small stuff.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://omiryn.com/">
-  <meta property="og:image" content="https://omiryn.com/static/assets/omiryn-og.png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Omiryn. Meet people who get you.">
+  <!-- No share image for now: static/assets/omiryn-og.png still reads "Meet people who get you". -->
   <meta property="og:locale" content="en_US">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Omiryn | Meet people who get you">
-  <meta name="twitter:description" content="Chat with an AI that learns your vibe and introduces you to people you'll actually click with.">
-  <meta name="twitter:image" content="https://omiryn.com/static/assets/omiryn-og.png">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="Omi: someone to text any time, who remembers your life">
+  <meta name="twitter:description" content="Moved to a new city for work? Omi is someone to text any time, in Hinglish or English, who remembers your life and helps with the small stuff.">
   <link rel="canonical" href="https://omiryn.com/">
   <link rel="icon" href="/static/assets/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="/static/assets/omiryn-app-icon-paper.png">
@@ -35,7 +31,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..700&family=Bricolage+Grotesque:opsz,wght@12..96,400..700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/landing.css?v=20260929-alive">
-  <link rel="stylesheet" href="/static/landing-home.css?v=20261102-paper">
+  <link rel="stylesheet" href="/static/landing-home.css?v=20261219-reply">
   <meta name="google-site-verification" content="jBIn27lEwG0VeMqASv7lFumMd9wHr84EMcxop2bxQ5g" />
 </head>
 <body class="home">
@@ -52,8 +48,6 @@
     </a>
     <div class="nav-links">
       <a href="#how">How it works</a>
-      <a href="#vibe">Vibe</a>
-      <a href="#match">Matches</a>
       <a href="/about">About</a>
       <a href="https://app.omiryn.com/" data-app-link data-track="nav_start_talking" class="nav-cta">Start talking</a>
     </div>
@@ -64,12 +58,13 @@
     <section class="o-hero" id="hero">
       <div class="o-container o-hero-grid">
         <div class="o-hero-copy">
-          <h1 class="o-h1" aria-label="Meet people who get you.">
-            <span class="w"><span>Meet</span></span>
-            <span class="w"><span>people</span></span>
-            <span class="w"><span>who</span></span>
-            <span class="w"><span><em>get you.</em></span></span>
+          <h1 class="o-h1" aria-label="Someone to text, any time.">
+            <span class="w"><span>Someone</span></span>
+            <span class="w"><span>to</span></span>
+            <span class="w"><span>text,</span></span>
+            <span class="w"><span><em>any time.</em></span></span>
           </h1>
+          <p class="o-lead" data-intro>Moved to a new city for work? Omi is someone to text any time, in Hinglish or English, who remembers your life and helps with the small stuff.</p>
           <div data-intro>
             <a href="#" data-app-link data-track="hero_start_talking" class="o-btn o-btn-primary o-btn-lg magnetic">
               <span>Start talking</span>
@@ -78,20 +73,12 @@
           </div>
         </div>
 
-        <!-- Vibe fingerprints: two living shapes drift together and blend where they overlap -->
+        <!-- Omi, with the small things you told it floating around; when you text again, it still knows them. Illustrative. -->
         <div class="vs" id="vs" aria-hidden="true">
-          <div class="vs-glow" id="vs-glow"><span>✦</span></div>
-          <div class="blob" id="blob-you" data-c1="#ffd9cf" data-c2="#f8441f">
-            <img class="blob-face" src="/static/assets/people/p1.webp" alt="">
-            <span class="blob-chip" style="left: 20%; top: 8%">Chai &gt; coffee</span>
-            <span class="blob-chip" style="left: 2%; top: 52%">Cricket</span>
-            <span class="blob-chip is-shared" style="left: 62%; top: -2%"></span>
-          </div>
-          <div class="blob" id="blob-them" data-c1="#e2d9c8" data-c2="#7a7266">
-            <img class="blob-face" src="/static/assets/people/p4.webp" alt="">
-            <span class="blob-chip" style="left: 80%; top: 8%"></span>
-            <span class="blob-chip" style="left: 98%; top: 52%"></span>
-            <span class="blob-chip is-shared" style="left: 38%; top: -2%"></span>
+          <div class="blob" id="blob-omi" data-c1="#ffd9cf" data-c2="#f8441f" style="left: 50%">
+            <span class="blob-chip" style="left: 20%; top: 8%">New in Pune</span>
+            <span class="blob-chip" style="left: 2%; top: 52%">Chai &gt; coffee</span>
+            <span class="blob-chip" style="left: 96%; top: 30%">Rent due on the 5th</span>
           </div>
           <span class="vs-reason" id="vs-reason"></span>
         </div>
@@ -106,18 +93,18 @@
           <div class="o-story-steps">
             <article class="st" data-st="0">
               <span class="st-num">01</span>
-              <h2 class="o-h2">Just <em>talk.</em></h2>
-              <p class="o-sub">No forms, no bio. Chat like you would with a friend.</p>
+              <h2 class="o-h2">Just <em>text.</em></h2>
+              <p class="o-sub">Any time, in Hinglish or English. No forms, no bio. Like texting a friend.</p>
             </article>
             <article class="st" data-st="1">
               <span class="st-num">02</span>
-              <h2 class="o-h2">It learns <em>your vibe.</em></h2>
-              <p class="o-sub">What makes you laugh, what you believe, what you can live with.</p>
+              <h2 class="o-h2">It <em>remembers.</em></h2>
+              <p class="o-sub">Your new job, your flatmate's name, the demo on Friday. Come back any day and Omi picks up from there.</p>
             </article>
             <article class="st" data-st="2">
               <span class="st-num">03</span>
-              <h2 class="o-h2">Meet people <em>who click.</em></h2>
-              <p class="o-sub">A few real introductions, each with a reason. Say hi if it clicks.</p>
+              <h2 class="o-h2">Help with <em>small stuff.</em></h2>
+              <p class="o-sub">What to cook tonight, what to watch, a plan for the weekend.</p>
             </article>
           </div>
           <div class="o-story-bar"><i id="o-story-bar"></i></div>
@@ -129,136 +116,50 @@
               <div class="o-phone-head">
                 <span class="o-phone-logo"><span class="o-mark"></span></span>
                 <div>
-                  <strong>Omiryn</strong>
-                  <small><span class="o-live"></span>getting to know you</small>
+                  <strong>Omi</strong>
+                  <small><span class="o-live"></span>example chat</small>
                 </div>
               </div>
               <div class="o-feed">
-                <div class="o-msg bot">Hey! What's something you'll defend forever?</div>
-                <div class="o-msg me">Chai beats coffee. <mark data-tag="Chai loyalist">Always.</mark></div>
-                <div class="o-msg bot">Respect. What made you laugh this week?</div>
-                <div class="o-msg me">My friend's <mark data-tag="Night owl">2am voice notes</mark> 😂</div>
-                <div class="o-msg bot">And what can you not stand?</div>
-                <div class="o-msg me"><mark data-tag="No small talk">Small talk.</mark> Say the real thing.</div>
+                <div class="o-msg me">Hey! First week in the new city.</div>
+                <div class="o-msg me">Office is fine. <mark data-tag="New in Pune">Flat feels empty after 8 though</mark></div>
+                <div class="o-msg bot">Makes sense. What do you usually do for dinner?</div>
+                <div class="o-msg me"><mark data-tag="Misses home food">Ghar ka khana miss ho raha hai</mark> 😅</div>
+                <div class="o-msg bot">Anything big coming up this week?</div>
+                <div class="o-msg me"><mark data-tag="Demo on Friday">Demo on Friday.</mark> Thoda nervous hoon.</div>
               </div>
             </div>
 
             <div class="blob s-you" id="s-you" data-c1="#ffd9cf" data-c2="#f8441f">
               <img class="blob-face" src="/static/assets/people/p1.webp" alt="">
             </div>
-            <div class="blob s-them" id="s-them" data-c1="#e2d9c8" data-c2="#7a7266">
-              <img class="blob-face" src="/static/assets/people/p4.webp" alt="">
-            </div>
             <div class="s-tags" id="s-tags"></div>
 
-            <div class="o-matchpop" id="o-matchpop">
-              <div class="o-matchpop-faces"><span data-avatar="0"></span><span class="o-heart">✦</span><span data-avatar="3"></span></div>
-              <strong>You &amp; Riya would click</strong>
-              <p>Same goofy humor. Both night owls. No small talk.</p>
+            <div class="o-matchpop" id="o-help">
+              <strong>Friday, 7:40 pm. You're back.</strong>
+              <div class="o-msg me">Finally home. Bahut lamba din tha.</div>
+              <div class="o-msg bot">Long one! How did the demo go? And since you miss ghar ka khana, want an easy dal recipe for tonight?</div>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- ═══════════ 3. VIBE ═══════════ -->
-    <section class="o-section o-center" id="vibe">
+    <!-- ═══════════ 3. WHAT OMI IS ═══════════ -->
+    <section class="o-section o-center" id="ai">
       <div class="o-container">
         <header class="o-head" data-rv>
-          <p class="o-eyebrow">What we mean by vibe</p>
-          <h2 class="o-h2">Not people like you. <em>People you'd let in.</em></h2>
-        </header>
-
-        <div class="venn" role="img" aria-label="Two people share humor and honesty, and accept their differences">
-          <div class="venn-c venn-a">
-            <span class="venn-face" data-avatar="0"></span>
-            <b>You</b>
-            <span>Cricket</span>
-            <span>Believer</span>
-          </div>
-          <div class="venn-c venn-b">
-            <span class="venn-face" data-avatar="3"></span>
-            <b>Them</b>
-            <span>Football</span>
-            <span>Not sure</span>
-          </div>
-          <div class="venn-mid">
-            <span>Same humor</span>
-            <span>Honest</span>
-            <span>Night owls</span>
-          </div>
-          <p class="venn-note">Different, and okay with it.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- ═══════════ 4. REASONS MARQUEE ═══════════ -->
-    <section class="o-section o-center o-reasons" aria-label="Reasons people matched">
-      <div class="o-container">
-        <header class="o-head" data-rv>
-          <p class="o-eyebrow">Matched because</p>
-          <h2 class="o-h2">Real reasons, <em>not swipes.</em></h2>
+          <p class="o-eyebrow">Good to know</p>
+          <h2 class="o-h2">An AI, <em>and it says so.</em></h2>
+          <p class="o-sub">Omi is an AI, not a person. It follows how you talk, keeps the small things you tell it, and you can see or delete what it remembers any time. 18+ only.</p>
         </header>
       </div>
-      <div class="o-marquee">
-        <div class="o-marquee-row" data-dir="left"></div>
-        <div class="o-marquee-row" data-dir="right"></div>
-      </div>
     </section>
 
-    <!-- ═══════════ 5. CARD STACK ═══════════ -->
-    <section class="o-section o-center" id="match">
-      <div class="o-container">
-        <header class="o-head" data-rv>
-          <p class="o-eyebrow">No awkward "hi"</p>
-          <h2 class="o-h2">Every match comes <em>with a reason.</em></h2>
-        </header>
-
-        <div class="o-stack-wrap">
-          <div class="o-stack" id="o-stack" aria-live="polite"></div>
-          <div class="o-stack-ctrl">
-            <span class="o-stack-hint">Drag the card · Example matches</span>
-            <button class="o-round" type="button" id="o-stack-next" aria-label="Show next example match">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ═══════════ 6. EARLY ACCESS ═══════════ -->
-    <section class="o-section" id="early">
-      <div class="o-container">
-        <div class="o-panel o-split" data-rv>
-          <header class="o-head">
-            <p class="o-eyebrow">Early access</p>
-            <h2 class="o-h2">Matches roll out <em>in waves.</em></h2>
-            <p class="o-sub">Leave your email and we'll let you know when yours are ready.</p>
-          </header>
-
-          <form class="o-form" id="landing-lead-form" data-form="lead">
-            <label>
-              <span>Email</span>
-              <input name="contact" type="email" autocomplete="email" required placeholder="you@example.com">
-            </label>
-            <label>
-              <span>What kind of people do you want to meet?</span>
-              <textarea name="message" rows="3" required minlength="10" placeholder="Someone to talk ideas with, explore the city, share bad jokes..."></textarea>
-            </label>
-            <input type="hidden" name="channel" value="email">
-            <input type="hidden" name="intent" value="feedback">
-            <button class="o-btn o-btn-primary" type="submit" data-track="early_access"><span>Get early access</span></button>
-            <small class="o-helper">Private by default · 18+ only · We only email you about Omiryn.</small>
-            <p class="form-status" role="status" aria-live="polite"></p>
-          </form>
-        </div>
-      </div>
-    </section>
-
-    <!-- ═══════════ 7. FINAL CTA ═══════════ -->
+    <!-- ═══════════ 4. FINAL CTA ═══════════ -->
     <section class="o-section o-final" id="cta">
       <div class="o-container">
-        <h2 class="o-h2 o-final-title" data-rv>Someone out there <em>gets you.</em></h2>
+        <h2 class="o-h2 o-final-title" data-rv>New city, long week? <em>Text Omi.</em></h2>
         <div data-rv>
           <a href="#" data-app-link class="o-btn o-btn-primary o-btn-lg magnetic" id="btn-join" data-track="final_start_talking">
             <span>Start talking</span>
@@ -287,6 +188,6 @@
   </footer>
 
   <script type="module" src="/src/home.js"></script>
-  <script src="/static/landing.js?v=20260929-alive"></script>
+  <script src="/static/landing.js?v=20261219-api"></script>
 </body>
 </html>

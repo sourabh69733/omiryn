@@ -17,8 +17,8 @@ except ModuleNotFoundError:  # pragma: no cover
 if load_dotenv:
     load_dotenv(PROJECT_ROOT / ".env")
 
-from storage import database_url, init_db, reset_db
-from db_backup import backup_database
+from storage import database_url, init_db, reset_db  # noqa: E402  (needs the path and .env set above)
+from db_backup import backup_database  # noqa: E402
 
 
 def main() -> int:

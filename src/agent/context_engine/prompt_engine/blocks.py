@@ -26,7 +26,10 @@ from agent.context_engine.prompt_engine.modules.behavior import (
     time_awareness_prompt,
 )
 from agent.context_engine.prompt_engine.modules.identity import voice_prompt
-from agent.context_engine.prompt_engine.modules.language import language_module_prompt
+from agent.context_engine.prompt_engine.modules.language import (
+    language_module_prompt,
+    roman_hindi_language_prompt,
+)
 from agent.context_engine.prompt_engine.modules.matching_understanding import (
     matching_understanding_prompt,
 )
@@ -78,7 +81,7 @@ BLOCK_CHAR_LIMITS = {
     "open_questions": 700,
     "how_to_talk": 3000,
     "this_turn": 2000,
-    "goal": 2400,
+    "goal": 2800,
 }
 _CONSTRAINT_FACTS = {
     "no_questions": "They asked you not to ask questions.",
@@ -171,7 +174,7 @@ def build_companion_system_prompt_v4(
         ("rules", [
             prompt_version.prompt_contract,
             time_rules,
-            compact_language_prompt() if compact else language_module_prompt(),
+            _language_prompt(prompt_version),
             (compact_safety_prompt if compact else safety_module_prompt)(
                 allow_mild_adult_humor=behavior.allow_mild_adult_humor
             ),
@@ -198,7 +201,7 @@ def build_companion_system_prompt_v4(
         ("how_to_talk", grouped.get("how_to_talk", [])),
         ("this_turn", [
             time_facts,
-            _turn_lines(facts),
+            _turn_lines(facts, hindi_in_roman=prompt_version.hindi_in_roman),
             _new_person_line(grouped) if prompt_version.introduces_itself else "",
             _page_button_line() if prompt_version.introduces_itself else "",
             _web_search_line(),
@@ -207,6 +210,12 @@ def build_companion_system_prompt_v4(
         ("goal", [prompt_version.reply_goal or V4_GOAL]),
     ]
     return "\n\n".join(filter(None, (_block(tag, parts) for tag, parts in blocks)))
+
+
+def _language_prompt(version: PromptBehaviorVersion) -> str:
+    if version.hindi_in_roman:
+        return roman_hindi_language_prompt()
+    return compact_language_prompt() if version.compact else language_module_prompt()
 
 
 def _block(tag: str, parts: list[str]) -> str:
@@ -278,7 +287,7 @@ def _user_basics(user_profile: dict[str, Any] | None) -> str:
     return f"Basics: {known}." if known else ""
 
 
-def _turn_lines(facts: TurnFacts) -> str:
+def _turn_lines(facts: TurnFacts, *, hindi_in_roman: bool = False) -> str:
     lines = []
     asked = ", and it asks something" if facts.user_asked else ""
     words = "1 word" if facts.user_words == 1 else f"{facts.user_words} words"
@@ -287,7 +296,10 @@ def _turn_lines(facts: TurnFacts) -> str:
     # message still got a Hinglish reply.
     language = _LANGUAGE_NAMES.get(facts.user_language or "")
     if language:
-        lines.append(f"It is written in {language}: reply in {language}, whatever language came before.")
+        reply_in = language
+        if hindi_in_roman and facts.user_language == "devanagari":
+            reply_in = _LANGUAGE_NAMES["hinglish"]
+        lines.append(f"It is written in {language}: reply in {reply_in}, whatever language came before.")
     lines.append(
         "Your last reply asked them a question."
         if facts.omi_last_asked

@@ -9,7 +9,10 @@ from fastapi import APIRouter, HTTPException, Request
 
 from storage import save_public_event, save_public_lead
 
+from ..ip_location import client_ip
+
 from ..models import PublicEventCreate, PublicLeadCreate
+from ..ref_tag import with_clean_ref
 
 router = APIRouter()
 
@@ -28,7 +31,7 @@ async def create_public_event(payload: PublicEventCreate, request: Request) -> d
     if payload.event_name.strip().lower().startswith(SERVER_EVENT_PREFIX):
         # Names the server counts limits by; a browser cannot write them.
         raise HTTPException(status_code=422, detail="That event name is not allowed.")
-    metadata = _with_request_metadata(payload.metadata, request)
+    metadata = _with_request_metadata(with_clean_ref(payload.metadata), request)
     event = save_public_event({**payload.model_dump(), "metadata": metadata})
     return {"event": event}
 
@@ -58,8 +61,12 @@ def _with_request_metadata(metadata: dict[str, object], request: Request) -> dic
     }
 
 
-def _check_public_rate_limit(request: Request, scope: str, limit: int) -> None:
-    client_host = request.client.host if request.client else "unknown"
+def _check_public_rate_limit(request: Request, scope: str, limit: int, *, client: str | None = None) -> None:
+    """Counted per caller: `client` when the route has its own handle for them, else their
+    address. Never the peer alone: behind a proxy that is the proxy for everyone. The address is
+    only a key in memory here and is not stored."""
+    peer = request.client.host if request.client else None
+    client_host = client or client_ip(request.headers.get("x-forwarded-for"), peer) or peer or "unknown"
     key = (scope, client_host)
     now = time.monotonic()
     bucket = _public_rate_buckets[key]

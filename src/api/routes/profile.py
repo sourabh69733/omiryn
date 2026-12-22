@@ -62,6 +62,7 @@ from ..models import (
     UserProfilePatch,
 )
 from ..ip_location import client_ip, locate_ip, matches_timezone
+from ..ref_tag import clean_ref_tag
 from ..photo_processing import sanitize_profile_photo
 router = APIRouter()
 
@@ -91,6 +92,8 @@ _APP_EVENT_METADATA_ALLOWLIST = {
     "nav_type",
     "target",
     "source",
+    # The first link's ?ref= tag, sent once after setup; only a valid tag is kept.
+    "ref",
 }
 
 
@@ -342,6 +345,11 @@ def _safe_app_event_metadata(metadata: dict[str, object]) -> dict[str, object]:
     safe: dict[str, object] = {}
     for key in _APP_EVENT_METADATA_ALLOWLIST:
         value = metadata.get(key)
+        if key == "ref":
+            tag = clean_ref_tag(value)
+            if tag:
+                safe[key] = tag
+            continue
         if isinstance(value, str):
             safe[key] = value[:160]
         elif isinstance(value, (bool, int, float)):

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from time import perf_counter
 from typing import Any
 
@@ -12,6 +15,19 @@ from storage import save_agent_usage_event
 from agent.providers.gateway.registry import provider_env_prefix
 
 logger = logging.getLogger(__name__)
+
+_usage_owner: ContextVar[str | None] = ContextVar("agent_usage_owner", default=None)
+
+
+@contextmanager
+def usage_booked_to(user_id: str) -> Iterator[None]:
+    """Model calls made inside are booked to this user. For calls that have no chat to find the
+    user from: a visitor asking about an owner, or the owner's card."""
+    token = _usage_owner.set(user_id)
+    try:
+        yield
+    finally:
+        _usage_owner.reset(token)
 
 
 def _record_usage_event(
@@ -30,7 +46,7 @@ def _record_usage_event(
     user_id: str | None = None,
 ) -> None:
     event = {
-        "user_id": user_id,
+        "user_id": user_id or _usage_owner.get(),
         "conversation_id": conversation_id,
         "request_kind": request_kind,
         "provider": provider,

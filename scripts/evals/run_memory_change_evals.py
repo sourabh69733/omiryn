@@ -47,7 +47,7 @@ async def _run(args: argparse.Namespace) -> int:
     model = os.environ.get("MEMORY_BACKGROUND_V2_MODEL") or "chat model"
     cases = [case for case in CHANGE_CASES if not args.case_ids or case.id in args.case_ids]
     reset_db()
-    lines = [f"# Changing facts eval", "", f"Background model: `{model}` · {args.runs} runs per case", ""]
+    lines = ["# Changing facts eval", "", f"Background model: `{model}` · {args.runs} runs per case", ""]
     total = passed = 0
     for case in cases:
         results = []

@@ -31,6 +31,9 @@ PARALLEL_JUDGES = 4
 MAX_PAIR_FAILURES = 2
 # After a pass with failed calls the next one waits this long: a provider in trouble gets a moment.
 RETRY_AFTER_FAILURE_SECONDS = 30.0
+# Who the job is filed under. A pick belongs to the pool, not to the admin who clicked: the job key
+# is kind, owner and pool, so with one fixed owner there is one pick job per pool however many admins click.
+PICK_JOB_OWNER = "matching-operator"
 # The job tells storage it is alive this often; the worker's lease is five minutes.
 _ALIVE_EVERY_SECONDS = 60.0
 _LEASE_SECONDS = 300.0
@@ -45,7 +48,7 @@ def start_pick(pool_id: str, *, created_by: str | None = None) -> dict[str, Any]
     run, created = start_match_pick_run(pool_id, created_by=created_by)
     # Queued again even for a run already going: harmless when its job is alive (one job per pool),
     # and it restarts a run whose job was lost.
-    schedule_job(MATCH_PICK_JOB, created_by or "operator", None, payload={"pool_id": pool_id, "run_id": run["id"]}, key=pool_id)
+    schedule_job(MATCH_PICK_JOB, PICK_JOB_OWNER, None, payload={"pool_id": pool_id, "run_id": run["id"]}, key=pool_id)
     logger.info("agent.matching.pick_job.queued pool_id=%s run_id=%s new=%s", pool_id, run["id"], created)
     return run
 
@@ -125,4 +128,4 @@ async def _keep_alive(job_id: str, run_id: str) -> None:
             logger.warning("agent.matching.pick_job.alive_failed error_type=%s", type(error).__name__)
 
 
-__all__ = ["MATCH_PICK_JOB", "MAX_PAIR_FAILURES", "PARALLEL_JUDGES", "PASS_SECONDS", "run_match_pick_job", "start_pick"]
+__all__ = ["MATCH_PICK_JOB", "MAX_PAIR_FAILURES", "PICK_JOB_OWNER", "PARALLEL_JUDGES", "PASS_SECONDS", "run_match_pick_job", "start_pick"]

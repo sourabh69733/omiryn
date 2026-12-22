@@ -4,7 +4,8 @@ import test from "node:test";
 
 import { acceptSubmission, normalizeSubmission } from "./index.js";
 
-globalThis.crypto = webcrypto;
+// Node 19 and later already has crypto and does not let it be set; older Node needs it.
+globalThis.crypto ??= webcrypto;
 
 const validPayload = {
   responseId: "95a3e072-6028-454c-a70d-1a559c91ec72",

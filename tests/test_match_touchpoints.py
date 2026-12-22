@@ -52,8 +52,12 @@ class TouchpointsTest(unittest.TestCase):
         walk_b = _memory(B, "walk", "Tries to walk 6 km every evening since moving")
         walk_b2 = _memory(B, "walk2", "Walked to the office on Monday")
         quiet_b = _memory(B, "tiring", "Finds it tiring to keep a conversation going all evening")
-        _embed(walk_a, [1.0, 0.0, 0.0]); _embed(quiet_a, [0.0, 1.0, 0.0]); _embed(fast_a, [0.0, 0.0, 1.0])
-        _embed(walk_b, [0.95, 0.05, 0.0]); _embed(walk_b2, [0.9, 0.1, 0.0]); _embed(quiet_b, [0.1, 0.9, 0.0])
+        _embed(walk_a, [1.0, 0.0, 0.0])
+        _embed(quiet_a, [0.0, 1.0, 0.0])
+        _embed(fast_a, [0.0, 0.0, 1.0])
+        _embed(walk_b, [0.95, 0.05, 0.0])
+        _embed(walk_b2, [0.9, 0.1, 0.0])
+        _embed(quiet_b, [0.1, 0.9, 0.0])
 
         points = pair_touchpoints(A, B)
         self.assertEqual([(p.memory_a, p.memory_b) for p in points], [(walk_a["id"], walk_b["id"]), (quiet_a["id"], quiet_b["id"])])
@@ -76,11 +80,15 @@ class TouchpointsTest(unittest.TestCase):
         self.assertEqual([(p.memory_a, p.memory_b) for p in points], [(fine_a["id"], cricket_b["id"])])
 
     def test_below_the_floor_or_another_model_gives_nothing(self) -> None:
-        a = _memory(A, "a", "Likes trains"); b = _memory(B, "b", "Hates mornings")
-        _embed(a, [1.0, 0.0]); _embed(b, [0.3, 0.95])
+        a = _memory(A, "a", "Likes trains")
+        b = _memory(B, "b", "Hates mornings")
+        _embed(a, [1.0, 0.0])
+        _embed(b, [0.3, 0.95])
         self.assertEqual(pair_touchpoints(A, B), [])
-        c = _memory(A, "c", "Likes trains too"); d = _memory(B, "d", "Loves trains")
-        _embed(c, [1.0, 0.0]); _embed(d, [1.0, 0.0], model="other")
+        c = _memory(A, "c", "Likes trains too")
+        d = _memory(B, "d", "Loves trains")
+        _embed(c, [1.0, 0.0])
+        _embed(d, [1.0, 0.0], model="other")
         self.assertEqual(pair_touchpoints(A, B), [])
 
     def test_limit_and_pure_function(self) -> None:
@@ -117,7 +125,8 @@ class TouchpointsTest(unittest.TestCase):
         expected, used_a, used_b = [], set(), set()
         for score, id_a, id_b in scored:
             if id_a not in used_a and id_b not in used_b:
-                used_a.add(id_a); used_b.add(id_b)
+                used_a.add(id_a)
+                used_b.add(id_b)
                 expected.append((id_a, id_b, score))
         points = touchpoints(memories_a, emb_a, memories_b, emb_b, limit=50, floor=0.1)
         self.assertGreater(len(points), 3)

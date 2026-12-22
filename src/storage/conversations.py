@@ -451,6 +451,10 @@ def delete_conversation(conversation_id: str, user_id: str | None = None) -> boo
     from .match_notes import drop_match_note_proof_from_conversation
 
     drop_match_note_proof_from_conversation(owner_id, conversation_id)
+    # A card section Omi wrote from this chat loses that proof, and what is left without any goes.
+    from .share import drop_card_proof_from_conversation
+
+    drop_card_proof_from_conversation(owner_id, conversation_id)
     return True
 
 

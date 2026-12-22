@@ -1,7 +1,6 @@
 """The Claude path for the read: what is sent, what comes back, and falling back to the usual model
 when Claude cannot write it. No network: the SDK client is replaced."""
 
-import json
 import os
 import unittest
 from types import SimpleNamespace

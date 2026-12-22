@@ -12,6 +12,7 @@ import { readFromPath, readPath } from "./chatRead";
 import { MemoriesPage } from "./pages/MemoriesPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { PrivacyPage } from "./pages/PrivacyPage";
+import { CardPage } from "./pages/CardPage";
 import { VibePage } from "./pages/VibePage";
 import { AgentOrb } from "./AgentOrb";
 import { AvatarImage } from "./AvatarImage";
@@ -283,8 +284,9 @@ export function MainApp({ initialConversationId }: { initialConversationId?: str
         {page === "read" && readId ? <ChatReadPage sourceId={readId} backLabel={readFrom === "chat" ? "Omi" : "Memories"} onBack={() => (readFrom === "chat" ? openOmi() : navigate("memories"))} /> : null}
         {page === "person" && personId ? <PersonChatPage pairId={personId} card={person} cardsLoaded={cardsLoaded} userAvatar={accountBadge} isMobile={isMobile} onOpenNavigation={isMobile ? () => setMobileNavOpen(true) : undefined} onChanged={loadPeople} onMatches={() => navigate("matches")} /> : null}
         {page === "matches" ? <MatchesPage onVibe={() => navigate("vibe")} onChat={openOmi} onOpenPerson={openPerson} onPeopleChanged={loadPeople} /> : null}
-        {page === "profile" ? <ProfilePage onVibe={() => navigate("vibe")} onPrivacy={() => navigate("privacy")} fallbackAvatar={user?.avatar_url || null} onProfileChange={setProfile} /> : null}
+        {page === "profile" ? <ProfilePage onVibe={() => navigate("vibe")} onPrivacy={() => navigate("privacy")} onCard={() => navigate("card")} fallbackAvatar={user?.avatar_url || null} onProfileChange={setProfile} /> : null}
         {page === "privacy" ? <PrivacyPage onProfile={() => navigate("profile")} onMemories={() => navigate("memories")} onContact={() => navigate("contact")} /> : null}
+        {page === "card" ? <CardPage onProfile={() => navigate("profile")} /> : null}
         {page === "contact" ? <ContactPage user={user} /> : null}
       </main>
       {isMobile && mobileNavOpen ? (

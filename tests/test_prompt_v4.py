@@ -134,7 +134,7 @@ class PromptV4Test(unittest.TestCase):
 
         self.assertIn("Line one.\nLine two.", prompt)
 
-    def test_v4_6_is_the_default_and_keeps_its_whole_character_and_goal(self) -> None:
+    def test_v4_8_is_the_default_and_keeps_its_whole_character_and_goal(self) -> None:
         save_conversation({"id": CONVERSATION_ID, "status": "active", "messages": []}, USER_ID)
         with patch.dict(os.environ, {"AGENT_PIPELINE_VERSION": "v3", "MEMORY_EMBEDDING_MODEL": "off"}):
             os.environ.pop("AGENT_BEHAVIOR_VERSION", None)
@@ -150,13 +150,13 @@ class PromptV4Test(unittest.TestCase):
                 user_message_index=0,
                 assistant_message_index=1,
             )
-        self.assertEqual(package.prompt_version, "v4-6")
+        self.assertEqual(package.prompt_version, "v4-8")
         self.assertIn("Nothing happens to you between messages", package.system_prompt)
         # The character's last line survives its block's limit too.
         self.assertIn("one, then bring an opinion or turn to them.", package.system_prompt)
         self.assertIn("<no_reply> as your whole reply", package.system_prompt)
         # The goal's last line survives the block's limit.
-        self.assertIn("conversation could produce.\n</goal>", package.system_prompt)
+        self.assertIn("can still be funny about what got them there.\n</goal>", package.system_prompt)
 
 
 class TurnFactsTest(unittest.TestCase):
@@ -235,6 +235,7 @@ class PromptV43Test(unittest.TestCase):
             "v4-5": (True, True, True, True, "context_v4"),
             "v4-6": (True, True, True, True, "context_v4"),
             "v4-7": (True, True, True, True, "context_v4"),
+            "v4-8": (True, True, True, True, "context_v4"),
         }
         actual = {
             v.version_id: (v.blocks_prompt, v.listener_first, v.matching_understanding, v.plans_turn, v.engine_version)

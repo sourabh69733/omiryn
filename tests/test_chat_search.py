@@ -1,9 +1,8 @@
 """The reply model's search over past chats: real lines, forgiving spelling, rare words first."""
 
-import os
 import unittest
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from agent.memory_engine.search import SEARCH_TOOL, recall_lines, search_chats, search_note
 from agent.providers.gateway.clients import TOOL_CALL_MARKER, parse_tool_call

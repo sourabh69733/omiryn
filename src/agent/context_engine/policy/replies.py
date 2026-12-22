@@ -291,7 +291,7 @@ def _as_bubbles(parts: list[tuple[str, bool]]) -> list[str]:
 _SENTENCE_END = r"(?<=[.!?।])\s+"
 # The number of a step in a list the model wrote out, such as "2." or "2)".
 _LIST_NUMBER = r"\d{1,2}[.)]"
-_HAS_LIST = re.compile(rf"(?:^|\s)1[.)]\s.*\s2[.)]\s")
+_HAS_LIST = re.compile(r"(?:^|\s)1[.)]\s.*\s2[.)]\s")
 
 
 def sentences(text: str) -> list[str]:

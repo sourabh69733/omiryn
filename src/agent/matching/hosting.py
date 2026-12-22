@@ -55,7 +55,10 @@ NO_CHAT = "no_chat"
 NOTHING_WRITTEN = "nothing_written"
 CHAT_MOVED = "chat_moved"
 CHANNEL_FAILED = "channel_failed"
-_WORTH_ANOTHER_TRY = frozenset({NOTHING_WRITTEN, CHAT_MOVED, CHANNEL_FAILED})
+# Writing or sending raised: the reply model was down, a database call failed. Caught, so the step is
+# marked and retried like any other, and does not just fail the job with nothing on the pair.
+ERROR = "error"
+_WORTH_ANOTHER_TRY = frozenset({NOTHING_WRITTEN, CHAT_MOVED, CHANNEL_FAILED, ERROR})
 
 
 class Undelivered(Exception):
@@ -86,7 +89,7 @@ reasons:
 separated by <next_message>. Do not mention scores, matching, pools, operators or being automated.
 """
 _INTRO_CUE = "(The user has said nothing new. Introduce them now.)"
-_PLAN_SET = "The plan so far: {place}{when}. Ask whether that works for them."
+_PLAN_SET = "The plan so far: {plan}. Ask whether that works for them."
 _PLAN_OPEN = (
     "No place or time is set yet: ask what evening suits them, and say you will suggest somewhere close by."
 )
@@ -104,7 +107,7 @@ _CHAT_OPEN = (
 _REMINDER_INSTRUCTIONS = """
 
 MEET REMINDER
-The meet you set up between the user and {name} is {when_relative}: {place}{when}. If the recent chat
+The meet you set up between the user and {name} is {when_relative}: {plan}. If the recent chat
 shows they already called it off or moved it, reply with exactly: SKIP
 Otherwise remind them in one or two short bubbles, the way a friend would, and ask if they are still
 on. No pressure, and do not mention reminders, timers or being automated.
@@ -114,7 +117,7 @@ _REMINDER_CUE = "(The user has said nothing new. Send the reminder now.)"
 _PLAN_INSTRUCTIONS = """
 
 MEET PLAN
-You introduced the user to {name}. There is now a plan for the two to meet: {place}{when}. If the
+You introduced the user to {name}. There is now a plan for the two to meet: {plan}. If the
 recent chat shows the user already knows this plan, reply with exactly: SKIP
 Otherwise tell them the plan in one or two short bubbles, the way a friend would, and ask whether it
 works for them. Saying no or asking for another time is fine; make that easy. Do not mention
@@ -335,8 +338,8 @@ async def run_match_intro_job(job: dict[str, Any]) -> bool:
         group=facts["group"],
         reasons=reasons,
         difference=difference,
-        plan=_PLAN_SET.format(place=plan.get("place") or "somewhere close by", when=f", {plan['when']}" if plan.get("when") else "")
-        if plan.get("place") or plan.get("when")
+        plan=_PLAN_SET.format(plan=words)
+        if (words := plan_words(plan, user_id))
         else (_PLAN_CHAT_FIRST if _chat_announced() else _PLAN_OPEN),
         chat=_CHAT_OPEN.format(name=facts["name"]) if _chat_announced() else "",
         icebreaker=icebreaker,
@@ -358,7 +361,8 @@ async def run_match_plan_job(job: dict[str, Any]) -> bool:
         return False
     user_id = str(job["user_id"])
     plan = pair.get("plan") or {}
-    if not (plan.get("place") or plan.get("when")):
+    words = plan_words(plan, user_id)
+    if words is None:
         return False
     payload = dict(job.get("payload") or {})
     key = f"{pair['id']}:plan"
@@ -375,7 +379,7 @@ async def run_match_plan_job(job: dict[str, Any]) -> bool:
     if _defer_to_daytime(job, key=key):
         return False
     facts = pair_facts(pair, user_id)
-    instructions = _PLAN_INSTRUCTIONS.format(name=facts["name"], place=plan.get("place") or "somewhere close by", when=f", {plan['when']}" if plan.get("when") else "")
+    instructions = _PLAN_INSTRUCTIONS.format(name=facts["name"], plan=words)
     sent = await _host(user_id, pair, kind="match_plan", user_text=f"meeting {facts['name']}", instructions=instructions, cue=_PLAN_CUE)
     if sent:
         plan_at = plan.get("plan_set_at")
@@ -401,8 +405,7 @@ async def run_match_reminder_job(job: dict[str, Any]) -> bool:
     instructions = _REMINDER_INSTRUCTIONS.format(
         name=facts["name"],
         when_relative=_relative(meet_at, user_id),
-        place=plan.get("place") or "the place you agreed",
-        when=f", {plan['when']}" if plan.get("when") else "",
+        plan=plan_words(plan, user_id),
     )
     return await _host(user_id, pair, kind="match_reminder", user_text=f"meeting {facts['name']}", instructions=instructions, cue=_REMINDER_CUE)
 
@@ -485,6 +488,23 @@ def _defer_to_daytime(job: dict[str, Any], *, key: str | None = None) -> bool:
     return True
 
 
+def plan_words(plan: dict[str, Any], user_id: str) -> str | None:
+    """The plan as facts for the model: the place and the time, and plainly what is not set, so the
+    model does not make a place up. The time is the operator's own words, else the exact time in
+    this user's time zone. None when there is no plan at all."""
+    meet_at = parse_time(plan.get("meet_at"))
+    if not (plan.get("place") or plan.get("when") or meet_at):
+        return None
+    time = plan.get("when") or (_local_time(meet_at, user_id) if meet_at else None)
+    return f"{plan.get('place') or 'no place set yet'}, {time or 'no time set yet'}"
+
+
+def _local_time(moment: datetime, user_id: str) -> str:
+    local = moment.astimezone(user_zone(get_user_timezone(user_id)))
+    hour = local.hour % 12 or 12
+    return f"{local:%A} {local.day} {local:%B}, {hour}:{local.minute:02d} {'am' if local.hour < 12 else 'pm'}"
+
+
 def _relative(moment: datetime, user_id: str) -> str:
     zone = user_zone(get_user_timezone(user_id))
     return relative_day(moment.astimezone(zone).date(), utc_now().astimezone(zone).date())
@@ -508,7 +528,11 @@ async def tell_step(
     before = ((pair.get("plan") or {}).get("told") or {}).get(user_id) or {}
     # The last try stored the words and the phone refused them: send the same words, from where it stopped.
     resend_from = int(before.get("bubbles_out") or 0) if before.get("failed") == CHANNEL_FAILED and before.get("failed_step") == kind else None
-    hosted = await _host_report(user_id, pair, kind=kind, user_text=user_text, instructions=instructions, cue=cue, resend_from=resend_from)
+    try:
+        hosted = await _host_report(user_id, pair, kind=kind, user_text=user_text, instructions=instructions, cue=cue, resend_from=resend_from)
+    except Exception as error:
+        logger.warning("agent.hosting.error kind=%s pair_id=%s error_type=%s", kind, pair["id"], type(error).__name__)
+        hosted = Hosted(False, ERROR)
     # A job run by hand carries no count: treat it as the last try.
     attempt = int(job.get("attempts") or MAX_ATTEMPTS)
     again = not hosted.sent and hosted.why in _WORTH_ANOTHER_TRY and attempt < MAX_ATTEMPTS
@@ -613,6 +637,7 @@ __all__ = [
     "CHAT_MOVED",
     "CHECK_IN_DAYS",
     "CLOSED_STATUSES",
+    "ERROR",
     "Hosted",
     "MATCH_CHECK_IN_JOB",
     "MATCH_INTRO_JOB",
@@ -627,6 +652,7 @@ __all__ = [
     "hosting_conversation",
     "introduce_pair",
     "pair_facts",
+    "plan_words",
     "run_match_check_in_job",
     "run_match_intro_job",
     "run_match_plan_job",

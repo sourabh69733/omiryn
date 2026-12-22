@@ -27,4 +27,6 @@ class PromptBehaviorVersion:
     knows_itself: bool = False
     # Shorter wordings of the fixed blocks (modules/compact.py), to cut what every reply costs.
     compact: bool = False
+    # Hindi is written in Roman letters, even to someone who writes in Devanagari.
+    hindi_in_roman: bool = False
     engine_version: str = "context_v2"
