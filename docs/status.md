@@ -6,6 +6,7 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
+- New idea, research only (yours, 2026-12-22): a link in bio with a personal agent that answers questions about a creator and filters brand deals and meeting requests. Session local_d3979f54 on Opus 5.5, started by you on 2026-12-22, six research agents running. Report goes to `reports/creator-agent-link-research-2026-12-22.md`. No building; tech comes later.
 - [brand.md](growth/brand.md) short description: reworded to match the new landing pages and confirmed by you. Merged into `feature/ask-my-ai` on 2026-12-20 (21e0614f), full gate passes after the merge.
 - Home page example: every example has the person writing first and Omi remembering in its reply; no line says Omi follows up or reminds. Merged into `feature/ask-my-ai` on 2026-12-20 (3915b3eb), full gate passes after the merge (2,060 Python tests). Not deployed.
 - 30-day test: the owner chose to run it on 2026-12-19 (GCP stays on). Not started: day 1 is the deploy, which still needs a yes.
@@ -16,7 +17,6 @@ its own doc, linked from the item.
 - Working branch is `feature/ask-my-ai` (202 commits ahead of `main`); the one gate passed on 2026-12-20.
 
 ## Next
-- New idea, research only (yours, 2026-12-22): a link in bio with a personal agent that answers questions about a creator and filters brand deals and meeting requests. Research on Opus 5.5: problem, market, existing products, adoption and failures. The session waits on your click to start; the report goes to `reports/creator-agent-link-research-2026-12-22.md`. No building, and tech comes later.
 - Crisis check, worth a second run: on the same 142 made-up messages Gemma (the reply model) gave 1 false alarm and the small check model 12, with no crisis missed by either. Gemma as the main check costs about $0.05 more per 1,000 messages. One run each, so not proven yet.
 - Deploy: the live API runs `52593c5b` from 2026-12-06 (an earlier note here said 3 November, which was wrong); the websites are older. Steps: [deploy-checklist.md](deploy-checklist.md).
 - Stranger test after the deploy: sign up as an outsider, first reply, `?ref=` counts ([stranger-check.md](growth/stranger-check.md)).
@@ -32,7 +32,6 @@ its own doc, linked from the item.
 - Android app on `mobile/android` (own worktree): not merged or pushed; iOS parked.
 
 ## Need you
-- Start the card "Research: creator link with a personal agent" in the manager session (the app would not let me start it myself).
 - Outreach drafts in `docs/growth/reach-queue.md` (local only): about 12 post drafts still say Omi follows up or checks in on plans and finds places nearby. Have them reworded too, before any post goes out?
 - Privacy and Terms: the worker changed their wording (places, introductions, Telegram and WhatsApp "may not be available to you yet") and dated both December 19, 2026. Legal text, so read it.
 - Safety page: it still has a Consent section about "deeper connection" and meeting in person. Keep it, or reword it?
@@ -55,6 +54,7 @@ its own doc, linked from the item.
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
 - local_41fd9f43: crisis fixes, landing fixes, home page example and brand.md wording, idle; all done and merged.
+- local_d3979f54: research on the creator link idea, working; not checked yet.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
 - local_9767fc3e: growth stage 1 brand, aim, reach (`docs/growth/`), idle.
