@@ -7,7 +7,8 @@ its own doc, linked from the item.
 
 ## Now
 - Merged on 2026-12-22 (your yes): `feature/ask-my-ai` into local `main` as `b9eeb696`, the same code the full gate passed on (2,060 tests). Not pushed, not deployed.
-- Review and testing, 2026-12-22: share links, memory, replies and crisis read by three reviewers; top findings re-run by the manager, two of them in the running app. 44 findings: 4 serious (all memory), the rest medium or low. Nothing private reaches a link visitor. No fix started yet. Not tested: real models, Postgres, the live server.
+- Review and testing, 2026-12-22: share links, memory, replies and crisis read by three reviewers; top findings re-run by the manager, two of them in the running app. 44 findings: 4 serious (all memory), the rest medium or low. Nothing private reaches a link visitor. Not tested: real models, Postgres, the live server.
+- Fixes from that review (your yes, 2026-12-22): memory and crisis replies, in progress in local_41fd9f43 on branch `claude/review-fixes` in its worktree. The 13 share link findings wait; needed before that feature is switched on.
 - Creator idea (yours, 2026-12-22): a link in bio with a personal agent for creators. Research done on Opus 5.5: `reports/creator-agent-link-research-2026-12-22.md` (local only), notes in `research_notes/Creator agent link/` (not committed). Verdict: test first and narrower, as "check this brand ask for me" for Indian creators with 10K to 500K followers; don't build a general bio-link agent, since Linktree, Beacons and SuperProfile shipped inbox sorting in the last three months. Checked by me: seven key sources re-opened, six claims hold, and the two I flagged (Meta AI Studio, and where the 15% comes from) are corrected in the report. No interviews were done. You decided on 2026-12-22 to build it as a creator bio page plus an assistant, not a link agent. Technical plan written: `docs/creator-bio-plan.md` (not committed), about 19 working days on top of the ask my AI code. Nothing is built; no worker started until you OK the plan.
 - [brand.md](growth/brand.md) short description: reworded to match the new landing pages and confirmed by you. Merged into `feature/ask-my-ai` on 2026-12-20 (21e0614f), full gate passes after the merge.
 - Home page example: every example has the person writing first and Omi remembering in its reply; no line says Omi follows up or reminds. Merged into `feature/ask-my-ai` on 2026-12-20 (3915b3eb), full gate passes after the merge (2,060 Python tests). Not deployed.
@@ -22,7 +23,7 @@ its own doc, linked from the item.
 - Crisis check, worth a second run: on the same 142 made-up messages Gemma (the reply model) gave 1 false alarm and the small check model 12, with no crisis missed by either. Gemma as the main check costs about $0.05 more per 1,000 messages. One run each, so not proven yet.
 - Deploy: the live API runs `52593c5b` from 2026-12-06 (an earlier note here said 3 November, which was wrong); the websites are older. Steps: [deploy-checklist.md](deploy-checklist.md).
 - Stranger test after the deploy: sign up as an outsider, first reply, `?ref=` counts ([stranger-check.md](growth/stranger-check.md)).
-- Merge `feature/ask-my-ai` into `main`.
+- Merge the review fixes into `main` once checked.
 - Privacy: run `scripts/data_ops/scrub_debug_text.py --apply` on prod after a backup.
 
 ## Blocked
@@ -34,7 +35,6 @@ its own doc, linked from the item.
 - Android app on `mobile/android` (own worktree): not merged or pushed; iOS parked.
 
 ## Need you
-- Start the fixes from the 2026-12-22 review? Suggested before the deploy: rejected or deleted facts still reach replies through the user card; a deleted message or memory can be saved again; true facts dropped in Hinglish; helplines sent for "bunk marna" and Hindi words for suicide missed by the word rule.
 - Creator bio plan (`docs/creator-bio-plan.md`): OK to start step 0, the spec? Your calls in it: lives inside Omiryn at `/c/<handle>` or under its own name; creators may show work rates and one business contact; a visitor's name and contact are kept with an ask (new privacy wording); 10 to 15 creators for the test; which goes first, this or the 30-day test. Also: may the plan and research notes be committed, given the repo is public?
 - Outreach drafts in `docs/growth/reach-queue.md` (local only): about 12 post drafts still say Omi follows up or checks in on plans and finds places nearby. Have them reworded too, before any post goes out?
 - Privacy and Terms: the worker changed their wording (places, introductions, Telegram and WhatsApp "may not be available to you yet") and dated both December 19, 2026. Legal text, so read it.
@@ -57,7 +57,7 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
-- local_41fd9f43: crisis fixes, landing fixes, home page example and brand.md wording, idle; all done and merged.
+- local_41fd9f43: review fixes (memory, crisis replies), working; its earlier work is all merged.
 - local_d3979f54: research on the creator link idea, idle; done and checked.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
