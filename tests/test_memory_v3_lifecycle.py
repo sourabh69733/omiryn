@@ -293,7 +293,8 @@ def test_retry_is_idempotent_for_lifecycle_operation() -> None:
     assert len(storage.get_agent_memory(str(existing["id"]), USER_ID)["evidence"]) == 2
 
 
-def test_a_conflicting_add_is_skipped_and_the_rest_of_the_batch_is_kept() -> None:
+def test_two_new_facts_under_one_label_are_both_kept() -> None:
+    """The label is the model's, not an identity. Dropping the second lost true facts."""
     storage.save_conversation(
         {
             "id": CONVERSATION_ID,
@@ -343,5 +344,5 @@ def test_a_conflicting_add_is_skipped_and_the_rest_of_the_batch_is_kept() -> Non
         extractor_model="test-model",
     )
 
-    assert result.applied_count == 1
-    assert [memory["value"] for memory in storage.list_agent_memories(USER_ID)] == ["Pune"]
+    assert result.applied_count == 2
+    assert {memory["value"] for memory in storage.list_agent_memories(USER_ID)} == {"Pune", "Mumbai"}

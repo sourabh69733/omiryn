@@ -26,6 +26,7 @@ from agent.memory_engine.memories.application import apply_validated_memory_anal
 from agent.memory_engine.memories.embeddings import index_agent_memories
 from agent.memory_engine.memories.focus import without_focus_lines
 from agent.memory_engine.memories.operations import MemoryAddProposal, MemoryAnalysisV3
+from agent.memory_engine.memories.same_key import settle_same_keys
 from agent.memory_engine.memories.user_card import validate_user_card, without_replaced_lines
 from agent.memory_engine.memories.vibe import vibe_texts
 from agent.memory_engine.processing.context import build_memory_batch
@@ -132,9 +133,11 @@ async def read_upload(conversation: dict[str, Any], user_id: str) -> dict[str, A
         operations = one_change_each(operations)
         applied = None
         if operations:
+            analysis = await settle_same_keys(whole, MemoryAnalysisV3(decision="propose", operations=operations, handoff=MemoryHandoff(), valid=True))
+            operations = analysis.operations
             applied = apply_validated_memory_analysis_v3(
                 whole,
-                MemoryAnalysisV3(decision="propose", operations=operations, handoff=MemoryHandoff(), valid=True),
+                analysis,
                 extractor_model=upload_model(),
             )
         require_same_chat(whole)

@@ -341,7 +341,17 @@ def _apply_lifecycle_operation(connection, user_id: str, operation: dict[str, An
     if name == "add":
         return _apply_add_operation(connection, user_id, operation)
     target_id = str(operation.get("target_memory_id") or "").strip()
-    row = _owned_active_memory_row(connection, target_id, user_id)
+    row = _active_memory_row(connection, target_id, user_id)
+    if row is None:
+        # The user deleted or rejected it while the model was reading. What it says about the old
+        # memory is void; a replacement is still something the user said.
+        logger.info("agent.memory_target_gone user_id=%s operation=%s", user_id, name)
+        if name == "supersede" and isinstance(operation.get("memory"), dict):
+            _, outcome, before, after = _apply_add_operation(
+                connection, user_id, {"memory": {**operation["memory"], "supersedes_memory_id": None}}
+            )
+            return "supersede_target_gone_v3", outcome, before, after
+        return f"{name}_target_gone_v3", "skipped", None, None
     before = _memory_from_row(connection, row)
     if name == "reinforce":
         after = _reinforce_memory(
@@ -358,12 +368,6 @@ def _apply_lifecycle_operation(connection, user_id: str, operation: dict[str, An
             raise ValueError("memory supersede operation requires a replacement memory")
         if memory.get("supersedes_memory_id") != target_id:
             raise ValueError("replacement must reference its superseded memory")
-        _reject_active_key_conflict(
-            connection,
-            user_id,
-            memory,
-            excluded_memory_id=target_id,
-        )
         replacement = _create_agent_memory(
             connection,
             {**memory, "user_id": user_id},
@@ -392,17 +396,14 @@ def _apply_add_operation(connection, user_id: str, operation: dict[str, Any]):
     memory = operation.get("memory")
     if not isinstance(memory, dict):
         raise ValueError("memory add operation requires a memory object")
-    conflict = _active_key_conflict(connection, user_id, memory)
-    if conflict is not None:
-        before = _memory_from_row(connection, conflict)
-        if not _same_memory_content(conflict, memory):
-            # A second active value for the same key must come as a supersede. Skip just this
-            # operation (recorded, not written) instead of failing the batch's other memories.
-            logger.info("agent.memory_add_conflict_skipped user_id=%s key=%s", user_id, memory.get("key"))
-            return "add_conflict_skipped_v3", "skipped", before, None
+    # A key is the model's label, not an identity: several true facts can share one ("friend.close").
+    # Whether a new one repeats or replaces a saved one is settled before this (memories.same_key).
+    duplicate = _active_duplicate(connection, user_id, memory)
+    if duplicate is not None:
+        before = _memory_from_row(connection, duplicate)
         after = _reinforce_memory(
             connection,
-            conflict,
+            duplicate,
             memory.get("evidence"),
             confidence=float(memory.get("confidence", 0.0)),
             importance=float(memory.get("importance", 0.0)),
@@ -520,7 +521,8 @@ def _validated_operation_evidence(connection, user_id: str, value: Any):
     return normalized
 
 
-def _owned_active_memory_row(connection, memory_id: str, user_id: str):
+def _active_memory_row(connection, memory_id: str, user_id: str):
+    """This user's active memory, or None."""
     row = (
         connection.execute(
             select(agent_memories).where(
@@ -531,11 +533,7 @@ def _owned_active_memory_row(connection, memory_id: str, user_id: str):
         .mappings()
         .first()
     )
-    if row is None:
-        raise ValueError("target memory was not found for this user")
-    if row["status"] != MemoryStatus.ACTIVE.value:
-        raise ValueError("target memory must be active")
-    return row
+    return row if row is not None and row["status"] == MemoryStatus.ACTIVE.value else None
 
 
 def _memory_by_id(connection, memory_id: str) -> dict[str, Any]:
@@ -547,7 +545,7 @@ def _memory_by_id(connection, memory_id: str) -> dict[str, Any]:
     return _memory_from_row(connection, row)
 
 
-def _active_key_conflict(connection, user_id: str, memory: dict[str, Any]):
+def _active_duplicate(connection, user_id: str, memory: dict[str, Any]):
     rows = (
         connection.execute(
             select(agent_memories).where(
@@ -559,27 +557,13 @@ def _active_key_conflict(connection, user_id: str, memory: dict[str, Any]):
         .mappings()
         .all()
     )
-    key = str(memory.get("key") or "").strip().casefold()
-    return next((row for row in rows if str(row["key"]).strip().casefold() == key), None)
-
-
-def _reject_active_key_conflict(
-    connection,
-    user_id: str,
-    memory: dict[str, Any],
-    *,
-    excluded_memory_id: str,
-) -> None:
-    conflict = _active_key_conflict(connection, user_id, memory)
-    if conflict is not None and conflict["id"] != excluded_memory_id:
-        raise ValueError("replacement conflicts with another active memory")
+    return next((row for row in rows if _same_memory_content(row, memory)), None)
 
 
 def _same_memory_content(row, memory: dict[str, Any]) -> bool:
     return (
         row["kind"] == memory.get("kind")
         and str(row["key"]).strip().casefold() == str(memory.get("key") or "").strip().casefold()
-        and set(row["purposes_json"] or []) == set(memory.get("purposes") or [])
         and decrypt_json(row["user_id"], row["value_json"]) == memory.get("value")
     )
 
@@ -646,12 +630,9 @@ def _batch_result(connection, rows, *, idempotent: bool) -> dict[str, Any]:
     memory_ids = [row["result_memory_id"] for row in rows if row["result_memory_id"]]
     memories = []
     for memory_id in memory_ids:
-        row = (
-            connection.execute(select(agent_memories).where(agent_memories.c.id == memory_id))
-            .mappings()
-            .one()
-        )
-        memories.append(_memory_from_row(connection, row))
+        row = connection.execute(select(agent_memories).where(agent_memories.c.id == memory_id)).mappings().first()
+        if row is not None:
+            memories.append(_memory_from_row(connection, row))
     return {
         "batch_key": rows[0]["batch_key"] if rows else None,
         "idempotent": idempotent,
