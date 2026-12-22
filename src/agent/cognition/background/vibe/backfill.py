@@ -21,6 +21,7 @@ from agent.memory_engine.memories.vibe import (
 )
 from agent.cognition.background.vibe.verify import stored_quote_lookup, verify_vibe_updates
 from agent.providers import analyze_vibe_backfill
+from agent.shared.forgotten import without_forgotten
 from storage import get_vibe_card, list_conversations, update_vibe_card
 
 # Most recent chat text sent to the model; older text is dropped first.
@@ -40,7 +41,9 @@ async def backfill_user_vibe(
     current = get_vibe_card(user_id)
     if current["areas"] and not force:
         return {"status": "has_card", "areas": {}, "milestone": current["milestone"]}
-    conversations = [c for c in list_conversations(user_id) if not c.get("temporary")]
+    conversations = [
+        {**c, "messages": without_forgotten(list(c.get("messages") or []))} for c in list_conversations(user_id) if not c.get("temporary")
+    ]
     transcript, last_sent_at, refs = chat_transcript(conversations)
     if not transcript:
         return {"status": "no_messages", "areas": {}, "milestone": current["milestone"]}

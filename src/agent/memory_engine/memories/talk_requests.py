@@ -22,6 +22,7 @@ from agent.context_engine.policy.freshness import _normalize, _word_overlap
 from agent.context_engine.policy.requests import request_check_input
 from agent.memory_engine.memories.operations import MemoryAddProposal, MemoryAnalysisV3
 from agent.memory_engine.processing.models import MemoryBatch
+from agent.shared.forgotten import is_forgotten
 from agent.shared.clock import utc_now
 from agent.shared.memory_models import MemoryKind, MemoryPurpose
 
@@ -69,7 +70,7 @@ def _save(user_id: str, conversation_id: str, history: list[dict[str, Any]], use
         if not normalized or any(_word_overlap(normalized, other) >= _SAME_REQUEST_OVERLAP for other in existing if other):
             continue
         index = _message_index(history, user_text, source)
-        if index is None:
+        if index is None or _forgotten(conversation, index):
             continue
         memory = create_agent_memory(
             {
@@ -88,6 +89,13 @@ def _save(user_id: str, conversation_id: str, history: list[dict[str, Any]], use
         existing.append(normalized)
         saved.append(str(memory["id"]))
     return saved
+
+
+def _forgotten(conversation: dict[str, Any], index: int) -> bool:
+    """The user deleted what was saved from this message; it is still in the recent chat, so the
+    checker finds the request again on every turn."""
+    messages = conversation.get("messages") or []
+    return index < len(messages) and is_forgotten(messages[index])
 
 
 def _message_index(history: list[dict[str, Any]], user_text: str, source: str) -> int | None:

@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, tzinfo
 from typing import Any
 
 from agent.matching.style import _EMOJI, _LAUGH
+from agent.shared.forgotten import without_forgotten
 from agent.shared.clock import utc_now_iso
 from agent.shared.timeline import message_time, session_gap
 
@@ -479,7 +480,7 @@ async def make_stored_read(user_id: str, source_id: str, *, kept: dict[str, Any]
         # A notes upload or a friend's style import: no chat of theirs to read.
         return {"state": "no_chat"}
     conversation_id = str(conversation["id"])
-    messages = list(conversation.get("messages") or [])
+    messages = without_forgotten(list(conversation.get("messages") or []))
     zone = user_zone(get_user_timezone(user_id))
     if kept is not None and _is_read_of(kept, messages, zone):
         set_upload_digest_part(source_id, user_id, conversation_id, kept.get("them"), CHAT_READ_KEY, kept)
