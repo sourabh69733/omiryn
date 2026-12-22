@@ -21,6 +21,8 @@ export function kindLabel(kind) {
     chat_reply: "Omi reply",
     background_cognition: "Memory (background)",
     memory_shadow_extract: "Memory (shadow)",
+    memory_source_check: "Memory source check",
+    memory_same_key: "Memory repeat check",
     memory_embedding_query: "Memory search",
     memory_embedding_index: "Memory indexing",
     chat_embedding_index: "Chat indexing",
