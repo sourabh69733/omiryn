@@ -40,7 +40,9 @@ from agent.observability.usage import (
     BACKGROUND_COGNITION,
     CRISIS_CHECK,
     DATA_POINT_EXTRACT,
+    MEMORY_SAME_KEY,
     MEMORY_SHADOW_EXTRACT,
+    MEMORY_SOURCE_CHECK,
     PROFILE_EXTRACT,
     PROFILE_EXTRACT_REPAIR,
     PROFILE_FACT_EXTRACT,
@@ -444,6 +446,44 @@ async def check_reply_requests(
             continue
         return _parse_json_object(content)
     return {"broken": []}
+
+
+async def check_memory_source(text: str, *, conversation_id: str, timeout_seconds: float | None = 30) -> dict[str, Any]:
+    """Which new memories are the user's and not Omi's own words; {"from_user": [ids]}."""
+    from agent.memory_engine.memories.echo import MEMORY_SOURCE_SYSTEM_PROMPT
+
+    return await _memory_check(MEMORY_SOURCE_SYSTEM_PROMPT, MEMORY_SOURCE_CHECK, "from_user", text, conversation_id, timeout_seconds)
+
+
+async def compare_memories(text: str, *, conversation_id: str, timeout_seconds: float | None = 30) -> dict[str, Any]:
+    """What a new memory means for the saved one under the same label; {"pairs": {id: "same" |
+    "replaces" | "both"}}."""
+    from agent.memory_engine.memories.same_key import SAME_KEY_SYSTEM_PROMPT
+
+    return await _memory_check(SAME_KEY_SYSTEM_PROMPT, MEMORY_SAME_KEY, "pairs", text, conversation_id, timeout_seconds)
+
+
+async def _memory_check(
+    system_prompt: str, request_kind: str, field: str, text: str, conversation_id: str, timeout_seconds: float | None
+) -> dict[str, Any]:
+    """The first check model that gives a readable answer. {} when they answered but none could be
+    read; raises when none could be reached."""
+    models = request_check_models(_provider_name())
+    failed: Exception | None = None
+    answered = False
+    for name in models:
+        try:
+            raw = await _upload_call(system_prompt, request_kind, text, conversation_id, name, timeout_seconds)
+        except Exception as error:
+            logger.warning("agent.memory_check.model_failed kind=%s model=%s error=%s", request_kind, name, type(error).__name__)
+            failed = error
+            continue
+        answered = True
+        if isinstance(raw, dict) and field in raw:
+            return raw
+    if failed is not None and not answered:
+        raise failed
+    return {}
 
 
 def fact_check_models(provider: str) -> list[str | None]:
