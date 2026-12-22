@@ -6,7 +6,7 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
-- New idea, research only (yours, 2026-12-22): a link in bio with a personal agent for creators. Research done on Opus 5.5: `reports/creator-agent-link-research-2026-12-22.md` (local only), notes in `research_notes/Creator agent link/` (not committed). Verdict: test first and narrower, as "check this brand ask for me" for Indian creators with 10K to 500K followers; don't build a general bio-link agent, since Linktree, Beacons and SuperProfile shipped inbox sorting in the last three months. Checked by me: seven key sources re-opened, six claims hold, the Meta one is overstated and being corrected. No interviews were done. Nothing is built.
+- New idea, research only (yours, 2026-12-22): a link in bio with a personal agent for creators. Research done on Opus 5.5: `reports/creator-agent-link-research-2026-12-22.md` (local only), notes in `research_notes/Creator agent link/` (not committed). Verdict: test first and narrower, as "check this brand ask for me" for Indian creators with 10K to 500K followers; don't build a general bio-link agent, since Linktree, Beacons and SuperProfile shipped inbox sorting in the last three months. Checked by me: seven key sources re-opened, six claims hold, and the two I flagged (Meta AI Studio, and where the 15% comes from) are corrected in the report. No interviews were done. Nothing is built.
 - [brand.md](growth/brand.md) short description: reworded to match the new landing pages and confirmed by you. Merged into `feature/ask-my-ai` on 2026-12-20 (21e0614f), full gate passes after the merge.
 - Home page example: every example has the person writing first and Omi remembering in its reply; no line says Omi follows up or reminds. Merged into `feature/ask-my-ai` on 2026-12-20 (3915b3eb), full gate passes after the merge (2,060 Python tests). Not deployed.
 - 30-day test: the owner chose to run it on 2026-12-19 (GCP stays on). Not started: day 1 is the deploy, which still needs a yes.
@@ -55,7 +55,7 @@ its own doc, linked from the item.
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
 - local_41fd9f43: crisis fixes, landing fixes, home page example and brand.md wording, idle; all done and merged.
-- local_d3979f54: research on the creator link idea; report done and checked, fixing two lines.
+- local_d3979f54: research on the creator link idea, idle; done and checked.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
 - local_9767fc3e: growth stage 1 brand, aim, reach (`docs/growth/`), idle.
