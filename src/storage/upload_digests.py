@@ -77,6 +77,18 @@ def set_upload_digest_part(source_id: str, user_id: str, conversation_id: str, p
             connection.execute(upload_digests.insert().values(source_id=source_id, user_id=owner_id, conversation_id=conversation_id, partner_name=partner_name, digest_json=maybe_encrypt_json(owner_id, {key: value})))
 
 
+def clear_digest_reading(connection, owner_id: str, conversation_id: str) -> None:
+    """Something in this uploaded chat was forgotten: drop what was written about the chat until it
+    is read again. What only counts or names it stays, and so does the read the user made of it."""
+    where = (upload_digests.c.conversation_id == conversation_id, upload_digests.c.user_id == owner_id)
+    row = connection.execute(select(upload_digests.c.digest_json).where(*where)).first()
+    if row is None:
+        return
+    digest = decrypt_json(owner_id, row[0]) or {}
+    kept = {key: digest[key] for key in ("chat_with", "chat_dates", "message_count", CHAT_READ_KEY) if key in digest}
+    connection.execute(upload_digests.update().where(*where).values(digest_json=maybe_encrypt_json(owner_id, kept)))
+
+
 def delete_upload_digest(source_id: str, user_id: str) -> None:
     owner_id = _require_user_id(user_id, "upload digest")
     with ENGINE.begin() as connection:

@@ -21,6 +21,12 @@ from .schema import (
 from .utils import _isoformat_utc
 
 
+# Kept inside the handoff JSON: the last message facts were learned from, when a chat is being read
+# again for its summary only.
+FACTS_THROUGH = "facts_through"
+USER_LEASE_PREFIX = "user:"
+
+
 class MemoryProcessingStateConflictError(RuntimeError):
     """Signals a stale worker or an attempt to move a memory cursor backwards."""
 
@@ -153,7 +159,7 @@ def release_user_background_lease(user_id: str, owner_token: str) -> bool:
 
 
 def _user_lease_key(user_id: str) -> str:
-    return f"user:{user_id}"
+    return f"{USER_LEASE_PREFIX}{user_id}"
 
 
 def release_memory_processing_batch(
@@ -222,7 +228,10 @@ def save_memory_processing_state(
     user_id = str(payload["user_id"])
     processed_index = int(payload["processed_through_message_index"])
     batch_key = str(payload.get("last_batch_key") or "").strip() or None
-    handoff = payload.get("handoff") or {}
+    handoff = dict(payload.get("handoff") or {})
+    facts_through = int(payload.get(FACTS_THROUGH, -1))
+    if facts_through >= 0:
+        handoff[FACTS_THROUGH] = facts_through
 
     with ENGINE.begin() as connection:
         _require_owned_conversation(connection, conversation_id, user_id)
@@ -284,6 +293,48 @@ def save_memory_processing_state(
             )
         ).mappings().one()
     return _state_from_row(row)
+
+
+def restart_memory_processing(connection, conversation_id: str, owner_id: str) -> None:
+    """Something in this chat was forgotten: read it again for its summary, without learning facts
+    a second time from messages already read (a memory the user deleted would come back).
+
+    The row stays, with a new version, so a run that started before cannot save its cursor or
+    summary over this.
+    """
+    where = (
+        memory_processing_states.c.conversation_id == conversation_id,
+        memory_processing_states.c.user_id == owner_id,
+    )
+    current = connection.execute(select(memory_processing_states).where(*where).with_for_update()).mappings().first()
+    if current is None:
+        connection.execute(
+            memory_processing_states.insert().values(
+                conversation_id=conversation_id,
+                user_id=owner_id,
+                processed_through_message_index=-1,
+                handoff_json=maybe_encrypt_json(owner_id, {}),
+                version=1,
+            )
+        )
+        return
+    facts_through = max(int(current["processed_through_message_index"]), _facts_through(owner_id, current["handoff_json"]))
+    connection.execute(
+        memory_processing_states.update()
+        .where(*where)
+        .values(
+            processed_through_message_index=-1,
+            last_batch_key=None,
+            handoff_json=maybe_encrypt_json(owner_id, {FACTS_THROUGH: facts_through}),
+            version=int(current["version"]) + 1,
+            updated_at=func.now(),
+        )
+    )
+
+
+def _facts_through(owner_id: str, handoff_json: Any) -> int:
+    value = (decrypt_json(owner_id, handoff_json) or {}).get(FACTS_THROUGH)
+    return int(value) if isinstance(value, int) else -1
 
 
 def reset_memory_processing_state(conversation_id: str, user_id: str) -> None:
@@ -352,6 +403,7 @@ def _state_from_row(row: Any) -> dict[str, Any]:
         "processed_through_message_index": row["processed_through_message_index"],
         "last_batch_key": row["last_batch_key"],
         "handoff": decrypt_json(row["user_id"], row["handoff_json"]) or {},
+        FACTS_THROUGH: _facts_through(row["user_id"], row["handoff_json"]),
         "version": row["version"],
         "created_at": _isoformat_utc(row["created_at"]),
         "updated_at": _isoformat_utc(row["updated_at"]),
