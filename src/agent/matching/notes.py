@@ -19,6 +19,7 @@ import json
 import logging
 from typing import Any
 
+from agent.shared.forgotten import without_forgotten
 from agent.shared.clock import utc_now
 from agent.shared.timeline import message_time
 
@@ -93,7 +94,7 @@ def own_messages(conversations: list[dict[str, Any]], *, after: str | None = Non
     for conversation in conversations:
         if conversation.get("temporary") or (bool(conversation.get("import_source_id")) != uploads):
             continue
-        for index, message in enumerate(conversation.get("messages") or []):
+        for index, message in enumerate(without_forgotten(conversation.get("messages") or [])):
             text = " ".join(str(message.get("content") or "").split())
             if message.get("role") != "user" or not text:
                 continue

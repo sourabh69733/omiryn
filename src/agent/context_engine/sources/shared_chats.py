@@ -13,6 +13,7 @@ import math
 import re
 from typing import Any
 
+from agent.shared.forgotten import without_forgotten
 from storage import get_conversation
 from storage.upload_digests import list_upload_digests
 
@@ -176,7 +177,7 @@ def _topic(thread: dict[str, Any]) -> str:
 def _quotes(stored: dict[str, Any], user_id: str, topics: list[dict[str, Any]], partner: str | None) -> list[str]:
     """A few real lines per topic from the hidden chat, both sides, oldest first."""
     conversation = get_conversation(stored["conversation_id"], user_id)
-    messages = list((conversation or {}).get("messages") or [])
+    messages = without_forgotten(list((conversation or {}).get("messages") or []))
     quotes = []
     for topic in topics:
         picked = _spread([index for index in topic.get("lines") or [] if 0 <= index < len(messages)], QUOTES_PER_TOPIC)

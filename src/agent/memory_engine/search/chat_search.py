@@ -17,6 +17,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from agent.safety import without_helpline_notes
+from agent.shared.forgotten import without_forgotten
 from agent.shared.clock import utc_now
 from agent.shared.timeline import parse_time, user_zone
 from agent.memory_engine.memories.embeddings import embed_memory_query
@@ -146,7 +147,7 @@ def load_chats(user_id: str, person: str | None = None) -> dict[str, dict[str, A
         if summary.get("temporary"):
             continue
         conversation = get_conversation(summary["id"], user_id) or {}
-        messages = without_helpline_notes(list(conversation.get("messages") or []))
+        messages = without_forgotten(without_helpline_notes(list(conversation.get("messages") or [])))
         partner = _partner(messages)
         if person and not (partner and _same_person(person, partner)):
             continue

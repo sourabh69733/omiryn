@@ -14,6 +14,7 @@ from typing import Any
 from agent.memory_engine.memories.embeddings import memory_embedding_target
 from agent.providers.gateway.embeddings import provider_embeddings
 from agent.safety import without_helpline_notes
+from agent.shared.forgotten import without_forgotten
 from storage import get_conversation, list_conversations
 from storage.chat_embeddings import chunk_hashes, save_chunk_embedding
 from storage.memory_embeddings import embedding_content_hash
@@ -63,7 +64,7 @@ async def index_chat(user_id: str, conversation_id: str) -> int:
     stored = chunk_hashes(user_id, conversation_id, provider, model)
     pending = [
         (chunk, embedding_content_hash(chunk[3]))
-        for chunk in chat_chunks(without_helpline_notes(list(conversation.get("messages") or [])))
+        for chunk in chat_chunks(without_forgotten(without_helpline_notes(list(conversation.get("messages") or []))))
     ]
     pending = [(chunk, digest) for chunk, digest in pending if stored.get(chunk[0]) != digest]
     done = 0
