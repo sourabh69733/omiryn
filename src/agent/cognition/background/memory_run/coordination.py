@@ -103,6 +103,8 @@ def interpret_background_cognition(
             if message.content.strip()
         },
     )
+    # Messages read a second time give a summary and topics, nothing else (MemoryBatch.summary_only).
+    learns = memory_version == 3 and not batch.summary_only
     errors.extend(f"memory: {error}" for error in memory.errors)
     errors.extend(f"thread: {error}" for error in thread.get("errors") or [])
     return BackgroundCognitionAnalysis(
@@ -112,10 +114,10 @@ def interpret_background_cognition(
         thread_operation=operation_name,
         valid=not errors and memory.valid and bool(thread.get("valid")),
         errors=tuple(errors),
-        user_card=validate_user_card(raw.get("user_card")) if memory_version == 3 else None,
+        user_card=validate_user_card(raw.get("user_card")) if learns else None,
         vibe=(
             validate_vibe_updates(raw.get("vibe"), resolve_evidence=_user_message_resolver(batch))
-            if memory_version == 3
+            if learns
             else {}
         ),
         self_notes=(
@@ -124,7 +126,7 @@ def interpret_background_cognition(
                 batch=batch,
                 active_note_ids=active_self_note_ids or set(),
             )
-            if memory_version == 3
+            if learns
             else SelfNoteChanges()
         ),
         open_questions=(
@@ -134,7 +136,7 @@ def interpret_background_cognition(
                 open_question_ids=open_question_ids or set(),
                 memory_ids=existing_memory_ids,
             )
-            if memory_version == 3
+            if learns
             else OpenQuestionChanges()
         ),
     )

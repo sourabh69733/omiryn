@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 from agent.memory_engine.memories.vibe import VIBE_AREA_GOALS, line_evidence, line_text
 from agent.providers import analyze_vibe_verification
+from agent.shared.forgotten import without_forgotten
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,7 @@ def stored_quote_lookup(user_id: str) -> QuoteLookup:
         conversation_id = item["conversation_id"]
         if conversation_id not in chats:
             conversation = get_conversation(conversation_id, user_id)
-            chats[conversation_id] = list((conversation or {}).get("messages") or [])
+            chats[conversation_id] = without_forgotten(list((conversation or {}).get("messages") or []))
         messages = chats[conversation_id]
         index = item["message_index"]
         if 0 <= index < len(messages) and messages[index].get("role") == "user":
