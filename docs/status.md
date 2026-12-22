@@ -6,7 +6,7 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
-- New idea, research only (yours, 2026-12-22): a link in bio with a personal agent that answers questions about a creator and filters brand deals and meeting requests. Session local_d3979f54 on Opus 5.5, started by you on 2026-12-22, six research agents running. Report goes to `reports/creator-agent-link-research-2026-12-22.md`. No building; tech comes later.
+- New idea, research only (yours, 2026-12-22): a link in bio with a personal agent for creators. Research done on Opus 5.5: `reports/creator-agent-link-research-2026-12-22.md` (local only), notes in `research_notes/Creator agent link/` (not committed). Verdict: test first and narrower, as "check this brand ask for me" for Indian creators with 10K to 500K followers; don't build a general bio-link agent, since Linktree, Beacons and SuperProfile shipped inbox sorting in the last three months. Checked by me: seven key sources re-opened, six claims hold, the Meta one is overstated and being corrected. No interviews were done. Nothing is built.
 - [brand.md](growth/brand.md) short description: reworded to match the new landing pages and confirmed by you. Merged into `feature/ask-my-ai` on 2026-12-20 (21e0614f), full gate passes after the merge.
 - Home page example: every example has the person writing first and Omi remembering in its reply; no line says Omi follows up or reminds. Merged into `feature/ask-my-ai` on 2026-12-20 (3915b3eb), full gate passes after the merge (2,060 Python tests). Not deployed.
 - 30-day test: the owner chose to run it on 2026-12-19 (GCP stays on). Not started: day 1 is the deploy, which still needs a yes.
@@ -32,6 +32,7 @@ its own doc, linked from the item.
 - Android app on `mobile/android` (own worktree): not merged or pushed; iOS parked.
 
 ## Need you
+- Creator link idea: park it until the 30-day test is running (my advice), or plan the first step now (ask 10 to 15 creators for their last 30 days of brand asks)? Also: may the research notes be committed, given the repo is public?
 - Outreach drafts in `docs/growth/reach-queue.md` (local only): about 12 post drafts still say Omi follows up or checks in on plans and finds places nearby. Have them reworded too, before any post goes out?
 - Privacy and Terms: the worker changed their wording (places, introductions, Telegram and WhatsApp "may not be available to you yet") and dated both December 19, 2026. Legal text, so read it.
 - Safety page: it still has a Consent section about "deeper connection" and meeting in person. Keep it, or reword it?
@@ -54,7 +55,7 @@ its own doc, linked from the item.
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
 - local_41fd9f43: crisis fixes, landing fixes, home page example and brand.md wording, idle; all done and merged.
-- local_d3979f54: research on the creator link idea, working; not checked yet.
+- local_d3979f54: research on the creator link idea; report done and checked, fixing two lines.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
 - local_9767fc3e: growth stage 1 brand, aim, reach (`docs/growth/`), idle.
