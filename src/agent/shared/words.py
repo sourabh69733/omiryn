@@ -13,6 +13,7 @@ import unicodedata
 from functools import lru_cache
 
 _JOINERS = "\u200c\u200d"
+_NO_JOINERS = {ord(joiner): None for joiner in _JOINERS}
 
 
 @lru_cache(maxsize=1)
@@ -34,19 +35,21 @@ def _word_pattern() -> re.Pattern[str]:
 
 
 def words(text: str) -> list[str]:
-    """Every word, lowercased, in order. The same word typed in two ways (composed or not, with an
-    invisible joiner or without) is the same word."""
+    """Every word, lowercased, in order, without quote marks around it. The same word typed in two
+    ways (composed or not, with an invisible joiner or without) is the same word."""
     folded = unicodedata.normalize("NFC", text.casefold())
     pattern = re.compile(r"[\w']+") if folded.isascii() else _word_pattern()
-    found = pattern.findall(folded)
-    return found if folded.isascii() else [word for item in found if (word := item.translate({0x200C: None, 0x200D: None}))]
+    return [word for found in pattern.findall(folded) if (word := found.translate(_NO_JOINERS).strip("'"))]
 
 
 def says_name(name: str, text_words: list[str]) -> bool:
-    """Whether the words hold this name, whole and in order."""
+    """Whether the words hold this name, whole and in order; "riya's" says Riya."""
     wanted = words(name)
     size = len(wanted)
-    return bool(wanted) and any(text_words[start : start + size] == wanted for start in range(len(text_words) - size + 1))
+    said = [word.removesuffix("'s") for word in text_words]
+    return bool(wanted) and any(
+        wanted in (text_words[start : start + size], said[start : start + size]) for start in range(len(said) - size + 1)
+    )
 
 
 __all__ = ["says_name", "words"]

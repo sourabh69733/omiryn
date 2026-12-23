@@ -10,10 +10,10 @@ guessing. Code only matches; what the chat holds was written when it was uploade
 from __future__ import annotations
 
 import math
-import re
 from typing import Any
 
 from agent.shared.forgotten import without_forgotten
+from agent.shared.words import says_name, words
 from storage import get_conversation
 from storage.upload_digests import list_upload_digests
 
@@ -23,7 +23,6 @@ TOPIC_MATCH = 0.12
 MAX_TOPICS = 3
 QUOTES_PER_TOPIC = 4
 QUOTE_CHARS = 160
-_WORD = re.compile(r"[\w']+")
 
 
 def uploaded_chat_sources(user_id: str | None, user_text: str, conversation_id: str | None = None) -> list[dict[str, Any]]:
@@ -121,8 +120,8 @@ def _names(partner: str | None, user_text: str) -> bool:
     """The message names the other person: any part of their name, as a whole word."""
     if not partner:
         return False
-    words = set(_WORD.findall(user_text.casefold()))
-    return any(len(part) > 2 and part in words for part in _WORD.findall(partner.casefold()))
+    said = words(user_text)
+    return any(len(part) > 2 and says_name(part, said) for part in words(partner))
 
 
 def _index(stored: dict[str, Any], digest: dict[str, Any]) -> str:
@@ -199,7 +198,7 @@ def _spread(indexes: list[int], count: int) -> list[int]:
 
 def _words(text: str) -> set[str]:
     # Words of 3 letters or less ("are", "how", "kya") match everything.
-    return {word for word in _WORD.findall(text.casefold()) if len(word) > 3}
+    return {word for word in words(text) if len(word) > 3}
 
 
 def _overlap(left: set[str], right: set[str]) -> float:
