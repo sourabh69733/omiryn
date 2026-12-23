@@ -20,6 +20,7 @@ from agent.safety import without_helpline_notes
 from agent.shared.forgotten import without_forgotten
 from agent.shared.clock import utc_now
 from agent.shared.timeline import parse_time, user_zone
+from agent.shared.words import words
 from agent.memory_engine.memories.embeddings import embed_memory_query
 from storage import get_conversation, get_user_timezone, list_conversations
 from storage.chat_embeddings import list_chunk_embeddings
@@ -51,7 +52,8 @@ _NO_TIME = datetime.min.replace(tzinfo=ZoneInfo("UTC"))
 LINE_CHARS = 280
 # Around each hit: lines before and after, so a reply shows what it answered.
 CONTEXT_LINES = 1
-_WORD = re.compile(r"[\w']+")
+# Shorter words ("is", "ko", "की") are in every line.
+_TERM_LETTERS = 3
 
 SEARCH_TOOL = {
     "type": "function",
@@ -103,7 +105,11 @@ def search_chats(
     `match_roles`: only lines by these roles can be the match (Omi's lines still show around it)."""
     zone = user_zone(get_user_timezone(user_id))
     since = (now or utc_now()) - timedelta(days=days) if days and days > 0 else None
-    terms = _terms(query)
+    # "AI" or "MR" holds no word of the usual length: then the short ones are what was asked for.
+    shortest = _TERM_LETTERS if _terms(query) else 1
+    terms = _terms(query, shortest)
+    if query.strip() and not terms:
+        return []  # asked for something, but it has no words; only an empty query means the newest lines
     chats = load_chats(user_id, person)
     lines: list[tuple[dict[str, Any], int, datetime, set[str], str]] = []
     for chat in chats.values():
@@ -115,12 +121,12 @@ def search_chats(
                 continue
             if match_roles and message.get("role") not in match_roles:
                 continue
-            lines.append((summary, index, sent or _NO_TIME, _terms(text), str(message.get("role") or "")))
-    weights = _weights(terms, [words for *_, words, _ in lines])
+            lines.append((summary, index, sent or _NO_TIME, _terms(text, shortest), str(message.get("role") or "")))
+    weights = _weights(terms, [held for *_, held, _ in lines])
     candidates: list[tuple[float, datetime, dict[str, Any], int]] = []
-    for summary, index, sent, words, role in lines:
-        score = _score(weights, words) if terms else (1.0 if role in {"user", "other"} else 0.0)
-        if terms and len(lines) >= MIN_LINES_FOR_WEIGHT and _matched_weight(weights, words) < MIN_WEIGHT:
+    for summary, index, sent, held, role in lines:
+        score = _score(weights, held) if terms else (1.0 if role in {"user", "other"} else 0.0)
+        if terms and len(lines) >= MIN_LINES_FOR_WEIGHT and _matched_weight(weights, held) < MIN_WEIGHT:
             continue
         if score >= (MIN_SCORE if terms else 1.0):
             candidates.append((score, sent, summary, index))
@@ -227,12 +233,13 @@ def _partner(messages: list[dict[str, Any]]) -> str | None:
 
 
 def _same_person(asked: str, partner: str) -> bool:
-    asked_words, partner_words = _terms(asked), _terms(partner)
-    return bool(asked_words & partner_words)
+    # "Jo" has no word of the usual length.
+    shortest = _TERM_LETTERS if _terms(asked) else 1
+    return bool(_terms(asked, shortest) & _terms(partner, shortest))
 
 
-def _terms(text: str) -> set[str]:
-    return {_normal(word) for word in _WORD.findall(text.casefold()) if len(word) > 2}
+def _terms(text: str, shortest: int = _TERM_LETTERS) -> set[str]:
+    return {_normal(word) for word in words(text) if len(word) >= shortest}
 
 
 def _normal(word: str) -> str:
@@ -310,11 +317,11 @@ def recall_lines(
     skip = (conversation_id, max(0, len(current.get("messages") or []) - recent))
     # Only distinctive words ("engaged", "shaadi"), so small talk ("hi", "kya kar rahe ho") finds
     # nothing; a match is always the user's or the other person's line, never Omi's own words.
-    distinctive = " ".join(word for word in _WORD.findall(user_text.casefold()) if len(word) >= RECALL_WORD_LETTERS)
-    words = search_chats(user_id, distinctive, limit=limit, skip=skip, match_roles={"user", "other"}) if distinctive else []
+    distinctive = " ".join(word for word in words(user_text) if len(word) >= RECALL_WORD_LETTERS)
+    by_word = search_chats(user_id, distinctive, limit=limit, skip=skip, match_roles={"user", "other"}) if distinctive else []
     # By meaning only uploaded chats, and only for a message with something in it ("hi" matches
     # everything a little): Omi's own past replies must not come back as context.
-    substantial = sum(1 for word in _WORD.findall(user_text.casefold()) if len(word) > 3) >= RECALL_MIN_WORDS
+    substantial = sum(1 for word in words(user_text) if len(word) > 3) >= RECALL_MIN_WORDS
     meaning = (
         meaning_hits_for_vector(
             user_id, query_embedding, skip=skip, floor=RECALL_MEANING_FLOOR, limit=RECALL_MEANING_HITS, only_uploads=True
@@ -322,7 +329,7 @@ def recall_lines(
         if query_embedding and substantial
         else []
     )
-    return without_companion_lines(_merged(words, meaning, limit))
+    return without_companion_lines(_merged(by_word, meaning, limit))
 
 
 def without_companion_lines(hits: list[SearchHit]) -> list[SearchHit]:
