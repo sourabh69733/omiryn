@@ -19,6 +19,33 @@ Rule: <a one-line rule, or "none needed">
 
 ## Entries
 
+### An app that was slow to answer got the same bubble four times
+
+```text
+2026-12-23 | found in: review
+What broke: the new resend for Telegram and WhatsApp treated "no answer in time" as "not taken", so a bubble the app already had went out again and again (src/api/routes/channel_replies.py)
+Fix: tests/test_channel_sending.py
+Rule: a send is repeated only when it surely did not arrive; "no answer" is not "no"
+```
+
+### A step added before the safe reply could stop it
+
+```text
+2026-12-23 | found in: review
+What broke: before sending a safe reply the code first read older undelivered bubbles from the database; an error there lost the helplines (src/api/routes/channel_replies.py)
+Fix: tests/test_telegram_channel.py::TelegramChannelTest::test_a_safe_reply_goes_out_when_the_earlier_ones_cannot_be_read
+Rule: nothing extra on the way to a safe reply may raise
+```
+
+### The crisis word rule took seconds on a long repeated text
+
+```text
+2026-12-23 | found in: review
+What broke: every match read the whole text again, and two patterns used ".*" between words, so the time grew with the square of the length, on the event loop (src/agent/safety/crisis_words.py)
+Fix: tests/test_crisis_replies.py::WordRuleShapeTest::test_the_rule_stays_quick_on_a_long_repeated_text
+Rule: two words in one sentence are two searches, not one pattern with ".*"
+```
+
 ### A deleted memory lived on in what was made from it
 
 ```text
@@ -33,7 +60,7 @@ Rule: something new made from messages or memories is added to storage/forgettin
 ```text
 2026-12-22 | found in: review
 What broke: memory runs, upload reads and the card rebuild read, waited on a model for seconds, then wrote without looking again
-Fix: tests/test_forgetting.py; memories are saved in one transaction with a check of the chat, the card only over the card that was read
+Fix: tests/test_forgetting.py, tests/test_forgetting_meanwhile.py (match notes, digests, vectors and a first card had the same hole); memories are saved in one transaction with a check of the chat, the card only over the card that was read
 Rule: after a model call, check that what was read is still true in the same transaction as the write
 ```
 

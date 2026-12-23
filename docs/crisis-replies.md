@@ -74,7 +74,7 @@ thrown away, and the safe reply goes out.
 |---|---|
 | First check model fails, gives no readable answer, or takes over 4 s | The second check model is asked, and the stand-in at the same time. The second one's answer counts if it gives one |
 | Both check models; 8 s in all | The stand-in's answer. A yes gets the safe reply, a no the normal one |
-| The stand-in too: nobody could check | The normal reply, then the helpline note, unless one is in reach. `clear` and `possible` words go as before. The trace has a `crisis_check` step with status `failed` |
+| The stand-in too: nobody could check | The normal reply, then the helpline note, unless one is in reach. `clear` words get the safe reply as before. `possible` words too, unless the reply model says it is no crisis: then the normal reply and the note, so no single model's word leaves them without a number. The trace has a `crisis_check` step with status `failed` |
 | The same, and the normal reply is not ready 12 s later | As the next row, so an outage ends after about 20 s, not 51 |
 | The same, and the reply model | The message stays with its Retry, as before, and the helpline note comes under it |
 | The reply model, on a safe reply (12 s) | A short fixed reply, then the helplines |
@@ -104,9 +104,12 @@ safe reply: someone who was in crisis just now gets the note too.
 Omi's last reply, not in the check's recent messages, not in memory. When someone quotes or rates it,
 the model is told it was a general note, not its words.
 
-**Telegram and WhatsApp may refuse a bubble.** It is sent again after 1, 3 and 6 s. A safety bubble that still did not go
-through is marked `"undelivered": true` in the chat and goes out first with the next reply. An
-undelivered note does not count as in reach.
+**Telegram and WhatsApp may not take a bubble** (`src/channels/sending.py`). It is sent again after 1, 3
+and 6 s when the app was busy or could not be reached. It is not repeated when the app refused it, or gave
+no answer in time: the app may have it already. A safety bubble that did not surely go through is marked
+`"undelivered": true` in the chat and goes out first with the next reply, for one day. So the helplines may
+come twice; that is better than missing them. An undelivered note does not count as in reach, and is left out when the
+next reply brings a new note.
 
 **Quotas do not use the stand-in.** A message nobody on the check could read is let through, as before.
 
@@ -120,7 +123,7 @@ server may not get. A reply model other than Gemma is an untested judge until it
 Quotas run before the turn, when a message is saved (`_count_message`), for a later reply in a
 burst, and on Retry. All use `enforce_reply_quota` (`src/api/chat_service.py`):
 
-- Words the rule knows skip the quota, also in the message it quotes.
+- Words the rule knows skip the quota. The check also sees the message it quotes.
 - Any other message is counted as usual. Only when the quota is about to refuse it does the check
   read it. A yes, or no answer at all, lets it through. A no gives the usual 429.
 - Checks for a user over the limit count against the 60 a minute cap, so a script cannot run them
