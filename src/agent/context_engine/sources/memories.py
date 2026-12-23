@@ -115,7 +115,8 @@ def memory_time_note(memory: dict[str, Any], zone: Any, now: datetime | None = N
     """Give the model event, mention and expiry dates in the user's timezone, each with its
     distance from today computed in code ("in 2 days"), so it never has to re-anchor
     relative words like "next Friday" itself."""
-    today = (now or utc_now()).astimezone(zone).date()
+    current = now or utc_now()
+    today = current.astimezone(zone).date()
 
     def dated(moment: datetime) -> str:
         local = moment.astimezone(zone)
@@ -144,8 +145,9 @@ def memory_time_note(memory: dict[str, Any], zone: Any, now: datetime | None = N
         when = f", next {date_label(coming)} ({relative_day(coming, today)})" if coming else ""
         notes.append(f"{every}{when}")
     elif event := parse_time(memory.get("occurred_at")):
-        upcoming = event.astimezone(zone).date() > today
-        notes.append(f"{'happens' if upcoming else 'happened'} {dated(event)}")
+        notes.append(_event_note(event, current, zone, dated(event)))
+    if (starts := parse_time(memory.get("valid_from"))) and starts > current:
+        notes.append(f"not yet: starts {dated(starts)}")
     if valid_until := parse_time(memory.get("valid_until")):
         notes.append(f"valid until {dated(valid_until)}")
     state = focus_state(memory, now or utc_now())
@@ -154,6 +156,16 @@ def memory_time_note(memory: dict[str, Any], zone: Any, now: datetime | None = N
     elif state == "fading":
         notes.append("a focus they have not mentioned for weeks: it may be over, so do not assume it is still going or ask about it")
     return f" ({'; '.join(notes)})" if notes else ""
+
+
+def _event_note(event: datetime, now: datetime, zone: Any, day: str) -> str:
+    local, today = event.astimezone(zone), now.astimezone(zone).date()
+    if local.date() != today:
+        return f"{'happens' if local.date() > today else 'happened'} {day}"
+    if (local.hour, local.minute) == (12, 0):
+        # Noon is what an event without a time of day is saved with.
+        return f"is on {day}, no time known"
+    return f"{'happens' if event > now else 'happened'} {day} at {local:%H:%M}"
 
 
 __all__ = ["AGENT_MEMORIES_V3_SOURCE_TYPE", "how_to_talk_sources", "memory_facts_sources", "memory_sentence", "memory_sources", "memory_time_note"]
