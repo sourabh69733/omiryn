@@ -13,11 +13,12 @@ type Call = { url: string; init: RequestInit };
 type Answer = () => Promise<{ ok: boolean; json: () => Promise<unknown> }>;
 
 /** landing.js run as the page runs it, with a stub page, a stub fetch and no network. */
-function openPage(address: string, { answer, dnt = false, dataset = {} }: { answer?: Answer; dnt?: boolean; dataset?: object } = {}) {
+function openPage(address: string, { answer, dnt = false, storageOff = false, dataset = {} }: { answer?: Answer; dnt?: boolean; storageOff?: boolean; dataset?: object } = {}) {
   const calls: Call[] = [];
   const beacons: string[] = [];
   const status = { textContent: "" };
   let reset = 0;
+  let sessions = 0;
   let submit: (event: { preventDefault(): void }) => Promise<void> = async () => assert.fail("the form has no handler");
   const form = {
     id: "contact-lead-form",
@@ -28,6 +29,9 @@ function openPage(address: string, { answer, dnt = false, dataset = {} }: { answ
   };
   const location = new URL(address);
   const storage = new Map<string, string>();
+  const refuse = () => { if (storageOff) throw new Error("SecurityError"); };
+  const links = [{ href: new URL("/about", address).toString() }];
+  const toggle = { setAttribute() {}, addEventListener: (_name: string, handler: () => void) => void (toggle.click = handler), click: () => {} };
   const window = { location, matchMedia: () => ({ matches: false }) };
   vm.runInNewContext(script, {
     window,
@@ -35,12 +39,12 @@ function openPage(address: string, { answer, dnt = false, dataset = {} }: { answ
       documentElement: { dataset: { apiOrigin: API, supportEmail: "help@example.test", ...dataset } },
       title: "Contact",
       referrer: "",
-      querySelector: () => null,
-      querySelectorAll: (selector: string) => (selector.startsWith("form") ? [form] : []),
+      querySelector: (selector: string) => (selector === "#theme-toggle" ? toggle : selector === "#theme-icon" ? {} : null),
+      querySelectorAll: (selector: string) => (selector.startsWith("form") ? [form] : selector.startsWith("a[href^=") ? links : []),
     },
     navigator: { doNotTrack: dnt ? "1" : null, sendBeacon: (url: string) => beacons.push(url) > 0 },
-    localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) },
-    crypto: { randomUUID: () => "session-1" },
+    localStorage: { getItem: (key: string) => { refuse(); return storage.get(key) ?? null; }, setItem: (key: string, value: string) => { refuse(); storage.set(key, value); } },
+    crypto: { randomUUID: () => `session-${(sessions += 1)}` },
     fetch: async (url: string, init: RequestInit) => {
       calls.push({ url: String(url), init });
       return url.includes("leads") && answer ? answer() : { ok: true, json: async () => ({}) };
@@ -52,7 +56,7 @@ function openPage(address: string, { answer, dnt = false, dataset = {} }: { answ
     IntersectionObserver: class { observe() {} },
     Blob, URL, URLSearchParams,
   });
-  return { calls, beacons, status, resets: () => reset, send: () => submit({ preventDefault() {} }) };
+  return { calls, beacons, status, links, toggle, resets: () => reset, send: () => submit({ preventDefault() {} }) };
 }
 
 test("every landing page names the API's https address and loads the same script version", () => {
@@ -122,4 +126,31 @@ test("a form that cannot be sent keeps the text and gives the email address", as
     assert.match(page.status.textContent, expected);
     assert.equal(page.resets(), 0);
   }
+});
+
+test("a browser that refuses storage still sends the form, in one session", async () => {
+  const page = openPage("https://omiryn.com/contact", { storageOff: true });
+  page.toggle.click();
+  await page.send();
+  const sent = page.calls.map(({ init }) => JSON.parse(String(init.body)).session_id);
+  assert.ok(page.calls.some((call) => call.url.endsWith("/leads")));
+  assert.deepEqual(new Set(sent), new Set(["session-1"]));
+});
+
+test("a form the script did not reach never puts what was written in the address", () => {
+  for (const page of pages) {
+    for (const [form] of readFileSync(path.join(landing, page), "utf8").matchAll(/<form[^>]*>/g)) assert.match(form, /method="post"/);
+  }
+});
+
+test("the ?ref= tag goes along to the next page, and only a valid one is sent", () => {
+  const sent = (page: ReturnType<typeof openPage>) => JSON.parse(String(page.calls[0].init.body)).metadata;
+  const tagged = openPage("https://omiryn.com/?ref=reddit&email=me@example.com");
+  assert.equal(tagged.links[0].href, "https://omiryn.com/about?ref=reddit");
+  assert.equal(sent(tagged).ref, "reddit");
+  assert.doesNotMatch(JSON.stringify(sent(tagged)), /me@example/);
+
+  const refused = openPage("https://omiryn.com/?ref=me@example.com");
+  assert.equal(refused.links[0].href, "https://omiryn.com/about");
+  assert.doesNotMatch(String(refused.calls[0].init.body), /me@example/);
 });
