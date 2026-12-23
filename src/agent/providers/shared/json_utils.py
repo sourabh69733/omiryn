@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .errors import AgentProviderError
+from .errors import NoReadableAnswerError
 
 
 def _parse_json_object(content: str) -> dict[str, Any]:
@@ -17,5 +17,5 @@ def _parse_json_object(content: str) -> dict[str, Any]:
     start = cleaned.find("{")
     end = cleaned.rfind("}")
     if start == -1 or end == -1:
-        raise AgentProviderError("Model did not return a JSON object.")
+        raise NoReadableAnswerError("Model did not return a JSON object.")
     return json.loads(cleaned[start : end + 1])

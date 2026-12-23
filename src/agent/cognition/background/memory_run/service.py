@@ -54,6 +54,7 @@ from agent.memory_engine.processing.service import (
 )
 from agent.observability.usage import BACKGROUND_COGNITION, MEMORY_SHADOW_EXTRACT
 from agent.providers import analyze_background_cognition
+from agent.providers.shared.errors import NoReadableAnswerError
 from agent.shared.waiting import settled_messages
 from storage import (
     CardSnapshot,
@@ -326,7 +327,11 @@ async def _run_claimed_background_cognition(
             # Omi's own words never become facts about the user. A check that cannot be reached is
             # an outage, like the call above, not a batch that keeps failing on its content.
             model_answered = False
-            cognition = replace(cognition, memory=await without_companion_echoes(cognition.memory, batch))
+            try:
+                cognition = replace(cognition, memory=await without_companion_echoes(cognition.memory, batch))
+            except NoReadableAnswerError:
+                model_answered = True
+                raise
             model_answered = True
         analysis = cognition.memory
         if memory_version == 3 and not analysis.valid:

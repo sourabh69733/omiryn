@@ -73,7 +73,7 @@ from agent.observability.usage import (
 
 from agent.providers.companion.service import reply_fallback_target
 from agent.providers.shared.config import _provider_name
-from agent.providers.shared.errors import AgentProviderError
+from agent.providers.shared.errors import AgentProviderError, NoReadableAnswerError
 from agent.providers.shared.json_utils import _parse_json_object
 from agent.providers.shared.messages import _conversation_and_context_text, _messages_for_profile_extraction, _user_message_count
 from agent.providers.shared.mock import _mock_deep_profile_facts, _mock_llm_data_point_reviews, _mock_llm_data_points, _mock_profile
@@ -467,18 +467,26 @@ async def _memory_check(
     system_prompt: str, request_kind: str, field: str, text: str, conversation_id: str, timeout_seconds: float | None
 ) -> dict[str, Any]:
     """The first check model that gives a readable answer. {} when all answered and none could be
-    read; raises when there is no answer and one could not be reached, since it may know later."""
+    read. Raises when one could not be reached, since it may know later: NoReadableAnswerError when
+    another did answer, so that the caller does not wait for ever for the one that is down."""
     models = request_check_models(_provider_name())
     failed: Exception | None = None
+    unreadable = False
     for name in models:
         try:
             raw = await _upload_call(system_prompt, request_kind, text, conversation_id, name, timeout_seconds)
+        except (json.JSONDecodeError, NoReadableAnswerError):
+            raw = None
         except Exception as error:
             logger.warning("agent.memory_check.model_failed kind=%s model=%s error=%s", request_kind, name, type(error).__name__)
             failed = error
             continue
         if isinstance(raw, dict) and field in raw:
             return raw
+        unreadable = True
+        logger.warning("agent.memory_check.unreadable kind=%s model=%s", request_kind, name)
+    if failed is not None and unreadable:
+        raise NoReadableAnswerError("No check model gave an answer that could be read.") from failed
     if failed is not None:
         raise failed
     return {}
