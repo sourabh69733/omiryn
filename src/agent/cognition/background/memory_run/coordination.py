@@ -65,8 +65,8 @@ def interpret_background_cognition(
         errors.append("propose requires a memory or thread operation")
 
     memory_payload = {
-        "decision": "propose" if has_memory_change else "no_change",
-        "operations": operations if isinstance(operations, list) else operations,
+        "decision": "propose" if has_memory_change else "no_change" if isinstance(operations, list) else decision,
+        "operations": operations,
         "handoff": raw.get("handoff"),
     }
     memory = (
