@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Iterable
 
 from sqlalchemy import func, select
 
+from .conversations import places_still_there
 from .database import ENGINE
 from .schema import agent_match_notes
 from .utils import _protect_text, _require_user_id, _unprotect_text
@@ -19,6 +20,10 @@ def get_match_notes(user_id: str) -> dict[str, Any] | None:
     owner_id = _require_user_id(user_id, "agent match notes")
     with ENGINE.begin() as connection:
         value = connection.execute(select(agent_match_notes.c.notes).where(agent_match_notes.c.user_id == owner_id)).scalar_one_or_none()
+    return _notes_from(owner_id, value)
+
+
+def _notes_from(owner_id: str, value: str | None) -> dict[str, Any] | None:
     if not value:
         return None
     stored = json.loads(_unprotect_text(owner_id, value))
@@ -27,16 +32,39 @@ def get_match_notes(user_id: str) -> dict[str, Any] | None:
 
 def set_match_notes(user_id: str, stored: dict[str, Any]) -> dict[str, Any]:
     owner_id = _require_user_id(user_id, "agent match notes")
+    with ENGINE.begin() as connection:
+        _write(connection, owner_id, stored)
+    return stored
+
+
+def save_match_notes_read(
+    user_id: str, stored: dict[str, Any], *, over: dict[str, Any] | None, read: Iterable[tuple[str, int]]
+) -> bool:
+    """Save notes a model wrote from the notes `over` and the messages `read` (chat, place). False,
+    and nothing saved, when a message was deleted or forgotten meanwhile or the notes changed: the
+    new text may repeat what is gone."""
+    owner_id = _require_user_id(user_id, "agent match notes")
+    with ENGINE.begin() as connection:
+        if not places_still_there(connection, owner_id, read):
+            return False
+        value = connection.execute(
+            select(agent_match_notes.c.notes).where(agent_match_notes.c.user_id == owner_id).with_for_update()
+        ).scalar_one_or_none()
+        if _notes_from(owner_id, value) != over:
+            return False
+        _write(connection, owner_id, stored)
+    return True
+
+
+def _write(connection, owner_id: str, stored: dict[str, Any]) -> None:
     values = {
         "notes": _protect_text(owner_id, json.dumps(stored, ensure_ascii=False)),
         "note_count": len(stored.get("notes") or []),
         "built_at": func.now(),
     }
-    with ENGINE.begin() as connection:
-        updated = connection.execute(agent_match_notes.update().where(agent_match_notes.c.user_id == owner_id).values(**values))
-        if not updated.rowcount:
-            connection.execute(agent_match_notes.insert().values(user_id=owner_id, **values))
-    return stored
+    updated = connection.execute(agent_match_notes.update().where(agent_match_notes.c.user_id == owner_id).values(**values))
+    if not updated.rowcount:
+        connection.execute(agent_match_notes.insert().values(user_id=owner_id, **values))
 
 
 def drop_match_note_proof_from_conversation(user_id: str, conversation_id: str, message_indexes: set[int] | None = None) -> int:
@@ -86,4 +114,4 @@ def match_notes_built_at(user_id: str) -> datetime | None:
     return value
 
 
-__all__ = ["drop_match_note_proof_from_conversation", "forget_upload_in_match_notes", "get_match_notes", "match_notes_built_at", "set_match_notes"]
+__all__ = ["drop_match_note_proof_from_conversation", "forget_upload_in_match_notes", "get_match_notes", "match_notes_built_at", "save_match_notes_read", "set_match_notes"]

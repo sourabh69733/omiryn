@@ -109,7 +109,7 @@ class RebuildTest(unittest.IsolatedAsyncioTestCase):
         writer = AsyncMock(return_value={"notes": [{"kind": "loves", "text": "Plays FIFA at night.", "from": [2]}]})
         with (
             patch("storage.get_match_notes", lambda user_id: store.get(user_id)),
-            patch("storage.set_match_notes", lambda user_id, stored: store.__setitem__(user_id, stored)),
+            patch("storage.match_notes.save_match_notes_read", lambda user_id, stored, **_: store.update({user_id: stored}) or True),
             patch("storage.list_conversations", lambda user_id: CHATS),
             patch("storage.get_user_profile", lambda user_id: {"display_name": "Aarav Shah"}),
             patch("agent.providers.write_match_notes", writer),
