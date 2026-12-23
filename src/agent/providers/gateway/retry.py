@@ -75,6 +75,18 @@ def answer_body(response: httpx.Response, provider: str, holds: str) -> dict[str
     return body
 
 
+def first_choice(body: dict[str, Any], provider: str) -> dict[str, Any]:
+    """The model's answer in a chat response. A provider that broke off while the model wrote says
+    so in the choice; what was written until then is not an answer."""
+    choices = body["choices"]
+    choice = choices[0] if isinstance(choices, list) else None
+    if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
+        raise ProviderResponseError(f"{provider} sent a choice without a message.")
+    if choice.get("error") or str(choice.get("finish_reason") or "").casefold() == "error":
+        raise ProviderResponseError(f"{provider} broke off the answer.")
+    return choice
+
+
 def _backoff(attempt: int) -> float:
     return _BACKOFF_SECONDS[min(attempt, len(_BACKOFF_SECONDS) - 1)]
 
@@ -88,4 +100,4 @@ def _retry_after(response: httpx.Response) -> float | None:
     return seconds if 0 < seconds <= _MAX_RETRY_AFTER_SECONDS else None
 
 
-__all__ = ["RETRYABLE_STATUS_CODES", "answer_body", "post_with_retry", "provider_retries"]
+__all__ = ["RETRYABLE_STATUS_CODES", "answer_body", "first_choice", "post_with_retry", "provider_retries"]
