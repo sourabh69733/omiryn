@@ -268,7 +268,7 @@ def admin_dashboard(days: int = 14) -> dict[str, Any]:
                 .where(memories.status == "active")
                 .scalar_subquery()
                 .label("users_with_memories"),
-                select(func.count()).select_from(memory_batch_failures).scalar_subquery().label("batch_failures"),
+                select(func.count()).where(memory_batch_failures.c.attempts > 0).scalar_subquery().label("batch_failures"),
                 select(func.count()).where(jobs.status == "pending").scalar_subquery().label("jobs_pending"),
                 select(func.count()).where(jobs.status == "running").scalar_subquery().label("jobs_running"),
                 select(func.count()).where(jobs.status == "failed").scalar_subquery().label("jobs_failed"),
@@ -731,7 +731,9 @@ def _person_counts(connection: Any, user_id: str) -> dict[str, int]:
                 agent_open_questions, agent_open_questions.c.user_id == user_id, agent_open_questions.c.status == "open"
             ).label("open_questions"),
             count(whatsapp_imports, whatsapp_imports.c.user_id == user_id).label("uploads"),
-            count(memory_batch_failures, memory_batch_failures.c.user_id == user_id).label("batch_failures"),
+            count(memory_batch_failures, memory_batch_failures.c.user_id == user_id, memory_batch_failures.c.attempts > 0).label(
+                "batch_failures"
+            ),
             count(profile_facts, profile_facts.c.user_id == user_id).label("profile_facts"),
         )
     ).mappings().one()
@@ -939,6 +941,7 @@ def admin_system() -> dict[str, Any]:
                 memory_batch_failures.c.last_error,
                 memory_batch_failures.c.updated_at,
             )
+            .where(memory_batch_failures.c.attempts > 0)
             .order_by(memory_batch_failures.c.updated_at.desc())
             .limit(20)
         ).all()

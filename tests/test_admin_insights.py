@@ -75,6 +75,8 @@ def _seed() -> None:
                 batch_key="b1", conversation_id="anna-chat", user_id=ANNA, attempts=2, last_error="bad json", updated_at=now
             )
         )
+        # A wait for a check that was out of reach is no failure.
+        connection.execute(memory_batch_failures.insert().values(batch_key="outage:1", conversation_id="anna-chat", user_id=ANNA, attempts=0, updated_at=now))
     _reply(ANNA, cost=0.002)
     _reply(ANNA, success=False)
     _reply(ANNA, days_ago=10)
@@ -169,7 +171,7 @@ class AdminInsightsTest(unittest.TestCase):
         data = self.get("/api/admin/system")
         self.assertEqual(data["jobs"]["by_kind"][0]["failed"], 1)
         self.assertEqual(data["jobs"]["problems"][0]["last_error"], "model refused")
-        self.assertEqual(data["memory"]["batch_failures"][0]["last_error"], "bad json")
+        self.assertEqual([failure["last_error"] for failure in data["memory"]["batch_failures"]], ["bad json"])
         self.assertIn("prompt_version", data["config"])
 
 
