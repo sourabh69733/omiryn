@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from security.encryption import decrypt_json, maybe_encrypt_json
@@ -393,6 +393,34 @@ def record_memory_batch_failure(
                 .values(**values)
             )
     return attempts
+
+
+def memory_batch_waiting_since(batch_key: str, conversation_id: str, user_id: str) -> datetime | None:
+    """Since when this chat has been stuck: the first failure or wait after its last progress, or now.
+    By chat, because a batch gets a new key with every message that joins it. Counts no try. None
+    when the chat is gone."""
+    failures, states = memory_batch_failures.c, memory_processing_states.c
+    progress = select(states.updated_at).where(states.conversation_id == conversation_id, states.user_id == user_id).scalar_subquery()
+    with ENGINE.begin() as connection:
+        try:
+            lock_own_chat(connection, conversation_id, user_id)
+        except ValueError:
+            return None
+        since = connection.execute(
+            select(func.min(failures.updated_at)).where(
+                failures.conversation_id == conversation_id,
+                failures.user_id == user_id,
+                or_(progress.is_(None), failures.updated_at > progress),
+            )
+        ).scalar()
+        if since is None:
+            since = datetime.now(UTC)
+            connection.execute(
+                memory_batch_failures.insert().values(
+                    batch_key=batch_key, conversation_id=conversation_id, user_id=user_id, attempts=0, updated_at=since
+                )
+            )
+    return since if since.tzinfo else since.replace(tzinfo=UTC)
 
 
 def memory_batch_attempts(batch_key: str, user_id: str) -> int:

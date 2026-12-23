@@ -22,6 +22,8 @@ from agent.shared.memory_models import (
 from security.encryption import decrypt_json, maybe_encrypt_json
 
 from .conversations import lock_messages
+from agent.shared.forgotten import gone_places
+
 from .chat_lock import lock_own_chat
 from .database import ENGINE
 from .schema import (
@@ -39,8 +41,10 @@ from .utils import _isoformat_utc, _protect_text, _require_user_id, _unprotect_t
 logger = logging.getLogger(__name__)
 
 def create_agent_memory(payload: dict[str, Any]) -> dict[str, Any]:
-    """Create one validated memory; storage owns its ID and audit timestamps."""
+    """Create one validated memory; storage owns its ID and audit timestamps. ChatChangedError when
+    a message it is proved by was deleted or forgotten meanwhile."""
     with ENGINE.begin() as connection:
+        _require_proof_still_there(connection, payload)
         return _create_agent_memory(connection, payload)
 
 
@@ -171,13 +175,14 @@ def update_agent_memory_allowed_uses(
         before = connection.execute(select(agent_memories.c.allowed_uses_json).where(*owned)).first()
         if before is None:
             return None
-        connection.execute(
-            agent_memories.update().where(*owned).values(allowed_uses_json=normalized, updated_at=func.now())
-        )
         in_replies = MemoryUse.REPLY_CONTEXT.value
         if (in_replies in (before[0] or [])) != (in_replies in normalized):
             # Every reply reads the card, so it is made again from the memories replies may use.
+            # Before the memory, the order every forget takes them in.
             clear_user_card(connection, owner_id)
+        connection.execute(
+            agent_memories.update().where(*owned).values(allowed_uses_json=normalized, updated_at=func.now())
+        )
         row = (
             connection.execute(
                 select(agent_memories).where(
@@ -757,6 +762,17 @@ def _require_owned_evidence_conversations(connection, record: MemoryRecord) -> N
     ).all()
     if {row[0] for row in rows} != conversation_ids:
         raise ValueError("memory evidence conversation was not found for this user")
+
+
+def _require_proof_still_there(connection, payload: dict[str, Any]) -> None:
+    """Locks the chats of the evidence, always in the same order, before anything else is touched."""
+    proof: dict[str, set[int]] = {}
+    for item in payload.get("evidence") or ():
+        proof.setdefault(str(item["conversation_id"]), set()).add(int(item["message_index"]))
+    for conversation_id in sorted(proof):
+        messages = lock_messages(connection, str(payload["user_id"]), conversation_id)
+        if messages is not None and proof[conversation_id] & gone_places(messages):
+            raise ChatChangedError("the message this memory is from is gone")
 
 
 def _require_owned_memory(connection, memory_id: str, user_id: str) -> None:

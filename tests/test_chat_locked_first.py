@@ -8,17 +8,17 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from sqlalchemy import event, func, select
-from sqlalchemy.sql import Select
+from sqlalchemy.sql import Insert, Select, Update
 
 from agent.cognition.background.memory_run import service as run_service
 from agent.cognition.background.memory_run.service import run_background_cognition
-from storage import get_conversation, reset_db, schema
+from storage import delete_conversation_messages, get_conversation, list_agent_memories, reset_db, schema
 from storage.chat_lock import lock_own_chat
 from storage.conversation_threads import _save_conversation_state
 from storage.conversations import delete_conversation
 from storage.database import ENGINE
-from storage.memories import apply_agent_memory_operation_batch
-from storage.memory_processing import claim_memory_processing_batch, record_memory_batch_failure, save_memory_processing_state
+from storage.memories import ChatChangedError, apply_agent_memory_operation_batch, create_agent_memory, update_agent_memory_allowed_uses
+from storage.memory_processing import claim_memory_processing_batch, memory_batch_waiting_since, record_memory_batch_failure, save_memory_processing_state
 from storage.profile_facts import save_data_point_extraction_debug
 from storage.thread_applications import apply_thread_operation_once
 from storage.user_deletion import clear_omi_data, delete_user_private_data
@@ -42,6 +42,13 @@ WRITERS = {
     "chat state": lambda: _save_conversation_state(
         {"conversation_id": CHAT, "user_id": USER, "state_through_message_index": 0, "user_need": "unknown"}, expected_version=0
     ),
+    "one memory": lambda: create_agent_memory(
+        {
+            "user_id": USER, "kind": "semantic", "purposes": ["profile"], "key": "dog", "value": "Has a dog", "statement": "Has a dog", "confidence": 0.9,
+            "evidence": [{"conversation_id": CHAT, "message_index": 0, "exact_quote": "I adopted a dog", "observed_at": "2026-12-20T10:00:00+00:00"}],
+        }
+    ),
+    "waiting": lambda: memory_batch_waiting_since("b", CHAT, USER),
     "memories": lambda: apply_agent_memory_operation_batch({"user_id": USER, "conversation_id": CHAT, "batch_key": "b", "operations": []}),
 }
 CLEARS = {
@@ -96,12 +103,33 @@ class ChatLockedFirstTest(unittest.IsolatedAsyncioTestCase):
                     reset_db()
                     _chat([{"role": "user", "content": "I adopted a dog"}])
                     clear()
-                    if name in {"debug row", "failure"}:
+                    if name in {"debug row", "failure", "waiting"}:
                         self.assertFalse(write())
                     else:
                         with self.assertRaises(ValueError):
                             write()
                     self.assertEqual(_left(), {})
+
+    def test_a_memory_from_a_message_deleted_meanwhile_is_not_saved(self) -> None:
+        delete_conversation_messages(USER, CHAT, [0])
+        with self.assertRaises(ChatChangedError):
+            WRITERS["one memory"]()
+        self.assertEqual(list_agent_memories(USER), [])
+
+    def test_switching_a_memory_off_takes_the_card_first_like_every_forget(self) -> None:
+        memory = WRITERS["one memory"]()["id"]
+        written: list[str] = []
+
+        def note(connection, statement, *_: object) -> None:
+            if isinstance(statement, (Update, Insert)):
+                written.append(statement.table.name)
+
+        event.listen(ENGINE, "before_execute", note)
+        try:
+            update_agent_memory_allowed_uses(memory, USER, ["matching"])
+        finally:
+            event.remove(ENGINE, "before_execute", note)
+        self.assertEqual((written[0], written[-1]), ("agent_user_cards", "agent_memories"))
 
     def test_only_the_owner_can_lock_a_chat(self) -> None:
         with ENGINE.begin() as connection:
