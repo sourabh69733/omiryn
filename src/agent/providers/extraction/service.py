@@ -7,7 +7,7 @@ import json
 import os
 import re
 import logging
-from typing import Any
+from typing import Any, Callable
 
 from agent.memory_engine.data_points.extraction.prompts import (
     DATA_POINT_EXTRACTION_SYSTEM_PROMPT,
@@ -73,7 +73,7 @@ from agent.observability.usage import (
 
 from agent.providers.companion.service import reply_fallback_target
 from agent.providers.shared.config import _provider_name
-from agent.providers.shared.errors import AgentProviderError, NoReadableAnswerError
+from agent.providers.shared.errors import AgentProviderError, AgentProviderTruncationError, NoReadableAnswerError
 from agent.providers.shared.json_utils import _parse_json_object
 from agent.providers.shared.messages import _conversation_and_context_text, _messages_for_profile_extraction, _user_message_count
 from agent.providers.shared.mock import _mock_deep_profile_facts, _mock_llm_data_point_reviews, _mock_llm_data_points, _mock_profile
@@ -450,9 +450,15 @@ async def check_reply_requests(
 
 async def check_memory_source(text: str, *, conversation_id: str, timeout_seconds: float | None = 30) -> dict[str, Any]:
     """Which new memories are the user's and not Omi's own words; {"from_user": [ids]}."""
+    asked = {str(fact.get("id")) for fact in json.loads(text).get("facts") or []}
+
+    def readable(answer: dict[str, Any]) -> bool:
+        ids = answer.get("from_user")
+        # A list that names only things nobody asked about is not a "no" to what was asked.
+        return isinstance(ids, list) and (not ids or not asked or any(str(item) in asked for item in ids))
     from agent.memory_engine.memories.echo import MEMORY_SOURCE_SYSTEM_PROMPT
 
-    return await _memory_check(MEMORY_SOURCE_SYSTEM_PROMPT, MEMORY_SOURCE_CHECK, "from_user", text, conversation_id, timeout_seconds)
+    return await _memory_check(MEMORY_SOURCE_SYSTEM_PROMPT, MEMORY_SOURCE_CHECK, readable, text, conversation_id, timeout_seconds)
 
 
 async def compare_memories(text: str, *, conversation_id: str, timeout_seconds: float | None = 30) -> dict[str, Any]:
@@ -460,36 +466,40 @@ async def compare_memories(text: str, *, conversation_id: str, timeout_seconds: 
     "replaces" | "both"}}."""
     from agent.memory_engine.memories.same_key import SAME_KEY_SYSTEM_PROMPT
 
-    return await _memory_check(SAME_KEY_SYSTEM_PROMPT, MEMORY_SAME_KEY, "pairs", text, conversation_id, timeout_seconds)
+    def readable(answer: dict[str, Any]) -> bool:
+        return isinstance(answer.get("pairs"), dict)
+
+    return await _memory_check(SAME_KEY_SYSTEM_PROMPT, MEMORY_SAME_KEY, readable, text, conversation_id, timeout_seconds)
 
 
 async def _memory_check(
-    system_prompt: str, request_kind: str, field: str, text: str, conversation_id: str, timeout_seconds: float | None
+    system_prompt: str,
+    request_kind: str,
+    readable: Callable[[dict[str, Any]], bool],
+    text: str,
+    conversation_id: str,
+    timeout_seconds: float | None,
 ) -> dict[str, Any]:
-    """The first check model that gives a readable answer. {} when all answered and none could be
-    read. Raises when one could not be reached, since it may know later: NoReadableAnswerError when
-    another did answer, so that the caller does not wait for ever for the one that is down."""
+    """The first check model's answer that can be read. Without one it raises, so that no caller
+    takes the missing answer for a "no": the outage when a model could not be asked, since it may
+    know later, and NoReadableAnswerError only when every model did answer."""
     models = request_check_models(_provider_name())
     failed: Exception | None = None
-    unreadable = False
     for name in models:
         try:
             raw = await _upload_call(system_prompt, request_kind, text, conversation_id, name, timeout_seconds)
-        except (json.JSONDecodeError, NoReadableAnswerError):
+        except (NoReadableAnswerError, AgentProviderTruncationError):
             raw = None
         except Exception as error:
             logger.warning("agent.memory_check.model_failed kind=%s model=%s error=%s", request_kind, name, type(error).__name__)
             failed = error
             continue
-        if isinstance(raw, dict) and field in raw:
+        if isinstance(raw, dict) and readable(raw):
             return raw
-        unreadable = True
         logger.warning("agent.memory_check.unreadable kind=%s model=%s", request_kind, name)
-    if failed is not None and unreadable:
-        raise NoReadableAnswerError("No check model gave an answer that could be read.") from failed
     if failed is not None:
         raise failed
-    return {}
+    raise NoReadableAnswerError("No check model gave an answer that could be read.")
 
 
 def fact_check_models(provider: str) -> list[str | None]:
@@ -1221,7 +1231,7 @@ async def extract_profile(
 
     try:
         raw_profile = _parse_json_object(content)
-    except (json.JSONDecodeError, AgentProviderError):
+    except AgentProviderError:
         repair_messages = extraction_messages + [{"role": "assistant", "content": content}]
         content = await provider_chat(
             provider=provider,

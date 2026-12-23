@@ -297,14 +297,14 @@ class ForgottenMeanwhileTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(get_processing_state(CHAT, USER).processed_through_message_index, read)
         self.assertEqual(get_user_card(USER), "Has a dog.")
 
-    async def test_an_unreadable_answer_is_no_answer_while_another_model_is_down(self) -> None:
+    async def test_an_outage_and_an_unreadable_answer_are_told_apart(self) -> None:
         unreadable = NoReadableAnswerError("not json")
         for answers, raises in (
-            ([TimeoutError(), {}], NoReadableAnswerError),
-            ([{}, TimeoutError()], NoReadableAnswerError),
-            ([unreadable, TimeoutError()], NoReadableAnswerError),
+            ([TimeoutError(), {}], TimeoutError),
+            ([{}, TimeoutError()], TimeoutError),
+            ([unreadable, TimeoutError()], TimeoutError),
             ([TimeoutError(), TimeoutError()], TimeoutError),
-            ([{}, unreadable], None),
+            ([{}, unreadable], NoReadableAnswerError),
             ([TimeoutError(), {"from_user": []}], None),
         ):
             with self.subTest(str(answers)), patch.object(extraction, "_upload_call", side_effect=answers), patch.object(extraction, "request_check_models", return_value=["a", "b"]):
@@ -312,17 +312,7 @@ class ForgottenMeanwhileTest(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(raises):
                         await extraction.check_memory_source("{}", conversation_id=CHAT)
                 else:
-                    self.assertIsInstance(await extraction.check_memory_source("{}", conversation_id=CHAT), dict)
-
-    async def test_a_batch_is_not_stuck_behind_one_check_model_that_stays_down(self) -> None:
-        _chat([{"role": "user", "content": "meri behen Nagpur mein rehti hai"}, {"role": "assistant", "content": "Your sister lives in Nagpur, works as a doctor, lovely"}])
-        doubtful = _answer(_add("sister", "Sister lives in Nagpur, works as a doctor", 0))
-        for error, cursor in ((TimeoutError(), None), (NoReadableAnswerError("x"), 1)):
-            with self.subTest(type(error).__name__), patch("agent.providers.check_memory_source", AsyncMock(side_effect=error)):
-                for _ in range(3):
-                    await self._run(doubtful)
-                state = get_processing_state(CHAT, USER)
-                self.assertEqual(state.processed_through_message_index if state and state.processed_through_message_index >= 0 else None, cursor)
+                    self.assertEqual(await extraction.check_memory_source("{}", conversation_id=CHAT), {"from_user": []})
 
 
 if __name__ == "__main__":

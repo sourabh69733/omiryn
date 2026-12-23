@@ -391,6 +391,19 @@ def record_memory_batch_failure(
     return attempts
 
 
+def memory_batch_attempts(batch_key: str, user_id: str) -> int:
+    """How many content failures this batch has had."""
+    with ENGINE.begin() as connection:
+        return int(
+            connection.execute(
+                select(memory_batch_failures.c.attempts).where(
+                    memory_batch_failures.c.batch_key == batch_key, memory_batch_failures.c.user_id == user_id
+                )
+            ).scalar()
+            or 0
+        )
+
+
 def _require_owned_conversation(connection, conversation_id: str, user_id: str) -> None:
     found = connection.execute(
         select(agent_conversations.c.id).where(

@@ -35,7 +35,7 @@ from agent.cognition.background.memory_run.settings import (
 from agent.config import agent_pipeline_config
 from agent.context_engine.threads import apply_validated_thread_proposal, background_thread_candidates
 from agent.memory_engine.memories.application import apply_validated_memory_analysis_v3
-from agent.memory_engine.memories.echo import without_companion_echoes
+from agent.memory_engine.memories.echo import without_companion_echoes, without_doubtful
 from agent.memory_engine.memories.same_key import settle_same_keys
 from agent.memory_engine.memories.talk_requests import without_unclear_requests
 from agent.memory_engine.memories.embeddings import embed_memory_query, index_agent_memories, refresh_user_memory_embeddings
@@ -64,6 +64,7 @@ from storage import (
     get_user_timezone,
     latest_agent_usage_event_id,
     read_user_card,
+    memory_batch_attempts,
     record_memory_batch_failure,
     sweep_forgotten,
 )
@@ -331,7 +332,10 @@ async def _run_claimed_background_cognition(
                 cognition = replace(cognition, memory=await without_companion_echoes(cognition.memory, batch))
             except NoReadableAnswerError:
                 model_answered = True
-                raise
+                if memory_batch_attempts(batch.batch_key, batch.user_id) + 1 < MAX_BATCH_CONTENT_FAILURES:
+                    raise
+                # The last try: only what is in doubt goes, not the whole batch.
+                cognition = replace(cognition, memory=without_doubtful(cognition.memory, batch))
             model_answered = True
         analysis = cognition.memory
         if memory_version == 3 and not analysis.valid:

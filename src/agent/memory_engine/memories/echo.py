@@ -67,11 +67,30 @@ def without_upload_only_keys(analysis: MemoryAnalysisV3) -> MemoryAnalysisV3:
 
 async def without_companion_echoes(analysis: MemoryAnalysisV3, batch: MemoryBatch) -> MemoryAnalysisV3:
     """The analysis without memories that came from Omi and not from the user. Raises when no model
-    could be asked: the batch is then read again later, so a true fact is not thrown away and an
+    gave an answer: the batch is then read again later, so a true fact is not thrown away and an
     invented one is not saved."""
+    doubtful = _doubtful(analysis, batch)
+    if not doubtful:
+        return analysis
+    from agent.providers import check_memory_source
+
+    raw = await check_memory_source(_source_check_input(batch, doubtful), conversation_id=batch.conversation_id)
+    from_user = {str(item) for item in raw["from_user"]}
+    echoes = {index for index in doubtful if _fact_id(index) not in from_user}
+    logger.info("agent.memory_source_check asked=%s dropped=%s", len(doubtful), len(echoes))
+    return _without(analysis, echoes, "comes from the companion, not the user")
+
+
+def without_doubtful(analysis: MemoryAnalysisV3, batch: MemoryBatch) -> MemoryAnalysisV3:
+    """The analysis without every memory the check would be asked about, for when its answers stay
+    unreadable: the memories nobody doubted are still saved."""
+    return _without(analysis, set(_doubtful(analysis, batch)), "no check could tell whether the user said it")
+
+
+def _doubtful(analysis: MemoryAnalysisV3, batch: MemoryBatch) -> dict[int, MemoryAddProposal]:
     by_index = {message.message_index: message for message in batch.messages}
     companion = _distinctive(" ".join(message.content for message in batch.messages if message.role == "assistant"))
-    doubtful = {
+    return {
         index: memory
         for index, memory in _new_memories(analysis)
         if may_be_echo(
@@ -80,16 +99,6 @@ async def without_companion_echoes(analysis: MemoryAnalysisV3, batch: MemoryBatc
             companion,
         )
     }
-    if not doubtful:
-        return analysis
-    from agent.providers import check_memory_source
-
-    raw = await check_memory_source(_source_check_input(batch, doubtful), conversation_id=batch.conversation_id)
-    from_user = raw.get("from_user")
-    from_user = {str(item) for item in from_user} if isinstance(from_user, list) else set()
-    echoes = {index for index in doubtful if _fact_id(index) not in from_user}
-    logger.info("agent.memory_source_check asked=%s dropped=%s", len(doubtful), len(echoes))
-    return _without(analysis, echoes, "comes from the companion, not the user")
 
 
 def may_be_echo(memory_text: str, user_text: str, companion_words: set[str]) -> bool:
@@ -169,4 +178,4 @@ def _value_text(value: Any) -> str:
     return str(value or "")
 
 
-__all__ = ["MEMORY_SOURCE_SYSTEM_PROMPT", "UPLOAD_ONLY_KEY_PREFIXES", "may_be_echo", "without_companion_echoes", "without_upload_only_keys"]
+__all__ = ["MEMORY_SOURCE_SYSTEM_PROMPT", "UPLOAD_ONLY_KEY_PREFIXES", "may_be_echo", "without_companion_echoes", "without_doubtful", "without_upload_only_keys"]
