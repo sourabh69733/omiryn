@@ -183,17 +183,9 @@ def update_agent_memory_allowed_uses(
         connection.execute(
             agent_memories.update().where(*owned).values(allowed_uses_json=normalized, updated_at=func.now())
         )
-        row = (
-            connection.execute(
-                select(agent_memories).where(
-                    agent_memories.c.id == memory_id,
-                    agent_memories.c.user_id == owner_id,
-                )
-            )
-            .mappings()
-            .one()
-        )
-        return _memory_from_row(connection, row)
+        row = connection.execute(select(agent_memories).where(*owned)).mappings().first()
+        # None when it was deleted while this waited for the card.
+        return _memory_from_row(connection, row) if row else None
 
 
 def delete_agent_memory(memory_id: str, user_id: str) -> bool:

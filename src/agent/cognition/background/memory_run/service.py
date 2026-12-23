@@ -23,7 +23,7 @@ from agent.cognition.background.memory_run.debug import handoff_dict, operation_
 from agent.cognition.background.memory_run.inputs import existing_memory_context, open_question_context, self_note_context
 from agent.cognition.background.memory_run.prompt import background_cognition_prompt
 from agent.cognition.background.memory_run.settings import (
-    CHECK_OUTAGE_LIMIT,
+    CHECK_OUTAGE_DAYS,
     MAX_BATCH_CONTENT_FAILURES,
     background_cognition_enabled,
     background_cognition_threshold,
@@ -66,8 +66,9 @@ from storage import (
     get_user_timezone,
     latest_agent_usage_event_id,
     read_user_card,
+    clear_check_outages,
     memory_batch_attempts,
-    memory_batch_waiting_since,
+    record_check_outage,
     record_memory_batch_failure,
     sweep_forgotten,
 )
@@ -402,13 +403,17 @@ async def _without_what_omi_said(memory: Any, batch: MemoryBatch) -> Any:
     """The memories that are the user's. Raises while a later run may still get an answer. When it
     stays away, only the memories in doubt go, not the whole batch."""
     try:
-        return await without_companion_echoes(memory, batch)
+        checked = await without_companion_echoes(memory, batch)
+        if without_doubtful(memory, batch).not_users:
+            # Something was asked, so this was an answer.
+            clear_check_outages(batch.conversation_id, batch.user_id)
+        return checked
     except NoReadableAnswerError:
+        clear_check_outages(batch.conversation_id, batch.user_id)
         if memory_batch_attempts(batch.batch_key, batch.user_id) + 1 < MAX_BATCH_CONTENT_FAILURES:
             raise
     except Exception:
-        since = memory_batch_waiting_since(batch.batch_key, batch.conversation_id, batch.user_id)
-        if since is None or utc_now() - since < CHECK_OUTAGE_LIMIT:
+        if record_check_outage(batch.conversation_id, batch.user_id, utc_now().date()) < CHECK_OUTAGE_DAYS:
             raise
         logger.error("agent.memory_source_check.gave_up conversation_id=%s", batch.conversation_id)
     return without_doubtful(memory, batch)

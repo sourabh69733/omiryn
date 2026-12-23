@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from security.encryption import decrypt_json, maybe_encrypt_json
@@ -25,6 +25,7 @@ from .utils import _isoformat_utc
 # again for its summary only.
 FACTS_THROUGH = "facts_through"
 USER_LEASE_PREFIX = "user:"
+_OUTAGE_KEY = "outage:"
 
 
 class MemoryProcessingStateConflictError(RuntimeError):
@@ -395,32 +396,33 @@ def record_memory_batch_failure(
     return attempts
 
 
-def memory_batch_waiting_since(batch_key: str, conversation_id: str, user_id: str) -> datetime | None:
-    """Since when this chat has been stuck: the first failure or wait after its last progress, or now.
-    By chat, because a batch gets a new key with every message that joins it. Counts no try. None
-    when the chat is gone."""
-    failures, states = memory_batch_failures.c, memory_processing_states.c
-    progress = select(states.updated_at).where(states.conversation_id == conversation_id, states.user_id == user_id).scalar_subquery()
+def record_check_outage(conversation_id: str, user_id: str, day: date) -> int:
+    """Note that this chat's memories could not be checked today; on how many days that was so since
+    a check last answered, 0 when the chat is gone. Counts no try: the rows have no attempts."""
+    waits = _check_outages(conversation_id, user_id)
     with ENGINE.begin() as connection:
         try:
             lock_own_chat(connection, conversation_id, user_id)
         except ValueError:
-            return None
-        since = connection.execute(
-            select(func.min(failures.updated_at)).where(
-                failures.conversation_id == conversation_id,
-                failures.user_id == user_id,
-                or_(progress.is_(None), failures.updated_at > progress),
-            )
-        ).scalar()
-        if since is None:
-            since = datetime.now(UTC)
+            return 0
+        key = f"{_OUTAGE_KEY}{conversation_id}:{day.isoformat()}"
+        known = set(connection.execute(select(memory_batch_failures.c.batch_key).where(*waits)).scalars())
+        if key not in known:
             connection.execute(
-                memory_batch_failures.insert().values(
-                    batch_key=batch_key, conversation_id=conversation_id, user_id=user_id, attempts=0, updated_at=since
-                )
+                memory_batch_failures.insert().values(batch_key=key, conversation_id=conversation_id, user_id=user_id, attempts=0)
             )
-    return since if since.tzinfo else since.replace(tzinfo=UTC)
+    return len(known | {key})
+
+
+def clear_check_outages(conversation_id: str, user_id: str) -> None:
+    """A check answered: the next outage is a new one."""
+    with ENGINE.begin() as connection:
+        connection.execute(memory_batch_failures.delete().where(*_check_outages(conversation_id, user_id)))
+
+
+def _check_outages(conversation_id: str, user_id: str) -> tuple[Any, ...]:
+    failures = memory_batch_failures.c
+    return failures.conversation_id == conversation_id, failures.user_id == user_id, failures.batch_key.startswith(_OUTAGE_KEY)
 
 
 def memory_batch_attempts(batch_key: str, user_id: str) -> int:

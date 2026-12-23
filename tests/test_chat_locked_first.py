@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import unittest
+from datetime import date
 from unittest.mock import AsyncMock, patch
 
 from sqlalchemy import event, func, select
@@ -18,7 +19,7 @@ from storage.conversation_threads import _save_conversation_state
 from storage.conversations import delete_conversation
 from storage.database import ENGINE
 from storage.memories import ChatChangedError, apply_agent_memory_operation_batch, create_agent_memory, update_agent_memory_allowed_uses
-from storage.memory_processing import claim_memory_processing_batch, memory_batch_waiting_since, record_memory_batch_failure, save_memory_processing_state
+from storage.memory_processing import claim_memory_processing_batch, record_check_outage, record_memory_batch_failure, save_memory_processing_state
 from storage.profile_facts import save_data_point_extraction_debug
 from storage.thread_applications import apply_thread_operation_once
 from storage.user_deletion import clear_omi_data, delete_user_private_data
@@ -48,7 +49,7 @@ WRITERS = {
             "evidence": [{"conversation_id": CHAT, "message_index": 0, "exact_quote": "I adopted a dog", "observed_at": "2026-12-20T10:00:00+00:00"}],
         }
     ),
-    "waiting": lambda: memory_batch_waiting_since("b", CHAT, USER),
+    "waiting": lambda: record_check_outage(CHAT, USER, date(2026, 12, 24)),
     "memories": lambda: apply_agent_memory_operation_batch({"user_id": USER, "conversation_id": CHAT, "batch_key": "b", "operations": []}),
 }
 CLEARS = {
@@ -130,6 +131,15 @@ class ChatLockedFirstTest(unittest.IsolatedAsyncioTestCase):
         finally:
             event.remove(ENGINE, "before_execute", note)
         self.assertEqual((written[0], written[-1]), ("agent_user_cards", "agent_memories"))
+
+    def test_switching_off_a_memory_deleted_meanwhile_finds_nothing(self) -> None:
+        memory = WRITERS["one memory"]()["id"]
+
+        def delete(connection, owner_id: str) -> None:
+            connection.execute(schema.agent_memories.delete())
+
+        with patch("storage.memories.clear_user_card", delete):
+            self.assertIsNone(update_agent_memory_allowed_uses(memory, USER, ["matching"]))
 
     def test_only_the_owner_can_lock_a_chat(self) -> None:
         with ENGINE.begin() as connection:

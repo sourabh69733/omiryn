@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import unittest
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -21,9 +21,7 @@ from agent.providers.shared.errors import AgentProviderTruncationError, NoReadab
 from agent.providers.shared.json_utils import _parse_json_object
 from agent.shared.clock import utc_now
 from storage import get_conversation, get_user_card, list_agent_memories, reset_db
-from storage.database import ENGINE
-from storage.memory_processing import memory_batch_waiting_since
-from storage.schema import memory_processing_states
+from storage.memory_processing import record_check_outage
 from tests.test_forgetting import CHAT, USER, _add, _answer, _chat
 
 RUN = "agent.cognition.background.memory_run.service.analyze_background_cognition"
@@ -57,6 +55,10 @@ UNREADABLE = {
     "ids nobody asked about": lambda: _said('{"from_user": ["sister"]}'),
     "cut off": lambda: _said('{"from_user": ["f0"', "length"),
 }
+TURN = [
+    {"role": "user", "content": "meri behen Nagpur mein rehti hai, I have a dog"},
+    {"role": "assistant", "content": "Your sister lives in Nagpur, works as a doctor, lovely"},
+]
 YES, NO = (lambda: _said('{"from_user": ["f0"]}')), (lambda: _said('{"from_user": []}'))
 
 
@@ -91,20 +93,19 @@ class CheckOutageTest(unittest.IsolatedAsyncioTestCase):
 
         return patch.object(httpx, "AsyncClient", client)
 
-    async def _read(self, first, second, **parts: object) -> dict:
+    async def _on_day(self, day: int, first, second, **parts: object) -> dict:
+        with patch.object(run_service, "utc_now", return_value=utc_now() + timedelta(days=day)):
+            return await self._read(first, second, **parts)
+
+    async def _read(self, first, second, *, said_at: int = 0, **parts: object) -> dict:
         """One run over a chat with one fact in doubt (Omi's words) and one that never was."""
-        answer = _answer(_add("sister", SISTER, 0), _add("dog", DOG, 0), **parts)
+        answer = _answer(_add("sister", SISTER, said_at), _add("dog", DOG, said_at), **parts)
         with patch(RUN, AsyncMock(return_value=answer)), self._provider(first, second):
             return await run_background_cognition(CHAT, USER, get_conversation(CHAT, USER)["messages"])
 
     def _start(self) -> None:
         reset_db()
-        _chat(
-            [
-                {"role": "user", "content": "meri behen Nagpur mein rehti hai, I have a dog"},
-                {"role": "assistant", "content": "Your sister lives in Nagpur, works as a doctor, lovely"},
-            ]
-        )
+        _chat(TURN)
 
     def _saved(self) -> list[str]:
         return sorted(memory["statement"] for memory in list_agent_memories(USER))
@@ -132,28 +133,38 @@ class CheckOutageTest(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(name):
                 self._start()
-                await self._read(first, second)
-                for days, saved in ((2, []), (4, [DOG])):
-                    with patch.object(run_service, "utc_now", return_value=utc_now() + timedelta(days=days)):
-                        result = await self._read(first, second)
-                    self.assertEqual(self._saved(), saved)
-                    self.assertNotIn("failed_attempts", result)
+                for day in range(3):
+                    result = await self._on_day(day, first, second)
+                    self.assertEqual((self._saved(), "failed_attempts" in result), ([], False))
+                await self._on_day(3, first, second)
+                self.assertEqual(self._saved(), [DOG])
                 self.assertEqual(get_processing_state(CHAT, USER).processed_through_message_index, 1)
+                # Still gone: what comes next does not wait all over again.
+                _chat([*TURN, *TURN])
+                await self._on_day(3, first, second, said_at=2)
+                self.assertEqual(get_processing_state(CHAT, USER).processed_through_message_index, 3)
 
-    def test_the_wait_is_counted_from_the_last_progress_of_the_chat(self) -> None:
+    async def test_short_outages_far_apart_are_not_one_long_one(self) -> None:
         self._start()
-        first = memory_batch_waiting_since("one", CHAT, USER)
-        # Another message joined the batch, so it has another key.
-        self.assertEqual(memory_batch_waiting_since("two", CHAT, USER), first)
-        with ENGINE.begin() as connection:
-            connection.execute(
-                memory_processing_states.insert().values(
-                    conversation_id=CHAT, user_id=USER, processed_through_message_index=0, handoff_json={}, version=1, updated_at=utc_now() + timedelta(seconds=5)
-                )
-            )
-        with patch("storage.memory_processing.datetime") as clock:
-            clock.now.return_value = first + timedelta(days=9)
-            self.assertEqual(memory_batch_waiting_since("three", CHAT, USER), first + timedelta(days=9))
+        for day in (0, 9, 20):
+            for _ in range(5):
+                await self._on_day(day, OUTAGES["503"], OUTAGES["503"])
+        self.assertEqual(self._saved(), [])
+        # A check that answers, even unreadably, ends the outage.
+        await self._on_day(21, UNREADABLE["plain text"], UNREADABLE["plain text"])
+        for day in (22, 23, 24):
+            await self._on_day(day, OUTAGES["503"], OUTAGES["503"])
+        self.assertEqual(self._saved(), [])
+        await self._read(YES, YES)
+        self.assertEqual(self._saved(), [DOG, SISTER])
+        self.assertEqual(record_check_outage(CHAT, USER, date(2027, 1, 1)), 1)
+
+    async def test_an_answer_that_only_lacks_the_list_is_an_answer(self) -> None:
+        self._start()
+        handoff = {**_answer()["handoff"]}
+        with patch(RUN, AsyncMock(return_value={"decision": "propose", "thread_operation": {"operation": "none"}, "handoff": handoff})):
+            result = await run_background_cognition(CHAT, USER, get_conversation(CHAT, USER)["messages"])
+        self.assertNotIn("failed_attempts", result)
 
     async def test_what_is_not_the_users_does_not_reach_the_card_either(self) -> None:
         for name, model, runs in (("no", NO, 1), ("unreadable", UNREADABLE["plain text"], 3)):

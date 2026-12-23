@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import os
-from datetime import timedelta
 
 from agent.config import agent_pipeline_config
 from agent.memory_engine.processing.context import DEFAULT_CONTEXT_OVERLAP
 
 # Content failures on one batch before it is skipped (provider outages never count).
 MAX_BATCH_CONTENT_FAILURES = 3
-# How long a batch waits for a check that cannot be reached. Outages end in hours; a retired model
-# or a text the provider will not take never does, and the chat would learn nothing any more.
-CHECK_OUTAGE_LIMIT = timedelta(days=3)
+# On how many different days in a row of failures a check may be out of reach before batches stop
+# waiting for it. Outages end in hours; a retired model never comes back, and the chat would learn
+# nothing any more. Days, not hours since the first: two short outages far apart are no long one.
+CHECK_OUTAGE_DAYS = 4
 
 
 def background_cognition_enabled() -> bool:
@@ -56,7 +56,7 @@ def user_lease_seconds() -> float:
 
 
 __all__ = [
-    "CHECK_OUTAGE_LIMIT",
+    "CHECK_OUTAGE_DAYS",
     "MAX_BATCH_CONTENT_FAILURES",
     "background_cognition_enabled",
     "background_cognition_threshold",
