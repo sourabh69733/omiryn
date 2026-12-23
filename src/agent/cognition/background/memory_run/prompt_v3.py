@@ -19,6 +19,8 @@ USER_CARD_RULES = """- user_card is a short note about who the user is, read by 
   something ended or changed, rewrite the whole line, label included, as it is now
   ("Finished studying <subject> in <month year>") or drop it. A line that starts "Currently ..."
   about something that is over must not stay.
+- The user took a memory with keep_off_card true out of their chats: nothing it says goes on the
+  card, in any words, unless the new user messages say it again.
 - Leave out what is unknown; never write lines like "Name: not given"."""
 
 

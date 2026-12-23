@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from agent.memory_engine.memories.models import MemoryStatus, MemoryUse
+
 MAX_USER_CARD_CHARS = 900
 _WORD = re.compile(r"[a-z0-9]+")
 
@@ -41,6 +43,24 @@ def without_replaced_lines(card: str, replaced: list[tuple[dict[str, Any], str |
     return "\n".join(kept)
 
 
+def kept_off_card(memory: dict[str, Any]) -> bool:
+    """The user rejected it or switched it off for chats. Models that write the card still read it,
+    marked, so that they do not learn it again."""
+    if memory.get("status") == MemoryStatus.ACTIVE.value:
+        return MemoryUse.REPLY_CONTEXT.value not in set(memory.get("allowed_uses") or [])
+    return memory.get("status") == MemoryStatus.RETRACTED.value
+
+
+def without_kept_off_lines(card: str, memories: list[dict[str, Any]]) -> str:
+    """Drop card lines that say what a kept-off memory says. A line that fits a memory a reply may
+    use at least as well stays: "Works at Meta" is not the rejected "Works at Google"."""
+    off = [_words(_memory_text(memory)) for memory in memories if kept_off_card(memory)]
+    if not off:
+        return card
+    usable = [_words(_memory_text(memory)) for memory in memories if memory.get("status") == MemoryStatus.ACTIVE.value and not kept_off_card(memory)] or [set()]
+    return "\n".join(line for line in card.splitlines() if not any(all(_is_stale(_words(line), old, new) for new in usable) for old in off))
+
+
 def _is_stale(line: set[str], old: set[str], new: set[str]) -> bool:
     shared = line & old
     if len(line) == 1:
@@ -62,4 +82,4 @@ def _words(text: str) -> set[str]:
     return {word for word in _WORD.findall(text.lower()) if len(word) > 2}
 
 
-__all__ = ["MAX_USER_CARD_CHARS", "validate_user_card", "without_replaced_lines"]
+__all__ = ["MAX_USER_CARD_CHARS", "kept_off_card", "validate_user_card", "without_kept_off_lines", "without_replaced_lines"]
