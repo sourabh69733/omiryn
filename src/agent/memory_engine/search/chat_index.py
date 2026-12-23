@@ -16,7 +16,7 @@ from agent.providers.gateway.embeddings import provider_embeddings
 from agent.safety import without_helpline_notes
 from agent.shared.forgotten import without_forgotten
 from storage import get_conversation, list_conversations
-from storage.chat_embeddings import chunk_hashes, save_chunk_embedding
+from storage.chat_embeddings import chunk_hashes, save_chat_vectors
 from storage.memory_embeddings import embedding_content_hash
 
 logger = logging.getLogger(__name__)
@@ -83,12 +83,8 @@ async def index_chat(user_id: str, conversation_id: str) -> int:
                 user_id=user_id,
                 request_kind="chat_embedding_index",
             )
-            for (chunk, digest), values in zip(batch, vectors, strict=True):
-                chunk_index, start, end, _ = chunk
-                done += save_chunk_embedding(
-                    user_id, conversation_id, chunk_index, start, end, provider, model, list(values), digest,
-                    still_says=lambda messages, chunk=chunk: chunk in _searchable_chunks(messages),
-                )
+            embedded = [(chunk, list(values), digest) for (chunk, digest), values in zip(batch, vectors, strict=True)]
+            done += save_chat_vectors(user_id, conversation_id, provider, model, embedded, _searchable_chunks)
     except Exception as error:
         logger.warning("agent.chat_index.failed conversation_id=%s error_type=%s", conversation_id, type(error).__name__)
     return done
