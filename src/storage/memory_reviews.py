@@ -65,7 +65,9 @@ def review_agent_memory(
                 "updated_at": now,
             }
         elif normalized_rating == "disagree":
-            forgotten = forget_memory_source(connection, owner_id, memory_id)
+            if memory["status"] != MemoryStatus.RETRACTED.value:
+                # Said again of one already rejected, there is nothing left to forget.
+                forgotten = forget_memory_source(connection, owner_id, memory_id)
             update_values = {
                 "status": MemoryStatus.RETRACTED.value,
                 "updated_at": now,

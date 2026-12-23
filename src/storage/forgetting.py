@@ -10,13 +10,15 @@ memories that are left. See docs/specs/2026-12-22-forgetting.md.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from sqlalchemy import select
 
-from agent.shared.clock import utc_now_iso
-from agent.shared.forgotten import FORGOTTEN_AT, is_forgotten
+from agent.shared.clock import utc_now, utc_now_iso
+from agent.shared.forgotten import FORGOTTEN_AT, gone_places, is_forgotten
 
+from .agent_jobs import schedule_agent_job
 from .conversation_threads import _delete_threads_only_from
 from .conversations import forget_memory_evidence, lock_messages, write_messages
 from .database import ENGINE
@@ -40,6 +42,10 @@ from .upload_digests import clear_digest_reading
 from .user_cards import clear_user_card
 from .utils import _require_user_id
 
+logger = logging.getLogger(__name__)
+
+FORGET_PROOF_JOB = "forget_proof"
+
 # The messages of each chat that were forgotten; None for a whole chat.
 Forgotten = dict[str, set[int]]
 
@@ -55,6 +61,14 @@ def forget_memory(memory_id: str, user_id: str) -> list[str] | None:
         _delete_memory_rows(connection, memory_id, owner_id)
     drop_proof(owner_id, chats)
     return sorted(chats)
+
+
+def drop_forgotten_proof(user_id: str, conversation_id: str) -> None:
+    """drop_proof again for everything gone from this chat, after it failed once."""
+    owner_id = _require_user_id(user_id, "conversation")
+    with ENGINE.begin() as connection:
+        messages = lock_messages(connection, owner_id, conversation_id)
+    _drop_proof(owner_id, {conversation_id: None if messages is None else gone_places(messages)})
 
 
 def forget_memory_source(connection, owner_id: str, memory_id: str) -> Forgotten:
@@ -126,7 +140,26 @@ def forget_in_chat(connection, owner_id: str, conversation_id: str, indexes: set
 
 
 def drop_proof(owner_id: str, chats: dict[str, set[int] | None]) -> None:
-    """Vibe lines, match notes and share-card sentences lose this proof; one left without any goes."""
+    """Vibe lines, match notes and share-card sentences lose this proof; one left without any goes.
+    This comes after the delete itself, which cannot be asked for twice, so a failure here is not
+    the user's to repeat: it is done again by a job."""
+    try:
+        _drop_proof(owner_id, chats)
+    except Exception as error:
+        logger.warning("storage.forgetting.proof_failed error_type=%s", type(error).__name__)
+        now = utc_now()
+        for conversation_id in chats:
+            schedule_agent_job(
+                kind=FORGET_PROOF_JOB,
+                dedupe_key=f"{FORGET_PROOF_JOB}:{owner_id}:{conversation_id}",
+                user_id=owner_id,
+                conversation_id=conversation_id,
+                run_after=now,
+                now=now,
+            )
+
+
+def _drop_proof(owner_id: str, chats: dict[str, set[int] | None]) -> None:
     from .match_notes import drop_match_note_proof_from_conversation
     from .share import drop_card_proof_from_conversation
     from .vibe_cards import drop_vibe_proof_from_conversation
@@ -143,9 +176,7 @@ def sweep_forgotten(user_id: str, conversation_id: str) -> None:
     owner_id = _require_user_id(user_id, "conversation")
     with ENGINE.begin() as connection:
         messages = lock_messages(connection, owner_id, conversation_id)
-        indexes = None if messages is None else {
-            index for index, message in enumerate(messages) if message.get("deleted") or is_forgotten(message)
-        }
+        indexes = None if messages is None else gone_places(messages)
         if indexes is None or indexes:
             # A rejected memory keeps its proof (the user can look at it), so only deleted messages
             # stop being proof here.
@@ -207,4 +238,4 @@ def _owns_memory(connection, owner_id: str, memory_id: str) -> bool:
     ).first() is not None
 
 
-__all__ = ["forget_memory", "sweep_forgotten"]
+__all__ = ["FORGET_PROOF_JOB", "drop_forgotten_proof", "forget_memory", "sweep_forgotten"]
