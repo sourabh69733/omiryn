@@ -241,6 +241,8 @@ class TelegramChannelTest(_TelegramTestBase):
 
                 async def send(chat_id: str, bubble: str) -> bool:
                     tries.append(bubble)
+                    # Kept from the start, also while the first text is still being sent.
+                    self.assertTrue(self._telegram_chat()["messages"][-1].get("undelivered"))
                     return bubble != "note 14416" or tries.count(bubble) >= takes_at
 
                 with patch.object(telegram_routes, "send_telegram_message", send), patch(

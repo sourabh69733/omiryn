@@ -75,9 +75,9 @@ async def handle_channel_message(
     except Exception as error:
         if not isinstance(error, HTTPException):
             logger.exception("channel.reply.failed channel=%s", sender.channel)
-        await _send(sender, chat_id, failure_text(error) if isinstance(error, HTTPException) else REPLY_FAILED)
-        if isinstance(error, UncheckedReplyError):
-            await _send_and_keep_lost(sender, chat_id, user, conversation.id, [helpline_note_message(error.note)])
+        failed = _send(sender, chat_id, failure_text(error) if isinstance(error, HTTPException) else REPLY_FAILED)
+        note = [helpline_note_message(error.note)] if isinstance(error, UncheckedReplyError) else []
+        await _send_and_keep_lost(sender, chat_id, user, conversation.id, note, first=failed)
 
 
 def failure_text(error: HTTPException) -> str:
@@ -99,20 +99,26 @@ def _output(sender: ChannelSender, chat_id: str, user: CurrentUser, conversation
                 await typing
 
     async def deliver(committed: CommittedReply) -> None:
-        if committed.reaction:
-            await _send_reaction(sender, chat_id, committed)
+        reaction = _send_reaction(sender, chat_id, committed) if committed.reaction else None
         # Helplines the app did not take last time come first: the chat shows them as sent.
         replies = [*_not_taken_before(sender, user, conversation_id, committed), *committed.messages]
-        await _send_and_keep_lost(sender, chat_id, user, conversation_id, replies)
+        await _send_and_keep_lost(sender, chat_id, user, conversation_id, replies, first=reaction)
 
     return BurstOutput(writing, deliver)
 
 
-async def _send_and_keep_lost(sender: ChannelSender, chat_id: str, user: CurrentUser, conversation_id: str, replies: list[dict[str, Any]]) -> None:
-    """Send the bubbles. A safety bubble counts as not delivered from before the first try until the
+async def _send_and_keep_lost(
+    sender: ChannelSender, chat_id: str, user: CurrentUser, conversation_id: str, replies: list[dict[str, Any]], *, first: Awaitable[Any] | None = None
+) -> None:
+    """Send `first`, then the bubbles. A safety bubble counts as not delivered from before the first try until the
     app took it, so the next reply brings it even if the server stops while it still tries."""
     safety = [message for message in replies if message.get("safety")]
     _mark(sender, user, conversation_id, safety, lost=safety)
+    if first is not None:
+        try:
+            await first
+        except Exception:
+            logger.exception("channel.first_send.failed channel=%s", sender.channel)
     lost = [message for message in await _send_bubbles(sender, chat_id, replies) if message.get("safety")]
     if lost:
         logger.error("channel.safety_bubble.undelivered channel=%s", sender.channel)
