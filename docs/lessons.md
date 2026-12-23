@@ -19,6 +19,15 @@ Rule: <a one-line rule, or "none needed">
 
 ## Entries
 
+### A corrected fact lost its card line to the rejected one
+
+```text
+2026-12-23 | found in: review
+What broke: a filter that keeps rejected memories off the card dropped "designer at Meta" because it looks like the rejected "designer at Google" (src/agent/cognition/background/memory_run/apply.py)
+Fix: tests/test_forgetting_meanwhile.py::ForgottenMeanwhileTest::test_a_corrected_fact_keeps_its_card_line
+Rule: before dropping text for looking like something wrong, check that it does not fit something true as well
+```
+
 ### An app that was slow to answer got the same bubble four times
 
 ```text
@@ -34,7 +43,7 @@ Rule: a send is repeated only when it surely did not arrive; "no answer" is not 
 2026-12-23 | found in: review
 What broke: before sending a safe reply the code first read older undelivered bubbles from the database; an error there lost the helplines (src/api/routes/channel_replies.py)
 Fix: tests/test_telegram_channel.py::TelegramChannelTest::test_a_safe_reply_goes_out_when_the_earlier_ones_cannot_be_read
-Rule: nothing extra on the way to a safe reply may raise
+Rule: nothing extra on the way to a safe reply may raise; that holds for steps between saving a reply and sending it too
 ```
 
 ### The crisis word rule took seconds on a long repeated text
