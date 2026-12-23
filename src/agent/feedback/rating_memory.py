@@ -83,8 +83,10 @@ def _evidence(user_id: str, ratings: list[dict[str, Any]]) -> list[dict[str, Any
             chats[conversation_id] = without_forgotten(list((get_conversation(conversation_id, user_id) or {}).get("messages") or []))
         messages = chats[conversation_id]
         index = int(item["message_index"])
-        reply = str(messages[index].get("content") or "") if 0 <= index < len(messages) else ""
-        if not reply.strip():
+        rated = messages[index] if 0 <= index < len(messages) else {}
+        reply = str(rated.get("content") or "")
+        # Safety bubbles are not a way of talking to learn from, and a helpline note is not Omi's.
+        if not reply.strip() or rated.get("safety"):
             continue
         evidence.append(
             {

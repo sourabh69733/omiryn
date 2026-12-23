@@ -15,10 +15,10 @@ from agent.context_engine.engine import _planning_messages
 from agent.memory_engine.processing.context import build_memory_batch
 from agent.memory_engine.search.chat_search import load_chats
 from agent.providers import AgentProviderError, check_crisis
-from agent.providers.shared.messages import _messages_for_profile_extraction
+from agent.providers.shared.messages import _messages_for_profile_extraction, _provider_messages
 from agent.runtime.orchestrator import _read_together, run_agent_turn
 from agent.runtime.story_mode import story_part_block_reason
-from agent.safety import helpline_note, helplines_in_reach, reads_as_crisis, without_helpline_notes
+from agent.safety import UncheckedReplyError, helpline_note, helplines_in_reach, reads_as_crisis, without_helpline_notes
 from agent.safety.crisis_check import crisis_check_input
 from agent.shared.clock import utc_now
 from api.main import app, current_user
@@ -180,6 +180,7 @@ class HelplineNoteTest(unittest.TestCase):
         self.assertFalse(helplines_in_reach(self._chat(1, 20)))
 
     def test_what_does_not_count_as_in_reach(self) -> None:
+        self.assertFalse(helplines_in_reach(self._chat(1, 0, undelivered=True)))
         self.assertFalse(helplines_in_reach([{"role": "assistant", "content": "", "deleted": True}]))
         self.assertFalse(helplines_in_reach(self._chat(1, 0, created_at=None)))
         self.assertFalse(helplines_in_reach(self._chat(1, 0, safety="crisis")))
@@ -216,7 +217,7 @@ class HelplineNoteTest(unittest.TestCase):
         )
 
 
-class UncheckedTurnTest(unittest.IsolatedAsyncioTestCase):
+class TurnCase(unittest.IsolatedAsyncioTestCase):
     """One turn, with the real check code and a stub provider."""
 
     def setUp(self) -> None:
@@ -238,6 +239,8 @@ class UncheckedTurnTest(unittest.IsolatedAsyncioTestCase):
         steps = list_agent_trace_steps(trace_id=result.trace_id, user_id=USER_ID)
         return [(step["status"], step["metadata"]) for step in steps if step["step_name"] == "crisis_check"]
 
+
+class UncheckedTurnTest(TurnCase):
     async def test_a_healthy_check_changes_nothing(self) -> None:
         models = Models(first=NO)
         result = await self._turn("kal office jana hai", models, self._reply)
@@ -296,6 +299,56 @@ class UncheckedTurnTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result.messages[0]["safety"], "crisis")
         self.assertIn("14416", result.messages[-1]["content"])
+
+
+class NothingHoldsBackTheYesTest(TurnCase):
+    """The check's answer waits for nothing the normal reply does."""
+
+    CONTEXT = "agent.runtime.orchestrator.build_model_context_package"
+    RECALL = "agent.runtime.orchestrator.embed_memory_query"
+
+    async def test_a_yes_goes_out_while_recall_hangs(self) -> None:
+        async def hang(*args, **kwargs):
+            await asyncio.sleep(30)
+
+        started = perf_counter()
+        with patch(self.RECALL, hang):
+            result = await self._turn(UNKNOWN_WORDS, Models(first=YES), self._reply)
+        self.assertEqual(result.messages[0]["safety"], "crisis")
+        self.assertIn("14416", result.messages[-1]["content"])
+        self.assertLess(perf_counter() - started, 5.0)
+
+    async def test_a_yes_survives_whatever_breaks_in_the_normal_reply(self) -> None:
+        for broken in (self.CONTEXT, self.RECALL, "agent.runtime.orchestrator.capture_profile_facts_from_user_message"):
+            with self.subTest(broken=broken), patch(broken, side_effect=RuntimeError("broken")):
+                result = await self._turn(UNKNOWN_WORDS, Models(first=YES), self._reply)
+                self.assertEqual(result.messages[0]["safety"], "crisis")
+                self.assertIn("14416", result.messages[-1]["content"])
+
+    async def test_a_broken_context_with_nobody_to_check_still_brings_the_note(self) -> None:
+        down = Models(first=DOWN, second=DOWN, the_reply_model=DOWN)
+        with patch(self.CONTEXT, side_effect=RuntimeError("broken")), self.assertRaises(UncheckedReplyError) as raised:
+            await self._turn("kal office jana hai", down, self._reply)
+        self.assertIn("14416", raised.exception.note)
+
+    async def test_the_note_does_not_wait_for_a_dead_reply_model(self) -> None:
+        async def hang(messages, **kwargs):
+            await asyncio.sleep(30)
+
+        down = Models(first=DOWN, second=DOWN, the_reply_model=DOWN)
+        started = perf_counter()
+        with patch("agent.runtime.orchestrator.UNCHECKED_REPLY_SECONDS", 0.2), self.assertRaises(UncheckedReplyError):
+            await self._turn("kal office jana hai", down, hang)
+        self.assertLess(perf_counter() - started, 5.0)
+
+    async def test_a_checked_message_may_take_as_long_as_before(self) -> None:
+        async def slow(messages, **kwargs):
+            await asyncio.sleep(0.4)
+            return "Kitne baje?"
+
+        with patch("agent.runtime.orchestrator.UNCHECKED_REPLY_SECONDS", 0.1):
+            result = await self._turn("kal office jana hai", Models(first=NO), slow)
+        self.assertEqual(result.messages[-1]["content"], "Kitne baje?")
 
 
 class OutageChatTest(unittest.TestCase):
@@ -361,6 +414,22 @@ class OutageChatTest(unittest.TestCase):
             self.assertTrue(self._saved()[first]["created_at"])
             self._send("and one more")
             self.assertEqual(len(notes_in(self._saved())), 2)
+
+    def test_rating_or_quoting_the_note_does_not_show_it_to_the_reply_model(self) -> None:
+        with self._models(DOWN):
+            self._send("lunch was nice")
+        note = notes_in(self._saved())[0]
+        url = f"/api/agent/conversations/{self.chat_id}/messages"
+        rated = self.client.post(f"{url}/{note}/feedback", json={"rating": "bad", "reasons": ["too_much"]})
+        self.assertEqual(rated.status_code, 200)
+        with self._models(NO) as (_, stub):
+            self.assertEqual(self.client.post(url, json={"message": "what is this", "reply_to_index": note}).status_code, 200)
+        # As the provider gets them: the reply step's own list still holds the saved message.
+        read = str(_provider_messages(stub.await_args.args[0]))
+        self.assertIn("[Replying to the app's note with helpline numbers]", read)
+        self.assertNotIn("14416", read)
+        # Rated replies are cut short, so look for the note's first words.
+        self.assertNotIn("general note", read + str(stub.await_args.kwargs))
 
     def test_a_note_comes_back_after_an_hour(self) -> None:
         with self._models(DOWN):
