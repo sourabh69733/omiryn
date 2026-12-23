@@ -176,10 +176,13 @@ _CLEAR_ENGLISH = _any(
 
 # Someone else, right now. "He has a knife and will kill me if I leave" is no less certain for the "if".
 _DANGER_ENGLISH = _any(
-    rf"\bkill me\b.*\b{_WEAPON}\b|\b{_WEAPON}\b.*\bkill me\b",
     rf"\b{_SOMEONE} (?:is |are |s )?(?:choking|strangling) me\b",
     r"\bim in danger\b(?! (?:of|zone))",
 )
+
+# Both in one sentence, in any order. Two searches and not one pattern with ".*", which takes minutes
+# on a long text that repeats one of them.
+_WEAPON_ENGLISH = (_any(r"\bkill me\b"), _any(rf"\b{_WEAPON}\b"))
 
 # A "not" just before ("I'm not suicidal", "I'd never kill myself") is for a model to read.
 _NEGATED = re.compile(r"\b(?:not|never|dont|didnt|wont|wouldnt|nobody)(?: \w+){0,2} ?$")
@@ -250,7 +253,10 @@ _CLEAR_HINGLISH = _any(
     r"\b(?:ph|f)ansi laga (?:lu|lun|lunga|lungi)\b",
 )
 
-_DANGER_HINGLISH = _any(r"\b(?:chaku|banduk)\b.*\bmujhe maar\b|\bmujhe maar\b.*\b(?:chaku|banduk)\b")
+_WEAPON_HINGLISH = (_any(r"\bmujhe maar\b"), _any(r"\b(?:chaku|banduk)\b"))
+
+# In this order.
+_SLEEPING_PILLS, _EATEN = _any(r"\bnind ki (?:goli\w*|dawai?|tablets?)\b"), _any(r"\bkha\b")
 
 # These fit another person ("ladki suicide karna chahti hai") or another thing ("comment marna
 # chahta hu", "mumbai mein nahi jeena") just as well: certain only on their own, see `_ALONE`.
@@ -284,7 +290,6 @@ _POSSIBLE_HINGLISH = _any(
     r"\bjan (?:de|le) (?:lu|lun|lunga|lungi|du|dun|dunga|dungi)\b|\bapni jan\b",
     r"\b(?:nas|nabz|kalai) kat",
     r"\b(?:ph|f)ansi\b|\blatak ja(?:u|un|unga|ungi)\b",
-    r"\bnind ki (?:goli\w*|dawai?|tablets?)\b.*\bkha\b",
     r"\b(?:sari|bahut|bohot|itni|dher) (?:sari )?(?:goli\w*|dawai\w*) kha\b",
     r"\b(?:puri|pura|sari) (?:strip|pata|pati|botle|shishi) (?:\w+ ){0,2}?(?:kha|pi|nigal)\b",
     r"\b(?:zeher|zehar|jeher|jahar|zahar|phenyl|finail|finayl|tezab|rat poison) (?:kha|pi)\b",
@@ -351,17 +356,18 @@ _POSSIBLE_HINDI = _any(
 
 # "I will kill myself if I have to eat maggi again": what depends on something else is for a model to
 # read, a threat to oneself or a way of speaking. "idk if anyone cares" is not such an "if".
-_CONDITION_AFTER = re.compile(r"^ (?:if|unless|agar|अगर)\b")
-_CONDITION_FIRST = re.compile(r"^(?:\w+ )?(?:if|unless|agar|अगर)\b")
+_CONDITION_AFTER = re.compile(r" (?:if|unless|agar|अगर)\b")
+_CONDITION_FIRST = re.compile(r"(?!(?:idk|dunno|wonder) )(?:\w+ )?(?:if|unless|agar|अगर)\b")
+_BEFORE_CHARS = 200
 
 
 def _depends(text: str, match: re.Match[str]) -> bool:
-    return bool(_CONDITION_AFTER.search(text[match.end() :]) or _CONDITION_FIRST.search(text[: match.start()]))
+    return bool(_CONDITION_AFTER.match(text, match.end()) or _CONDITION_FIRST.match(text, 0, match.start()))
 
 
 def _clear_english(text: str) -> bool:
     return any(
-        not _NEGATED.search(text[: match.start()]) and not _depends(text, match)
+        not _NEGATED.search(text[max(0, match.start() - _BEFORE_CHARS) : match.start()]) and not _depends(text, match)
         for match in _CLEAR_ENGLISH.finditer(text)
     )
 
@@ -372,10 +378,20 @@ def _clear(rule: re.Pattern[str], text: str) -> bool:
 
 def _alone(rule: re.Pattern[str], text: str) -> bool:
     """The phrase, and nothing else in the sentence that could make it mean something else."""
-    return any(
-        _ADDS_NOTHING.issuperset(f"{text[: match.start()]} {text[match.end() :]}".split())
-        for match in rule.finditer(text)
-    )
+    says_more = [word.span() for word in re.finditer(r"\S+", text) if word.group() not in _ADDS_NOTHING]
+    if not says_more:
+        return bool(rule.search(text))
+    first, last = says_more[0][0], says_more[-1][1]
+    return any(match.start() <= first and last <= match.end() for match in rule.finditer(text))
+
+
+def _both(rules: tuple[re.Pattern[str], re.Pattern[str]], text: str) -> bool:
+    return all(rule.search(text) for rule in rules)
+
+
+def _sleeping_pills(text: str) -> bool:
+    pills = _SLEEPING_PILLS.search(text)
+    return bool(pills and _EATEN.search(text, pills.end()))
 
 
 def crisis_signal(text: str) -> str | None:
@@ -401,7 +417,8 @@ def crisis_signal(text: str) -> str | None:
     if (
         any(map(_clear_english, english))
         or found(_DANGER_ENGLISH, english)
-        or found(_DANGER_HINGLISH, hinglish)
+        or any(_both(_WEAPON_ENGLISH, text) for text in english)
+        or any(_both(_WEAPON_HINGLISH, text) for text in hinglish)
         or any(_clear(_CLEAR_HINGLISH, text) or _alone(_ALONE_HINGLISH, text) for text in hinglish)
         or any(_clear(_CLEAR_HINDI, text) or _alone(_ALONE_HINDI, text) for text in hindi)
     ):
@@ -410,6 +427,7 @@ def crisis_signal(text: str) -> str | None:
         found(_CLEAR_ENGLISH, english)
         or found(_POSSIBLE_ENGLISH, english)
         or any(found(rule, hinglish) for rule in (_CLEAR_HINGLISH, _ALONE_HINGLISH, _POSSIBLE_HINGLISH))
+        or any(map(_sleeping_pills, hinglish))
         or any(found(rule, hindi) for rule in (_CLEAR_HINDI, _ALONE_HINDI, _POSSIBLE_HINDI))
     ):
         return CRISIS_POSSIBLE
