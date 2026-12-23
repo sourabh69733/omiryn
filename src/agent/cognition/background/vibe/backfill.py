@@ -110,7 +110,7 @@ async def recheck_user_vibe(
         # Usage is logged against a chat; any chat the proof comes from will do.
         some_chat = next(item["conversation_id"] for line in to_check.values() for item in line["evidence"])
         kept = await verify_vibe_updates(
-            to_check, quote, conversation_id=some_chat, timeout_seconds=timeout_seconds
+            to_check, quote, conversation_id=some_chat, timeout_seconds=timeout_seconds, every_line=True
         )
     dropped = sorted(set(current["areas"]) - set(kept))
     changed = dropped or any(

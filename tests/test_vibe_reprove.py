@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from agent.cognition.background.memory_run.service import run_background_cognition
 from agent.cognition.background.vibe.backfill import recheck_user_vibe
+from agent.providers.shared.errors import NoReadableAnswerError
 from agent.memory_engine.memories.vibe import merge_vibe, with_current_proof
 from storage import delete_conversation, get_vibe_card, reset_db, save_conversation, update_vibe_card
 
@@ -124,6 +125,13 @@ class ReproveFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "rechecked")
         self.assertEqual(result["dropped"], ["humor", "values"])
         self.assertEqual(set(get_vibe_card(USER)["areas"]), {"interests"})
+
+    async def test_recheck_drops_nothing_when_a_line_got_no_answer(self) -> None:
+        update_vibe_card(USER, {"values": {"text": "Values honesty.", "evidence": [proof(NEW_CHAT, 0, "2026-10-04T11:08:00+00:00")]}})
+        answer = AsyncMock(return_value={"interests": ["e1"]})
+        with patch("agent.cognition.background.vibe.verify.analyze_vibe_verification", answer), self.assertRaises(NoReadableAnswerError):
+            await recheck_user_vibe(USER, apply=True)
+        self.assertEqual(set(get_vibe_card(USER)["areas"]), {"interests", "values"})
 
 
 if __name__ == "__main__":

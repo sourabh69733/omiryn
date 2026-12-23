@@ -25,11 +25,13 @@ async def verify_vibe_updates(
     conversation_id: str,
     model: str | None = None,
     timeout_seconds: float | None = 90,
+    every_line: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """The updates with only the proof the checker kept; lines left without proof are dropped.
 
     Raises when the check itself fails; callers then save nothing, since a missing line is better
-    than an unproven one.
+    than an unproven one. With `every_line` an answer that leaves one out counts as failed too, for
+    a caller that deletes what is not confirmed.
     """
     lines: list[dict[str, Any]] = []
     by_id: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -60,9 +62,10 @@ async def verify_vibe_updates(
         timeout_seconds=timeout_seconds,
     )
     raw = raw if isinstance(raw, dict) else {}
-    if not any(isinstance(raw.get(line["area"]), list) for line in lines):
-        # Not a "no" to every line: a recheck would drop lines the user already has.
-        raise NoReadableAnswerError("The vibe proof check answered about none of the lines.")
+    answered = [isinstance(raw.get(line["area"]), list) for line in lines]
+    if not (all(answered) if every_line else any(answered)):
+        # Not a "no" to the lines it left out.
+        raise NoReadableAnswerError(f"The vibe proof check answered about {sum(answered)} of {len(lines)} lines.")
     verified: dict[str, dict[str, Any]] = {}
     for area_id, kept_ids in raw.items():
         if area_id not in updates or not isinstance(kept_ids, list):

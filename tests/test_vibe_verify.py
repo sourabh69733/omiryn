@@ -62,6 +62,12 @@ class VerifyVibeUpdatesTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(response), self.assertRaises(NoReadableAnswerError):
                 await self._verify(response)
 
+    async def test_a_caller_that_deletes_needs_an_answer_about_every_line(self) -> None:
+        with patch("agent.cognition.background.vibe.verify.analyze_vibe_verification", AsyncMock(return_value={"interests": ["e1"]})):
+            self.assertEqual(set(await verify_vibe_updates(UPDATES, quote, conversation_id=CONVERSATION_ID)), {"interests"})
+            with self.assertRaises(NoReadableAnswerError):
+                await verify_vibe_updates(UPDATES, quote, conversation_id=CONVERSATION_ID, every_line=True)
+
     async def test_a_line_without_confirmed_proof_is_dropped(self) -> None:
         result, _ = await self._verify({"interests": ["e1"], "deal_breakers": []})
 
