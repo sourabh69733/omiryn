@@ -240,6 +240,17 @@ def lock_messages(connection, owner_id: str, conversation_id: str) -> list[dict[
     return None if row is None else list(_unprotect_messages(owner_id, row[0]) or [])
 
 
+def lock_all_chats(connection, owner_id: str) -> None:
+    """Before everything of a user goes: whatever still saves from a chat locks the chat first, so
+    this waits for it, and what comes later finds no chat."""
+    connection.execute(
+        select(agent_conversations.c.id)
+        .where(agent_conversations.c.user_id == owner_id)
+        .order_by(agent_conversations.c.id)
+        .with_for_update()
+    ).all()
+
+
 def write_messages(connection, owner_id: str, conversation_id: str, messages: list[dict[str, Any]]) -> None:
     """Save messages read with lock_messages in the same transaction. updated_at stays, so the
     chat does not move in History."""
@@ -509,17 +520,9 @@ def delete_conversation(conversation_id: str, user_id: str | None = None) -> boo
                 agent_conversations.c.user_id == owner_id,
             )
         )
-    # Like memories, vibe lines lose the proof that came from this chat (and go if none is left).
-    from .vibe_cards import drop_vibe_proof_from_conversation
+    from .forgetting import drop_proof
 
-    drop_vibe_proof_from_conversation(owner_id, conversation_id)
-    from .match_notes import drop_match_note_proof_from_conversation
-
-    drop_match_note_proof_from_conversation(owner_id, conversation_id)
-    # A card section Omi wrote from this chat loses that proof, and what is left without any goes.
-    from .share import drop_card_proof_from_conversation
-
-    drop_card_proof_from_conversation(owner_id, conversation_id)
+    drop_proof(owner_id, {conversation_id: None})
     return True
 
 
