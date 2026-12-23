@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 from agent.memory_engine.memories.vibe import VIBE_AREA_GOALS, line_evidence, line_text
 from agent.providers import analyze_vibe_verification
+from agent.providers.shared.errors import NoReadableAnswerError
 from agent.shared.forgotten import without_forgotten
 
 logger = logging.getLogger(__name__)
@@ -58,8 +59,12 @@ async def verify_vibe_updates(
         model=model,
         timeout_seconds=timeout_seconds,
     )
+    raw = raw if isinstance(raw, dict) else {}
+    if not any(isinstance(raw.get(line["area"]), list) for line in lines):
+        # Not a "no" to every line: a recheck would drop lines the user already has.
+        raise NoReadableAnswerError("The vibe proof check answered about none of the lines.")
     verified: dict[str, dict[str, Any]] = {}
-    for area_id, kept_ids in (raw if isinstance(raw, dict) else {}).items():
+    for area_id, kept_ids in raw.items():
         if area_id not in updates or not isinstance(kept_ids, list):
             continue
         # Only ids this line was given count; the checker cannot move proof between lines.
