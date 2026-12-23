@@ -160,7 +160,11 @@ async def _send_bubbles(sender: ChannelSender, chat_id: str, replies: list[dict[
         if index:
             await sender.send_typing(chat_id)
             await asyncio.sleep(BUBBLE_PAUSE_SECONDS)
-        if not await _send(sender, chat_id, text):
+        taken = await _send(sender, chat_id, text)
+        if not taken and message.get("safety"):
+            # The app may have it already; helplines read twice are better than none.
+            taken = await _send(sender, chat_id, text)
+        if not taken:
             lost.append(message)
     return lost
 

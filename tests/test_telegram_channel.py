@@ -13,6 +13,7 @@ from agent.runtime.orchestrator import AgentTurnResult
 from agent.runtime.steps import turn_notes as _turn_notes
 from agent.safety import UncheckedReplyError
 from agent.shared.clock import utc_now
+from api import chat_service
 from api.main import app, current_user
 from api.routes import channel_replies
 from api.routes import telegram as telegram_routes
@@ -257,6 +258,32 @@ class TelegramChannelTest(_TelegramTestBase):
             taken = self._crisis(lambda bubble, tried: True)
         self.assertEqual(taken[0], "I'm here with you. Are you safe right now?")
         self.assertIn("14416", taken[1])
+
+    def test_a_safe_reply_goes_out_when_a_step_after_saving_fails(self) -> None:
+        self._connect()
+        for step, update_id in (("_learn_after_reply", 2), ("_publish_new_messages", 3)):
+            with self.subTest(step):
+                real, saved = getattr(chat_service, step), []
+
+                def fail(*args, **kwargs):
+                    # Only once the reply is stored; the same publish also runs before it.
+                    if any(m.get("safety") for m in self._telegram_chat()["messages"][-1:]):
+                        saved.append(step)
+                        raise RuntimeError("database")
+                    return real(*args, **kwargs)
+
+                with patch.object(chat_service, step, fail):
+                    taken = self._crisis(lambda bubble, tried: True, update_id=update_id)
+                self.assertEqual(saved, [step])
+                self.assertIn("14416", taken[-1])
+                self.assertNotIn(telegram_routes._REPLY_FAILED, taken)
+
+    def test_a_safety_bubble_gets_one_more_try_and_an_ordinary_one_does_not(self) -> None:
+        self._connect()
+        taken = self._crisis(lambda bubble, tried: tried == 2)
+        self.assertEqual((len(taken), any(m.get("undelivered") for m in self._telegram_chat()["messages"])), (2, False))
+        with patch("agent.runtime.orchestrator.reads_as_crisis", AsyncMock(return_value=False)):
+            self.assertEqual(self._crisis(lambda bubble, tried: tried == 2, "good morning", update_id=3), [])
 
     def test_a_safety_bubble_from_last_week_is_let_go(self) -> None:
         self._connect()

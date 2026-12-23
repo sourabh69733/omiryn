@@ -24,7 +24,7 @@ async def post_to_app(what: str, url: str, payload: dict[str, Any], *, headers: 
                 response = await client.post(url, json=payload, headers=headers)
         except httpx.HTTPError as error:
             logger.warning("%s.failed error=%s", what, type(error).__name__)
-            not_taken = isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout))
+            not_taken = isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
         else:
             if response.status_code == 200:
                 return True

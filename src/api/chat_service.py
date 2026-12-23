@@ -537,9 +537,14 @@ async def commit_reply(
     _change_messages(conversation, user, commit, fields={"agent_voice": voice} if voice else None)
     if placed["first"] is None or placed["start"] is None:
         return CommittedReply()
-    # From the first answered message, so the web chat also sees them marked read.
-    await _publish_new_messages(conversation, placed["first"])
-    _learn_after_reply(conversation, user, draft.turn.quality_valid, background_tasks)
+    # The reply is saved, so the chat shows it as sent: nothing after this may keep it from going out.
+    try:
+        # From the first answered message, so the web chat also sees them marked read.
+        await _publish_new_messages(conversation, placed["first"])
+        _learn_after_reply(conversation, user, draft.turn.quality_valid, background_tasks)
+    except Exception:
+        # The next reply learns from these messages too.
+        logger.exception("chat.after_reply.failed conversation_id=%s", conversation.id)
     return CommittedReply(
         conversation.messages[placed["start"] : placed["start"] + len(replies)],
         reaction,
