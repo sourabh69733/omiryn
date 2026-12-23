@@ -15,7 +15,7 @@ from fastapi import BackgroundTasks, HTTPException
 
 from security.auth import CurrentUser
 
-from agent.safety import UncheckedReplyError, helpline_note_message
+from agent.safety import UncheckedReplyError, helpline_note_message, is_helpline_note
 
 from ..chat_service import CommittedReply, mark_undelivered, save_unanswered_message, take_undelivered
 from ..config import WEB_APP_URL
@@ -25,9 +25,6 @@ logger = logging.getLogger(__name__)
 
 # A short pause between bubbles, so they arrive like someone typing them.
 BUBBLE_PAUSE_SECONDS = 0.8
-# How long to wait before sending a bubble the app did not take again. A busy app or a lost connection
-# is over in seconds; a blocked bot stays blocked.
-RESEND_AFTER_SECONDS = (1.0, 3.0, 6.0)
 
 REPLY_FAILED = "Couldn't reply right now. Send your message again in a bit."
 
@@ -80,7 +77,7 @@ async def handle_channel_message(
             logger.exception("channel.reply.failed channel=%s", sender.channel)
         await _send(sender, chat_id, failure_text(error) if isinstance(error, HTTPException) else REPLY_FAILED)
         if isinstance(error, UncheckedReplyError) and not await _send(sender, chat_id, error.note):
-            mark_undelivered(user, conversation.id, [helpline_note_message(error.note)])
+            _keep_for_next_time(sender, user, conversation.id, [helpline_note_message(error.note)])
 
 
 def failure_text(error: HTTPException) -> str:
@@ -105,24 +102,38 @@ def _output(sender: ChannelSender, chat_id: str, user: CurrentUser, conversation
         if committed.reaction:
             await _send_reaction(sender, chat_id, committed)
         # Helplines the app did not take last time come first: the chat shows them as sent.
-        earlier = take_undelivered(user, conversation_id)
-        lost = await _send_bubbles(sender, chat_id, [*earlier, *committed.messages])
-        if any(message.get("safety") for message in lost):
-            logger.error("channel.safety_bubble.undelivered channel=%s", sender.channel)
-            mark_undelivered(user, conversation_id, [message for message in lost if message.get("safety")])
+        lost = await _send_bubbles(sender, chat_id, [*_not_taken_before(sender, user, conversation_id, committed), *committed.messages])
+        _keep_for_next_time(sender, user, conversation_id, [message for message in lost if message.get("safety")])
 
     return BurstOutput(writing, deliver)
 
 
+def _not_taken_before(sender: ChannelSender, user: CurrentUser, conversation_id: str, committed: CommittedReply) -> list[dict[str, Any]]:
+    """Safety bubbles of an earlier reply to send first. This reply may be the safe one itself, so
+    nothing that goes wrong here may hold it back."""
+    try:
+        earlier = take_undelivered(user, conversation_id)
+    except Exception:
+        logger.exception("channel.undelivered.unreadable channel=%s", sender.channel)
+        return []
+    if any(is_helpline_note(message) for message in committed.messages):
+        # The new reply brings the helplines itself.
+        return [message for message in earlier if not is_helpline_note(message)]
+    return earlier
+
+
+def _keep_for_next_time(sender: ChannelSender, user: CurrentUser, conversation_id: str, lost: list[dict[str, Any]]) -> None:
+    if not lost:
+        return
+    logger.error("channel.safety_bubble.undelivered channel=%s", sender.channel)
+    try:
+        mark_undelivered(user, conversation_id, lost)
+    except Exception:
+        logger.exception("channel.undelivered.not_kept channel=%s", sender.channel)
+
+
 async def _send(sender: ChannelSender, chat_id: str, text: str) -> bool:
-    """Send one bubble, again after a short wait when the app does not take it."""
-    for wait in (*RESEND_AFTER_SECONDS, None):
-        if await sender.send_text(chat_id, text) is not False:
-            return True
-        if wait is not None:
-            await asyncio.sleep(wait)
-    logger.warning("channel.send.gave_up channel=%s", sender.channel)
-    return False
+    return await sender.send_text(chat_id, text) is not False
 
 
 async def _send_reaction(sender: ChannelSender, chat_id: str, committed: CommittedReply) -> None:

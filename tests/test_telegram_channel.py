@@ -24,6 +24,7 @@ from storage import (
     delete_user_private_data,
     list_conversations,
     reset_db,
+    save_conversation,
 )
 from storage.database import ENGINE
 from storage.schema import channel_link_codes
@@ -65,7 +66,6 @@ class _TelegramTestBase(unittest.TestCase):
             patch.object(telegram_routes, "send_telegram_message", self.sent),
             patch.object(telegram_routes, "send_telegram_typing", AsyncMock()),
             patch.object(channel_replies, "BUBBLE_PAUSE_SECONDS", 0),
-            patch.object(channel_replies, "RESEND_AFTER_SECONDS", (0, 0, 0)),
         ]
         for item in self.patches:
             item.start()
@@ -251,12 +251,29 @@ class TelegramChannelTest(_TelegramTestBase):
             self._webhook(text, update_id=update_id)
         return taken
 
-    def test_a_bubble_the_app_did_not_take_is_sent_again(self) -> None:
+    def test_a_safe_reply_goes_out_when_the_earlier_ones_cannot_be_read(self) -> None:
         self._connect()
-        taken = self._crisis(lambda bubble, tried: tried == 3)
+        with patch.object(channel_replies, "take_undelivered", side_effect=RuntimeError("database")):
+            taken = self._crisis(lambda bubble, tried: True)
         self.assertEqual(taken[0], "I'm here with you. Are you safe right now?")
         self.assertIn("14416", taken[1])
+
+    def test_a_safety_bubble_from_last_week_is_let_go(self) -> None:
+        self._connect()
+        self._crisis(lambda bubble, tried: False)
+        chat = self._telegram_chat()
+        week_ago = (utc_now() - timedelta(days=7)).isoformat()
+        save_conversation({**chat, "messages": [{**m, "created_at": week_ago} for m in chat["messages"]]}, USER_ID)
+        with patch("agent.runtime.orchestrator.reads_as_crisis", AsyncMock(return_value=False)):
+            self.assertEqual(len(self._crisis(lambda bubble, tried: True, "good morning", update_id=3)), 1)
         self.assertFalse(any(m.get("undelivered") for m in self._telegram_chat()["messages"]))
+
+    def test_an_old_note_is_not_sent_beside_a_new_one(self) -> None:
+        self._connect()
+        with patch("agent.runtime.orchestrator.reads_as_crisis", AsyncMock(return_value=None)):
+            self._crisis(lambda bubble, tried: "14416" not in bubble, "good morning")
+            taken = self._crisis(lambda bubble, tried: True, "good evening", update_id=3)
+        self.assertEqual(["14416" in bubble for bubble in taken], [False, True])
 
     def test_helplines_the_app_never_took_come_with_the_next_reply(self) -> None:
         self._connect()

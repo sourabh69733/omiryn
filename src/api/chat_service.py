@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import timedelta
 import sys
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -38,7 +39,7 @@ from agent.safety import (
     reads_as_crisis,
 )
 from agent.shared.clock import utc_now, utc_now_iso
-from agent.shared.timeline import parse_time
+from agent.shared.timeline import message_time, parse_time
 from agent.providers import agent_runtime_status
 from realtime import conversation_event, realtime_hub
 from security.auth import CurrentUser
@@ -236,7 +237,6 @@ async def save_web_message(
         raise HTTPException(status_code=409, detail="Conversation already extracted.")
     if conversation.import_source_id:
         raise HTTPException(status_code=409, detail="This chat came from an upload; it can't be replied to.")
-    await _count_message(user, WEB_CHANNEL, conversation.id, text, conversation)
     pending = {
         "role": "user",
         "content": text,
@@ -245,6 +245,7 @@ async def save_web_message(
         **({"reply_to": _reply_quote(conversation.messages, reply_to_index)} if reply_to_index is not None else {}),
         **({"client_id": client_id} if client_id else {}),
     }
+    await _count_message(user, WEB_CHANNEL, conversation.id, pending, conversation)
     placed: dict[str, int] = {}
 
     def add(messages: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
@@ -310,15 +311,15 @@ def mark_retry_sending(conversation: AgentConversation, user: CurrentUser) -> No
 
 
 async def _count_message(
-    user: CurrentUser, channel: str, chat_id: str, text: str, conversation: AgentConversation
+    user: CurrentUser, channel: str, chat_id: str, message: dict[str, Any], conversation: AgentConversation
 ) -> None:
     """A reply is what costs money, so the quota counts replies: a message that will share a reply
     already under way counts only against a high per-minute cap."""
     if burst_open(channel, chat_id, utc_now()):
-        if not crisis_signal(text):
+        if not crisis_signal(message["content"]):
             enforce_quick_message_limit(_user_id(user))
     else:
-        await enforce_reply_quota(user, conversation.id, [*conversation.messages, {"role": "user", "content": text}])
+        await enforce_reply_quota(user, conversation.id, [*conversation.messages, message])
 
 
 # Enough of the quoted message to show in the bubble and tell Omi what is meant.
@@ -445,7 +446,7 @@ async def save_unanswered_message(
     conversation = channel_conversation(user, channel)
     if conversation.status != "active" or conversation.import_source_id:
         raise HTTPException(status_code=409, detail="This chat can't be replied to.")
-    await _count_message(user, channel, chat_id, text, conversation)
+    await _count_message(user, channel, chat_id, {"role": "user", "content": text}, conversation)
     placed: dict[str, int] = {}
 
     def add(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -578,15 +579,24 @@ def mark_undelivered(user: CurrentUser, conversation_id: str, lost: list[dict[st
     _change_messages(conversation, user, mark)
 
 
+_RESEND_WITHIN = timedelta(days=1)
+
+
 def take_undelivered(user: CurrentUser, conversation_id: str) -> list[dict[str, Any]]:
-    """The safety bubbles the app did not take, oldest first, to be sent now."""
+    """The safety bubbles the app did not take, oldest first, to be sent now. One from more than a
+    day ago is let go: "are you safe right now?" was about that day."""
     taken: list[dict[str, Any]] = []
+    found: list[dict[str, Any]] = []
 
     def take(messages: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
         for message in messages:
-            if message.pop(UNDELIVERED, False) and not message.get("deleted"):
+            if not message.pop(UNDELIVERED, False):
+                continue
+            found.append(message)
+            sent = message_time(message)
+            if not message.get("deleted") and sent is not None and utc_now() - sent < _RESEND_WITHIN:
                 taken.append(dict(message))
-        return messages if taken else None
+        return messages if found else None
 
     _change_messages(_get_existing_conversation(conversation_id, user), user, take)
     return taken

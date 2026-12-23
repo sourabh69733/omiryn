@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import unittest
+from time import perf_counter
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -517,6 +518,25 @@ TURN_CHECK = "agent.runtime.orchestrator.reads_as_crisis"
 QUOTA_CHECK = "api.chat_service.reads_as_crisis"
 
 
+class WordRuleShapeTest(unittest.TestCase):
+    def test_not_knowing_whether_is_not_a_condition(self) -> None:
+        self.assertEqual(crisis_signal("idk if anyone cares but i want to kill myself"), "clear")
+        self.assertEqual(crisis_signal("and if you leave i will kill myself"), "possible")
+
+    def test_two_words_of_one_danger_count_in_either_order(self) -> None:
+        for text in ("he has a knife and he will kill me", "he will kill me with a knife", "chaku leke mujhe maar dega", "mujhe maar dega chaku se"):
+            self.assertEqual(crisis_signal(text), "clear", text)
+        self.assertEqual(crisis_signal("neend ki goli sab kha lu"), "possible")
+        self.assertIsNone(crisis_signal("kha liya, ab neend ki goli"))
+
+    def test_the_rule_stays_quick_on_a_long_repeated_text(self) -> None:
+        # The time grew with the square of the length when every match read the whole text again.
+        for phrase in ("mujhe marna hai ", "खुद को मार ल ", "kill me ", "neend ki goli "):
+            started = perf_counter()
+            crisis_signal(phrase * (60_000 // len(phrase)))
+            self.assertLess(perf_counter() - started, 3, phrase)
+
+
 class CrisisInOtherWordsTest(unittest.IsolatedAsyncioTestCase):
     """The model check reads every message the word rule is not certain about."""
 
@@ -775,6 +795,15 @@ class CrisisQuotaTest(unittest.TestCase):
 
     def test_quota_lets_a_message_through_when_nobody_could_read_it(self) -> None:
         self.assertEqual(self._over_the_limit("kal office jana hai", AsyncMock(return_value=None)).status_code, 200)
+
+    def test_the_quota_check_sees_the_message_that_was_answered(self) -> None:
+        conversation = self.client.post("/api/agent/conversations").json()
+        url = f"/api/agent/conversations/{conversation['id']}/messages"
+        check = AsyncMock(return_value=False)
+        with patch("agent.runtime.orchestrator.generate_agent_reply", AsyncMock(return_value="ok")), patch(QUOTA_CHECK, check), patch(TURN_CHECK, check):
+            self.client.post(url, json={"message": "hi"})
+            self.assertEqual(self.client.post(url, json={"message": "haan, aaj raat", "reply_to_index": 1}).status_code, 429)
+        self.assertEqual([quote["text"] for quote in check.await_args.kwargs["quoted"]], ["hi"])
 
     def test_a_script_over_the_limit_cannot_run_checks_without_end(self) -> None:
         check = AsyncMock(return_value=False)
