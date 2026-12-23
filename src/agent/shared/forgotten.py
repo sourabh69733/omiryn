@@ -16,6 +16,11 @@ def is_forgotten(message: dict[str, Any]) -> bool:
     return bool(message.get(FORGOTTEN_AT))
 
 
+def gone_places(messages: list[dict[str, Any]]) -> set[int]:
+    """Places nothing may be learned from: the message was deleted, or its memory was."""
+    return {index for index, message in enumerate(messages) if message.get("deleted") or is_forgotten(message)}
+
+
 def without_forgotten(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The chat as anything that learns from it should read it. Places are kept, because proof and
     cursors point at messages by position."""
@@ -33,4 +38,4 @@ def without_forgotten(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return read
 
 
-__all__ = ["FORGOTTEN_AT", "is_forgotten", "without_forgotten"]
+__all__ = ["FORGOTTEN_AT", "gone_places", "is_forgotten", "without_forgotten"]

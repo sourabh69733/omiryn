@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from agent.shared.clock import utc_now
+from agent.shared.forgotten import gone_places
 
 from .conversation_threads import _delete_threads_only_from
 from .database import ENGINE
 from .schema import (
     chat_chunk_embeddings,
+    upload_digests,
     user_profiles,
     agent_memory_embeddings,
     agent_memory_reviews,
@@ -248,6 +250,20 @@ def write_messages(connection, owner_id: str, conversation_id: str, messages: li
     )
 
 
+def places_still_there(connection, owner_id: str, places: Iterable[tuple[str, int]]) -> bool:
+    """Whether every one of these messages is still in its chat, not deleted and not forgotten.
+    The chats stay locked until the transaction ends."""
+    by_chat: dict[str, set[int]] = {}
+    for conversation_id, index in places:
+        by_chat.setdefault(conversation_id, set()).add(index)
+    # Always in the same order, so two writers never wait for each other's chat.
+    for conversation_id in sorted(by_chat):
+        messages = lock_messages(connection, owner_id, conversation_id)
+        if messages is None or max(by_chat[conversation_id]) >= len(messages) or by_chat[conversation_id] & gone_places(messages):
+            return False
+    return True
+
+
 def set_conversation_archived(conversation_id: str, user_id: str, archived: bool) -> tuple[bool, str | None]:
     """(found, archived_at). Leaves updated_at alone, so archiving never moves a chat in History."""
     owner_id = _require_user_id(user_id, "conversation")
@@ -359,6 +375,16 @@ def forget_memory_evidence(
         ).all()
     ]
     if orphan_ids:
+        # Another chat may have replaced or repeated one of these; its log holds the old text.
+        connection.execute(
+            memory_operation_applications.delete().where(
+                memory_operation_applications.c.user_id == owner_id,
+                or_(
+                    memory_operation_applications.c.target_memory_id.in_(orphan_ids),
+                    memory_operation_applications.c.result_memory_id.in_(orphan_ids),
+                ),
+            )
+        )
         for table in (agent_memory_embeddings, agent_memory_reviews):
             connection.execute(
                 table.delete().where(table.c.user_id == owner_id, table.c.memory_id.in_(orphan_ids))
@@ -371,26 +397,24 @@ def forget_memory_evidence(
 
 def delete_conversation(conversation_id: str, user_id: str | None = None) -> bool:
     owner_id = _require_user_id(user_id, "conversation")
-    statement = select(agent_conversations.c.id).where(
-        agent_conversations.c.id == conversation_id,
-        agent_conversations.c.user_id == owner_id,
-    )
-
     with ENGINE.begin() as connection:
-        existing = connection.execute(statement).first()
-        if not existing:
+        # The chat first, like every other way to forget: a run under way saves before this or not
+        # at all, and two deletes never wait for each other's row.
+        if lock_messages(connection, owner_id, conversation_id) is None:
             return False
-
-        # The card may repeat what was learned here. A chat nothing was learned from (a temporary
-        # one, say) leaves it alone.
-        learned = any(
-            connection.execute(
-                select(table.c.conversation_id).where(table.c.conversation_id == conversation_id, table.c.user_id == owner_id).limit(1)
-            ).first()
-            for table in (memory_processing_states, agent_memory_evidence)
-        )
-        if learned:
+        temporary = connection.execute(
+            select(agent_conversations.c.temporary).where(
+                agent_conversations.c.id == conversation_id, agent_conversations.c.user_id == owner_id
+            )
+        ).scalar_one()
+        if not temporary:
+            # The card may repeat what was said here, also when no memory was saved from it.
             clear_user_card(connection, owner_id)
+        connection.execute(
+            upload_digests.delete().where(
+                upload_digests.c.conversation_id == conversation_id, upload_digests.c.user_id == owner_id
+            )
+        )
         connection.execute(
             agent_usage_events.delete().where(
                 agent_usage_events.c.conversation_id == conversation_id,
