@@ -4,6 +4,7 @@ import json
 import unittest
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
+from zoneinfo import ZoneInfo
 
 from agent.cognition.background.cards.rebuild import card_memories, card_rebuild_due, rebuild_user_card, schedule_card_rebuild
 from agent.memory_engine.memories.echo import may_be_echo, without_companion_echoes, without_upload_only_keys
@@ -134,6 +135,30 @@ class CardRebuildTest(unittest.IsolatedAsyncioTestCase):
         })
         study = next(row for row in card_memories(USER_ID, NOW) if row["known"] == "Studying transformers.")
         self.assertEqual(study["focus"], "over")
+
+    def _remember(self, statement: str, said: str = "2026-10-20T10:00:00+00:00", **fields) -> None:
+        create_agent_memory({
+            "user_id": USER_ID, "kind": "semantic", "purposes": ["profile"], "key": statement, "value": statement,
+            "statement": statement, "confidence": 0.9, "importance": 0.6, **fields,
+            "evidence": [{"conversation_id": "chat", "message_index": 0, "exact_quote": "I live in Pune now", "observed_at": said}],
+        })
+
+    def test_the_card_reads_only_what_a_reply_may_use(self) -> None:
+        self._remember("Has an exam this week.", valid_until=(NOW - timedelta(days=1)).isoformat())
+        self._remember("Wants a tall partner.", allowed_uses=["matching"])
+        self._remember("Is on a break until spring.", valid_until=(NOW + timedelta(days=30)).isoformat())
+        self._remember("Starts a job in Delhi.", valid_from=(NOW + timedelta(days=10)).isoformat())
+
+        rows = {row["known"]: row for row in card_memories(USER_ID, NOW)}
+
+        self.assertEqual(set(rows), {"Lives in Pune.", "Is on a break until spring.", "Starts a job in Delhi."})
+        zone = ZoneInfo("Asia/Kolkata")
+        self.assertEqual(rows["Is on a break until spring."]["until"], (NOW + timedelta(days=30)).astimezone(zone).date().isoformat())
+        self.assertEqual(rows["Starts a job in Delhi."]["from"], (NOW + timedelta(days=10)).astimezone(zone).date().isoformat())
+
+    def test_dates_are_the_users_days(self) -> None:
+        self._remember("Broke a tooth.", said="2026-10-20T20:00:00+00:00")  # 1:30 am on the 21st in India
+        self.assertEqual({row["known"]: row["date"] for row in card_memories(USER_ID, NOW)}["Broke a tooth."], "2026-10-21")
 
 
 if __name__ == "__main__":

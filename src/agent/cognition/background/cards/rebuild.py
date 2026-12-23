@@ -18,6 +18,8 @@ from agent.jobs.queue import schedule_job
 from agent.matching.notes import refresh_match_notes
 from agent.matching.style import rebuild_user_style
 from agent.memory_engine.memories.focus import focus_state, without_focus_lines
+from agent.memory_engine.memories.models import MemoryUse
+from agent.memory_engine.memories.retrieval import is_over
 from agent.memory_engine.memories.user_card import validate_user_card
 from agent.memory_engine.processing.service import claim_user_lease, release_user_lease
 from agent.providers import rebuild_user_card_text
@@ -109,11 +111,23 @@ async def _rebuild(user_id: str, now: datetime) -> dict[str, Any]:
 
 
 def card_memories(user_id: str, now: datetime) -> list[dict[str, Any]]:
-    """What the rebuild reads: active memories with their date and focus, newest first."""
+    """What the rebuild reads: the memories a reply may use, with their dates (the user's days) and
+    focus, newest first. The card is in every reply, so nothing else may come in through it."""
+    zone = user_zone(get_user_timezone(user_id))
+
+    def day(moment: datetime | None) -> str | None:
+        return moment.astimezone(zone).date().isoformat() if moment else None
+
     rows = []
     for memory in list_agent_memories(user_id):
-        if memory["status"] != "active" or memory.get("sensitivity") == "highly_sensitive":
+        if (
+            memory["status"] != "active"
+            or memory.get("sensitivity") == "highly_sensitive"
+            or MemoryUse.REPLY_CONTEXT.value not in set(memory.get("allowed_uses") or [])
+            or is_over(memory, now)
+        ):
             continue
+        starts = parse_time(memory.get("valid_from"))
         state = focus_state(memory, now)
         if state == "archived":
             state = "over"
@@ -125,7 +139,9 @@ def card_memories(user_id: str, now: datetime) -> list[dict[str, Any]]:
             {
                 "known": memory.get("statement") or str(memory.get("value")),
                 "kind": memory.get("kind"),
-                "date": said.date().isoformat() if said else None,
+                "date": day(said),
+                **({"from": day(starts)} if starts and starts > now else {}),
+                **({"until": day(parse_time(memory.get("valid_until")))} if memory.get("valid_until") else {}),
                 **({"focus": state} if state else {}),
                 "_rank": (said or now).timestamp(),
             }
