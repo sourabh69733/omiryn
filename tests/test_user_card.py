@@ -73,6 +73,13 @@ class ReplacedLinesTest(unittest.TestCase):
         old = {"statement": "Lives in Jaipur.", "value": "Jaipur"}
         self.assertEqual(without_replaced_lines("Lives in Jaipur\nWorks as a designer", [(old, None)]), "Works as a designer")
 
+    def test_a_line_of_one_word_goes_with_the_memory_that_said_it(self) -> None:
+        old = {"statement": "Is vegetarian.", "value": "vegetarian"}
+        card = "Vegetarian\nDesigner"
+        self.assertEqual(without_replaced_lines(card, [(old, None)]), "Designer")
+        self.assertEqual(without_replaced_lines(card, [(old, "Eats meat now.")]), "Designer")
+        self.assertEqual(without_replaced_lines(card, [(old, "Has been vegetarian since 2020.")]), card)
+
 
 class UserCardFlowTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:

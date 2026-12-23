@@ -29,7 +29,8 @@ def without_replaced_lines(card: str, replaced: list[tuple[dict[str, Any], str |
 
     `replaced` pairs each old memory with the text of what replaced it (None when retracted). A
     line goes when at least half its words, and two or more, are in the old memory and it is
-    closer to the old memory than to its replacement, so "Currently studying X" goes after
+    closer to the old memory than to its replacement (a line of one word: when only the old memory
+    says it), so "Currently studying X" goes after
     "Finished studying X" while a line already saying "Finished studying X" stays.
     """
     kept = []
@@ -42,6 +43,8 @@ def without_replaced_lines(card: str, replaced: list[tuple[dict[str, Any], str |
 
 def _is_stale(line: set[str], old: set[str], new: set[str]) -> bool:
     shared = line & old
+    if len(line) == 1:
+        return bool(shared) and not line & new
     if len(shared) < 2 or len(shared) / len(line) < 0.5:
         return False
     return _similarity(line, old) > _similarity(line, new)
