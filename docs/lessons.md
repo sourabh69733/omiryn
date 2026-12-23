@@ -286,5 +286,5 @@ Rule: a write that belongs to a chat calls `lock_own_chat` before anything else 
 2026-12-23 | found in: review
 What broke: the card filter compared whole texts, so "Works as a designer at Google" looked closer to the true "Works as a designer at Meta" than to the long rejected one, and short names (HP, UK) were not compared at all
 Fix: tests/test_user_card.py::KeptOffLinesTest::test_what_only_the_rejected_memory_says_goes
-Rule: to tell two facts apart, look at the words that differ, not at how much they share
+Rule: to tell two facts apart, look at the words that differ, not at how much they share; and test the filter on lines that mix a false fact with a true one
 ```
