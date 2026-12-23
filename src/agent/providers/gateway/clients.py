@@ -15,7 +15,7 @@ from agent.observability.usage import CHAT_REPLY
 from agent.providers.shared.errors import AgentProviderError, AgentProviderTruncationError
 from agent.providers.shared.messages import _compact_chat_reply, _provider_messages, flatten_tool_messages, has_tool_messages
 from agent.outputs.companion_response import textual_tool_arguments
-from .retry import post_with_retry
+from .retry import answer_body, post_with_retry
 from .registry import (
     provider_api_key,
     provider_base_url,
@@ -92,7 +92,7 @@ async def _openai_compatible_chat(
             response.raise_for_status()
             latency_ms = _elapsed_ms(started_at)
             logger.info("agent.%s.response status_code=%s", provider, response.status_code)
-            data = response.json()
+            data = answer_body(response, provider, "choices")
             choice = data["choices"][0]
             usage = data.get("usage") or {}
             raw_usage = {
@@ -300,7 +300,7 @@ async def _groq_chat(
             response.raise_for_status()
             latency_ms = _elapsed_ms(started_at)
             logger.info("agent.groq.response status_code=%s", response.status_code)
-            data = response.json()
+            data = answer_body(response, "groq", "choices")
             choice = data["choices"][0]
             usage = data.get("usage") or {}
             raw_usage = {
@@ -512,7 +512,7 @@ async def _ollama_chat(
             response = await client.post(f"{base_url}/api/chat", json=payload)
             response.raise_for_status()
             latency_ms = _elapsed_ms(started_at)
-            data = response.json()
+            data = answer_body(response, "ollama", "message")
             prompt_tokens = data.get("prompt_eval_count")
             completion_tokens = data.get("eval_count")
             _record_usage_event(
