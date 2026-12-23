@@ -19,6 +19,105 @@ Rule: <a one-line rule, or "none needed">
 
 ## Entries
 
+### A deleted memory lived on in what was made from it
+
+```text
+2026-12-22 | found in: review
+What broke: each delete path (message, memory, rejection, chat, upload) cleaned its own list of places, and all of them left some: the user card, the chat summary, notes, stored copies. Deleting a message also re-read the chat and learned deleted things again
+Fix: tests/test_forgetting.py; src/storage/forgetting.py is the one place that forgets
+Rule: something new made from messages or memories is added to storage/forgetting.py in the same change
+```
+
+### A background run saved what it had read before the user deleted it
+
+```text
+2026-12-22 | found in: review
+What broke: memory runs, upload reads and the card rebuild read, waited on a model for seconds, then wrote without looking again
+Fix: tests/test_forgetting.py; memories are saved in one transaction with a check of the chat, the card only over the card that was read
+Rule: after a model call, check that what was read is still true in the same transaction as the write
+```
+
+### True facts were dropped to keep Omi's inventions out
+
+```text
+2026-12-22 | found in: review
+What broke: word overlap decided that a memory was Omi's echo (a Hinglish fact Omi said back in English was dropped), one reused label dropped the new fact, and one bad operation dropped the whole batch
+Fix: tests/test_true_facts_kept.py
+Rule: code may ask whether a fact is doubtful; dropping one needs an answer about its meaning
+```
+
+### Certain crisis words were everyday Hinglish
+
+```text
+2026-12-22 | found in: review
+What broke: "kal college bunk marna chahta hu" got helplines with no model able to say no, and "khudkushi" was not known (src/agent/safety/crisis_words.py)
+Fix: tests/test_crisis_replies.py; the before and after counts are in docs/crisis-replies.md
+Rule: a word rule nobody can overrule is tried on everyday sentences too, not only on crises and known idioms
+```
+
+### The crisis check waited for the slow part of the turn, and read half the message
+
+```text
+2026-12-22 | found in: review
+What broke: memory and chat search ran before the check, a crash there lost its yes, long messages were cut and quotes never shown to it
+Fix: tests/test_crisis_outage.py, tests/test_crisis_replies.py
+Rule: a safety check starts first, depends on nothing else in the turn, and gets everything the person sent
+```
+
+### A helpline bubble Telegram refused was lost without a word
+
+```text
+2026-12-22 | found in: review
+What broke: the channel code logged a failed send and went on, while the chat showed the helplines as sent (src/api/routes/channel_replies.py)
+Fix: tests/test_telegram_channel.py
+Rule: a message that must arrive is retried, and kept as not delivered until it is
+```
+
+### Python's \w cut Hindi words in pieces
+
+```text
+2026-12-22 | found in: review
+What broke: \w leaves out Hindi vowel signs, so names matched inside other names and a Hindi chat search had no words, found the newest lines instead and told the model to answer from them
+Fix: tests/test_words_in_any_script.py
+Rule: match what users write with agent.shared.words, never \w or \b; a search with nothing to search for returns nothing
+```
+
+### One shared small word counted as relevant
+
+```text
+2026-12-22 | found in: review
+What broke: "what is the time in tokyo?" brought 9 of 12 unrelated memories, since "is", "in" and our own label "profile" counted as words in common, and they took the places of the right one
+Fix: tests/test_memory_v3_retrieval.py
+Rule: labels and purposes are ours; match only on what the memory says
+```
+
+### A reply landed above a message that was already read
+
+```text
+2026-12-22 | found in: review
+What broke: replies are saved after the message they answer, so a message sent meanwhile moves down, and proof that pointed at its place pointed at Omi's reply
+Fix: tests/test_reading_while_omi_writes.py
+Rule: anything that keeps a message's place reads only settled messages (agent.shared.waiting)
+```
+
+### Two dates were a day or half a day off
+
+```text
+2026-12-22 | found in: review
+What broke: an interview at 18:00 was "happened" at 09:00, because only days were compared, and the card rebuild sent UTC dates
+Fix: tests/test_memory_time.py, tests/test_memory_echo_and_card_rebuild.py
+Rule: a date for the model is the user's day; for today, compare the time too
+```
+
+### The contact form put an email in the address
+
+```text
+2026-12-22 | found in: review
+What broke: one localStorage call without a guard stopped landing.js in strict browsers, and the plain form then sent as GET
+Fix: apps/web/src/lib/landingApi.test.ts
+Rule: a form with personal data has method="post" in the HTML, whatever the script does
+```
+
 ### Editing one sentence of a section took the proof off the others
 
 ```text

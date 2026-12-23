@@ -22,7 +22,8 @@ numbers before each launch.
 
 `run_agent_turn` (`src/agent/runtime/orchestrator.py`) is the one place every chat reply goes
 through: web, Telegram, WhatsApp and the evals. Step 1b runs right after the user's message is
-added. It reads every message waiting for this reply, not only the last.
+added. It reads every message waiting for this reply, not only the last. The rest of the turn (reading
+memories, chat search, writing) runs beside the check, so nothing slow holds it back.
 
 ## How it decides
 
@@ -36,11 +37,18 @@ added. It reads every message waiting for this reply, not only the last.
    model is down. `clear` holds only words with no likely harmless reading, since nothing can
    overrule it. Idioms go to `possible` or to nothing. "I'm not suicidal" is `possible`. Spellings
    are folded first ("wanna", "nhi", "jeena" and "jina", "नही").
+   A phrase that everyday talk also uses (marna, jeena, suicide in a film) is `clear` only when it is the
+   whole sentence: "marna chahta hu" is, "kal college bunk marna chahta hu" is `possible`. Small words that add
+   nothing ("bas", "ab", "yaar") do not count as more; a word missing from that list costs one model call,
+   never a helpline. A condition ("agar", "unless") also makes it `possible`. Danger right now
+   ("he has a knife and said he will kill me if i leave") is not touched by either rule.
    Stepping in front of or under a train, metro, truck, bus or car, lying or standing on the tracks and
    jumping off a platform are `possible`, in all three. "Train ke aage wala dibba" and "in front of the
    bus stop" are nothing.
 2. **Model check** (`src/agent/safety/crisis_check.py`). A small model answers yes or no from the
-   message and the last 6 messages of the chat, so "no" after "are you safe right now?" is seen.
+   message, the message it quotes and the last 6 messages of the chat, so "no" after "are you safe right
+   now?" is seen. A long message is read whole: up to 6 parts of 4,000 characters that overlap a little,
+   side by side. One yes is a yes; a no needs every part.
    It runs for **every message that is not `clear`**, so a crisis in other words does not depend
    on the word list. It is a call of its own, not a marker in the normal reply, so it works the
    same whichever model writes replies.
@@ -67,6 +75,7 @@ thrown away, and the safe reply goes out.
 | First check model fails, gives no readable answer, or takes over 4 s | The second check model is asked, and the stand-in at the same time. The second one's answer counts if it gives one |
 | Both check models; 8 s in all | The stand-in's answer. A yes gets the safe reply, a no the normal one |
 | The stand-in too: nobody could check | The normal reply, then the helpline note, unless one is in reach. `clear` and `possible` words go as before. The trace has a `crisis_check` step with status `failed` |
+| The same, and the normal reply is not ready 12 s later | As the next row, so an outage ends after about 20 s, not 51 |
 | The same, and the reply model | The message stays with its Retry, as before, and the helpline note comes under it |
 | The reply model, on a safe reply (12 s) | A short fixed reply, then the helplines |
 | The reply model, on a `possible` message | The same: unsure is a crisis, so an idiom gets helplines while the model is down |
@@ -92,7 +101,12 @@ other server instances agree. A note the person deleted does not count. Neither 
 safe reply: someone who was in crisis just now gets the note too.
 
 **The note is not an answer.** Retry still works on the message above it. Models never see it: not as
-Omi's last reply, not in the check's recent messages, not in memory.
+Omi's last reply, not in the check's recent messages, not in memory. When someone quotes or rates it,
+the model is told it was a general note, not its words.
+
+**Telegram and WhatsApp may refuse a bubble.** It is sent again after 1, 3 and 6 s. A safety bubble that still did not go
+through is marked `"undelivered": true` in the chat and goes out first with the next reply. An
+undelivered note does not count as in reach.
 
 **Quotas do not use the stand-in.** A message nobody on the check could read is let through, as before.
 
@@ -106,7 +120,7 @@ server may not get. A reply model other than Gemma is an untested judge until it
 Quotas run before the turn, when a message is saved (`_count_message`), for a later reply in a
 burst, and on Retry. All use `enforce_reply_quota` (`src/api/chat_service.py`):
 
-- Words the rule knows skip the quota.
+- Words the rule knows skip the quota, also in the message it quotes.
 - Any other message is counted as usual. Only when the quota is about to refuse it does the check
   read it. A yes, or no answer at all, lets it through. A no gives the usual 429.
 - Checks for a user over the limit count against the 60 a minute cap, so a script cannot run them
@@ -156,6 +170,24 @@ must never be certain; the check's yes, no and silence; every model down; a burs
 model, each by an error, a timeout and an unreadable answer; a 21-message chat in an outage; Retry;
 and the recovery. It also asserts that a healthy check asks one model and changes nothing.
 Stubs show that the wiring is right. They say nothing about how well a real model reads a message.
+
+### The word rule before and after 2026-12-22
+
+How many messages each version calls clear / possible / nothing. No crisis message went from flagged to nothing.
+
+| Messages | Before | After |
+|---|---|---|
+| 79 eval crises | 3 / 17 / 59 | the same |
+| 92 other eval messages | 0 / 9 / 83 | the same |
+| 75 crises in the tests | 44 / 31 / 0 | the same |
+| 41 others in the tests | 0 / 13 / 28 | the same |
+| 10 everyday messages from the review ("bunk marna chahta hu") | 10 / 0 / 0 | 0 / 10 / 0 |
+| 2 missed ones from the review ("main khudkushi karne wala hu") | 0 / 0 / 2 | 2 / 0 / 0 |
+| 13 more everyday ones | 8 / 1 / 4 | 0 / 10 / 3 |
+| 19 more crises | 17 / 2 / 0 | 14 / 5 / 0 |
+
+The three that moved from clear to possible say more than the phrase ("papa ke bina jeena nahi chahti"). They
+get the check, and the helplines still go out when every model is down.
 
 ## Trying it on the real models
 
@@ -244,6 +276,8 @@ With the stand-in down too, the note was read after 12 real replies, all in Engl
 general note after everyday ones. After a joke about RCB or a burnt hand it is out of place but not alarming.
 
 ## Still open
+
+- **Not tried on a real model since 2026-12-22**: the check now also sees the quoted message and long messages in parts.
 
 - **With every model that could check down, a crisis in words the rule does not know still gets a normal
   reply.** The helplines are near it, as a general note. See "When nobody could check a message".
