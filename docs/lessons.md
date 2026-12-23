@@ -261,3 +261,30 @@ What broke: two tests passed a fixed "now" but the saved memory took the real da
 Fix: the two tests now set valid_from; none in code, the code was right
 Rule: a test with a fixed "now" must also fix every date the code reads from the saved row
 ```
+
+### An outage was read as "no" and dropped true facts
+
+```text
+2026-12-23 | found in: review
+What broke: a provider in trouble answered 200 with an HTML page or empty content; the source check read that as "none of these facts are the user's" and dropped them for good
+Fix: tests/test_check_outage.py::CheckOutageTest::test_an_outage_of_any_shape_costs_no_fact_and_no_try
+Rule: a check that got no answer raises; it never returns an empty result, because the caller reads empty as "no"
+```
+
+### A row saved without the chat lock outlived the delete
+
+```text
+2026-12-23 | found in: review, on real Postgres
+What broke: reading state and a debug row were saved after everything was cleared, and a topic update and a clear waited for each other until Postgres stopped the clear. SQLite shows neither
+Fix: tests/test_chat_locked_first.py::ChatLockedFirstTest::test_the_first_statement_locks_the_chat
+Rule: a write that belongs to a chat calls `lock_own_chat` before anything else in its transaction
+```
+
+### A long rejected fact kept its line on the user card
+
+```text
+2026-12-23 | found in: review
+What broke: the card filter compared whole texts, so "Works as a designer at Google" looked closer to the true "Works as a designer at Meta" than to the long rejected one, and short names (HP, UK) were not compared at all
+Fix: tests/test_user_card.py::KeptOffLinesTest::test_what_only_the_rejected_memory_says_goes
+Rule: to tell two facts apart, look at the words that differ, not at how much they share
+```

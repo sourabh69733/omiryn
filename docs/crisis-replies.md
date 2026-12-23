@@ -106,8 +106,9 @@ the model is told it was a general note, not its words.
 
 **Telegram and WhatsApp may not take a bubble** (`src/channels/sending.py`). It is sent again after 1, 3
 and 6 s when the app was busy or could not be reached. It is not repeated when the app refused it, or gave
-no answer in time: the app may have it already. A safety bubble gets one more try then, and one that still
-did not surely go through is marked `"undelivered": true` in the chat and goes out first with the next reply, for one day. So the helplines may
+no answer in time: the app may have it already. A safety bubble gets one more try then, the helplines after a
+failed reply too. It is marked `"undelivered": true` in the chat before the first try, and the mark goes only when the app took it, so it survives a
+server that stops while it still tries. A marked bubble goes out first with the next reply, for one day. So the helplines may
 come twice; that is better than missing them. An undelivered note does not count as in reach, and is left out when the
 next reply brings a new note.
 
