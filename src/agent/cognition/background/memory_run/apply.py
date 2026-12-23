@@ -28,8 +28,8 @@ logger = logging.getLogger(__name__)
 def update_user_card(user_id: str, new_card: str | None, current: CardSnapshot, replaced_ids: dict[str, str | None]) -> None:
     """Writes the model's card (or the current one), without lines about a finished focus, a memory
     this batch replaced, or one the user rejected or switched off for chats. The model sometimes
-    updates a memory but returns no new card; its old line must not stay. Written only over the card the model was shown: if it was emptied or
-    rebuilt meanwhile, the one there now is newer than this one."""
+    updates a memory but returns no new card; its old line must not stay. Written only over the
+    card the model was shown: if it was emptied or rebuilt meanwhile, the one there now is newer."""
     memories = list_agent_memories(user_id)
     focus = [memory for memory in memories if memory.get("focus") and memory.get("status") == "active"]
     replaced = [(memory, replaced_ids[memory["id"]]) for memory in memories if memory["id"] in replaced_ids]

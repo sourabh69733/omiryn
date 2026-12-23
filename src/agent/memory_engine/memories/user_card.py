@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from agent.memory_engine.memories.models import MemoryStatus, MemoryUse
+from agent.shared.words import words
 
 MAX_USER_CARD_CHARS = 900
-_WORD = re.compile(r"[a-z0-9]+")
 
 
 def validate_user_card(raw: Any) -> str | None:
@@ -29,18 +28,12 @@ def validate_user_card(raw: Any) -> str | None:
 def without_replaced_lines(card: str, replaced: list[tuple[dict[str, Any], str | None]]) -> str:
     """Drop card lines that still say what a memory replaced or retracted in this batch said.
 
-    `replaced` pairs each old memory with the text of what replaced it (None when retracted). A
-    line goes when at least half its words, and two or more, are in the old memory and it is
-    closer to the old memory than to its replacement (a line of one word: when only the old memory
-    says it), so "Currently studying X" goes after
-    "Finished studying X" while a line already saying "Finished studying X" stays.
+    `replaced` pairs each old memory with the text of what replaced it (None when retracted), so
+    "Currently studying X" goes after "Finished studying X" while a line already saying "Finished
+    studying X" stays.
     """
-    kept = []
-    for line in card.splitlines():
-        words = _words(line)
-        if not any(_is_stale(words, _words(_memory_text(old)), _words(new or "")) for old, new in replaced):
-            kept.append(line)
-    return "\n".join(kept)
+    pairs = [(_memory_text(old), [new] if new else []) for old, new in replaced]
+    return "\n".join(line for line in card.splitlines() if not any(_says_old(line, old, now) for old, now in pairs))
 
 
 def kept_off_card(memory: dict[str, Any]) -> bool:
@@ -52,16 +45,35 @@ def kept_off_card(memory: dict[str, Any]) -> bool:
 
 
 def without_kept_off_lines(card: str, memories: list[dict[str, Any]]) -> str:
-    """Drop card lines that say what a kept-off memory says. A line that fits a memory a reply may
-    use at least as well stays: "Works at Meta" is not the rejected "Works at Google"."""
-    off = [_words(_memory_text(memory)) for memory in memories if kept_off_card(memory)]
-    if not off:
-        return card
-    usable = [_words(_memory_text(memory)) for memory in memories if memory.get("status") == MemoryStatus.ACTIVE.value and not kept_off_card(memory)] or [set()]
-    return "\n".join(line for line in card.splitlines() if not any(all(_is_stale(_words(line), old, new) for new in usable) for old in off))
+    """Drop card lines that say what a kept-off memory says and not what one a reply may use says:
+    "Works at Meta" is not the rejected "Works at Google"."""
+    off = [_memory_text(memory) for memory in memories if kept_off_card(memory)]
+    usable = [_memory_text(memory) for memory in memories if memory.get("status") == MemoryStatus.ACTIVE.value and not kept_off_card(memory)]
+    return "\n".join(line for line in card.splitlines() if not any(_says_old(line, old, usable) for old in off))
 
 
-def _is_stale(line: set[str], old: set[str], new: set[str]) -> bool:
+def _says_old(line: str, old: str, now: list[str]) -> bool:
+    """Whether a card line says what an old memory said and not what is true `now`. In doubt it
+    goes: the memory behind a true line is still recalled, and the next rebuild writes it again."""
+    said, was, true = set(words(line)), set(words(old)), [set(words(text)) for text in now]
+    long = _long(said)
+    # Short words count only when the long ones are all the old memory's too, as in "Works at HP".
+    telling = said if long <= was else long
+    if any(telling & was & new and len(telling & new) >= len(telling & was) and telling & new - was for new in true):
+        # Something true on the same subject explains the line as well, with a word of its own.
+        return False
+    if all(_is_closer(long, _long(was), _long(new)) for new in true or [set()]):
+        return True
+    # However much longer the old memory is: the line is about the same thing and holds a word that
+    # only the old memory has, like "Google" in "Designer at Google".
+    shared = long & was
+    about_it = len(shared) >= min(2, len(long)) and len(shared) >= len(long) / 2
+    return about_it and bool((telling & was).difference(*true))
+
+
+def _is_closer(line: set[str], old: set[str], new: set[str]) -> bool:
+    """At least half the line's words, and two or more, are in the old memory and it is closer to
+    that than to the new one (a line of one word: when only the old memory says it)."""
     shared = line & old
     if len(line) == 1:
         return bool(shared) and not line & new
@@ -78,8 +90,8 @@ def _memory_text(memory: dict[str, Any]) -> str:
     return f"{memory.get('statement') or ''} {memory.get('value') or ''}"
 
 
-def _words(text: str) -> set[str]:
-    return {word for word in _WORD.findall(text.lower()) if len(word) > 2}
+def _long(found: set[str]) -> set[str]:
+    return {word for word in found if len(word) > 2}
 
 
 __all__ = ["MAX_USER_CARD_CHARS", "kept_off_card", "validate_user_card", "without_kept_off_lines", "without_replaced_lines"]
