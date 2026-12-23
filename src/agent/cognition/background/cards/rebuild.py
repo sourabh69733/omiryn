@@ -20,7 +20,7 @@ from agent.matching.style import rebuild_user_style
 from agent.memory_engine.memories.focus import focus_state, without_focus_lines
 from agent.memory_engine.memories.models import MemoryUse
 from agent.memory_engine.memories.retrieval import is_over
-from agent.memory_engine.memories.user_card import validate_user_card
+from agent.memory_engine.memories.user_card import validate_user_card, without_kept_off_lines
 from agent.memory_engine.processing.service import claim_user_lease, release_user_lease
 from agent.providers import rebuild_user_card_text
 from agent.shared.clock import utc_now
@@ -92,7 +92,8 @@ async def _rebuild(user_id: str, now: datetime) -> dict[str, Any]:
     memories = card_memories(user_id, now)
     if not memories:
         return {"status": "nothing_to_build"}
-    current = before.card
+    known = list_agent_memories(user_id)
+    current = without_kept_off_lines(before.card, known)
     zone = user_zone(get_user_timezone(user_id))
     raw = await rebuild_user_card_text(
         json.dumps({"today": now.astimezone(zone).date().isoformat(), "memories": memories, "current_user_card": current}, ensure_ascii=False),
@@ -102,7 +103,7 @@ async def _rebuild(user_id: str, now: datetime) -> dict[str, Any]:
     if not card:
         return {"status": "no_card"}
     focus = [memory for memory in list_agent_memories(user_id) if memory.get("focus") and memory.get("status") == "active"]
-    card = without_focus_lines(card, focus)
+    card = without_kept_off_lines(without_focus_lines(card, focus), list_agent_memories(user_id))
     if not set_user_card(user_id, card, rebuilt=True, over=before):
         # Something was forgotten, or saved, while the model wrote: this card may still hold it.
         return _again(user_id, "card_changed", _CHANGED_RETRY_SECONDS)

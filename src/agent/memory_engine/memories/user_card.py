@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from agent.memory_engine.memories.models import MemoryStatus, MemoryUse
@@ -47,9 +48,33 @@ def kept_off_card(memory: dict[str, Any]) -> bool:
 def without_kept_off_lines(card: str, memories: list[dict[str, Any]]) -> str:
     """Drop card lines that say what a kept-off memory says and not what one a reply may use says:
     "Works at Meta" is not the rejected "Works at Google"."""
-    off = [_memory_text(memory) for memory in memories if kept_off_card(memory)]
+    off = [memory for memory in memories if kept_off_card(memory)]
     usable = [_memory_text(memory) for memory in memories if memory.get("status") == MemoryStatus.ACTIVE.value and not kept_off_card(memory)]
-    return "\n".join(line for line in card.splitlines() if not any(_says_old(line, old, usable) for old in off))
+    return "\n".join(line for line in card.splitlines() if not any(_says_kept_off(line, old, usable) for old in off))
+
+
+def _says_kept_off(line: str, off: dict[str, Any], usable: list[str]) -> bool:
+    """What only the kept-off memory says is looked for first, so a line that adds something true to
+    it goes too: "Works at HP in Pune". Its names tell the most, however short."""
+    said, known = set(words(line)), set(words(" ".join(usable)))
+    names = _names(off) - known
+    if names & said:
+        return True
+    if names and any(said & _names({"statement": text}) - names - set(words(_memory_text(off))) for text in usable):
+        # It names something true instead of what the kept-off memory names.
+        return False
+    whole = _long(set(words(str(off.get("statement") or off.get("value") or ""))))
+    if whole <= said and whole - known:
+        return True
+    return _says_old(line, _memory_text(off), usable)
+
+
+def _names(memory: dict[str, Any]) -> set[str]:
+    """The people, places and things a memory names: its `about`, and words with a capital letter
+    that do not open a sentence."""
+    text = str(memory.get("statement") or memory.get("value") or "")
+    named = [word for sentence in re.split(r"[.!?\n]", text) for word in sentence.split()[1:] if word.lstrip("('\"")[:1].isupper()]
+    return set(words(" ".join([*map(str, memory.get("about") or []), *named])))
 
 
 def _says_old(line: str, old: str, now: list[str]) -> bool:

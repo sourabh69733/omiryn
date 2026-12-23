@@ -172,6 +172,18 @@ class ForgottenMeanwhileTest(unittest.IsolatedAsyncioTestCase):
         await self._run(_answer(user_card="Works as a designer at Google.\nWorks as a designer at Meta.\nHas a cat."), "second")
         self.assertEqual(get_user_card(USER), "Works as a designer at Meta.\nHas a cat.")
 
+    async def test_a_rebuild_neither_reads_nor_writes_a_rejected_line(self) -> None:
+        _chat([{"role": "user", "content": "I work at HP"}, {"role": "user", "content": "I live in Pune"}])
+        rejected = _memory("work", "Works at HP.")
+        _memory("home", "Lives in Pune.", 1)
+        review_agent_memory(rejected, USER, "disagree")
+        set_user_card(USER, "Works at HP in Pune.\nLives in Pune.")
+        answer = AsyncMock(return_value={"user_card": "Works at HP in Pune.\nLives in Pune."})
+        with patch("agent.cognition.background.cards.rebuild.rebuild_user_card_text", answer):
+            await rebuild_user_card(USER)
+        self.assertNotIn("HP", answer.await_args.args[0])
+        self.assertEqual(get_user_card(USER), "Lives in Pune.")
+
     async def test_the_card_writers_are_told_what_to_keep_off(self) -> None:
         _chat(SMOKING)
         update_agent_memory_allowed_uses(_memory("smoking", "Smokes daily."), USER, ["matching"])
