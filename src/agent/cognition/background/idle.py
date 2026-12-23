@@ -19,6 +19,7 @@ from agent.memory_engine.search import index_chat
 
 from agent.cognition.background.cards.rebuild import schedule_card_rebuild
 from agent.shared.clock import utc_now_iso
+from agent.shared.waiting import is_waiting
 
 from agent.cognition.background.uploads.read import mark_upload_progress, read_upload
 from agent.cognition.background.memory_run.service import (
@@ -112,6 +113,9 @@ async def run_memory_flush_job(job: dict[str, Any]) -> dict[str, Any]:
         return {"status": "temporary_chat", "operation_count": 0}
     messages = list(conversation.get("messages") or [])
     if not has_pending_background_cognition(conversation_id, user_id, messages):
+        if any(is_waiting(message) for message in messages):
+            # Omi is still writing; a reply that fails would otherwise leave these unread.
+            schedule_job(MEMORY_FLUSH_JOB, user_id, conversation_id, delay_seconds=_BUSY_RETRY_SECONDS)
         return {"status": "no_pending_messages", "operation_count": 0}
     if conversation.get("import_source_id") and _processed_through(conversation_id, user_id) == -1:
         # A fresh upload is read all at once, in parallel parts, instead of 7 lines per run.

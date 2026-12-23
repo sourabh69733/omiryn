@@ -54,6 +54,7 @@ from agent.memory_engine.processing.service import (
 )
 from agent.observability.usage import BACKGROUND_COGNITION, MEMORY_SHADOW_EXTRACT
 from agent.providers import analyze_background_cognition
+from agent.shared.waiting import settled_messages
 from storage import (
     CardSnapshot,
     ChatChangedError,
@@ -85,7 +86,7 @@ def _pending_background_cognition_batch(
     return build_memory_batch(
         conversation_id=conversation_id,
         user_id=user_id,
-        messages=messages,
+        messages=settled_messages(messages),
         state=state,
         context_overlap=context_overlap(),
         max_meaningful_user_messages=background_cognition_threshold(),
