@@ -22,6 +22,7 @@ from agent.shared.memory_models import (
 from security.encryption import decrypt_json, maybe_encrypt_json
 
 from .conversations import lock_messages
+from .chat_lock import lock_own_chat
 from .database import ENGINE
 from .schema import (
     agent_conversations,
@@ -277,7 +278,7 @@ def apply_agent_memory_operation_batch(
     _validate_batch_operations(operations)
 
     with ENGINE.begin() as connection:
-        _require_owned_conversation(connection, conversation_id, user_id)
+        lock_own_chat(connection, conversation_id, user_id)
         if still_says is not None and not still_says(lock_messages(connection, user_id, conversation_id) or []):
             raise ChatChangedError("the chat changed while it was being read")
         existing = _application_rows(connection, user_id, conversation_id, batch_key)
@@ -640,17 +641,6 @@ def _batch_result(connection, rows, *, idempotent: bool) -> dict[str, Any]:
         "deferred_count": 0,
         "memories": memories,
     }
-
-
-def _require_owned_conversation(connection, conversation_id: str, user_id: str) -> None:
-    found = connection.execute(
-        select(agent_conversations.c.id).where(
-            agent_conversations.c.id == conversation_id,
-            agent_conversations.c.user_id == user_id,
-        )
-    ).first()
-    if not found:
-        raise ValueError("conversation was not found for this user")
 
 
 def _record_from_create_payload(payload: dict[str, Any]) -> MemoryRecord:

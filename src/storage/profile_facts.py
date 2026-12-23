@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from security.encryption import decrypt_json, maybe_encrypt_json
 from agent.shared.fact_taxonomy import canonical_fact_type
 
+from .chat_lock import lock_own_chat
 from .database import ENGINE
 from .schema import data_point_extraction_debug, data_point_feedback, profile_facts
 from .utils import _isoformat_utc, _require_user_id
@@ -309,7 +310,9 @@ def list_data_point_feedback(
     return [_data_point_feedback_from_row(row) for row in rows]
 
 
-def save_data_point_extraction_debug(entry: dict[str, Any]) -> dict[str, Any]:
+def save_data_point_extraction_debug(entry: dict[str, Any], *, only_with_chat: bool = False) -> dict[str, Any] | None:
+    """`only_with_chat` is for a row about a chat (`source_id`): it holds what was learned there, so
+    it is not saved, and None is returned, once the chat is gone."""
     user_id = _require_user_id(entry.get("user_id"), "data point extraction debug")
     payload = {
         "id": entry.get("id") or str(uuid4()),
@@ -324,6 +327,11 @@ def save_data_point_extraction_debug(entry: dict[str, Any]) -> dict[str, Any]:
         "metadata_json": maybe_encrypt_json(user_id, entry.get("metadata") or {}),
     }
     with ENGINE.begin() as connection:
+        if only_with_chat:
+            try:
+                lock_own_chat(connection, str(payload["source_id"]), user_id)
+            except ValueError:
+                return None
         connection.execute(data_point_extraction_debug.insert().values(**payload))
         row = connection.execute(
             select(data_point_extraction_debug).where(

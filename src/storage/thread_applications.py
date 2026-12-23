@@ -12,9 +12,9 @@ from security.encryption import decrypt_json, maybe_encrypt_json
 from .conversation_threads import (
     ConversationStateConflictError,
     _protected_thread_values,
-    _require_owned_conversation,
     _thread_from_row,
 )
+from .chat_lock import lock_own_chat
 from .database import ENGINE
 from .schema import (
     conversation_states,
@@ -58,7 +58,7 @@ def apply_thread_operation_once(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f"unsupported thread operation: {operation_kind or 'missing'}")
 
     with ENGINE.begin() as connection:
-        _require_owned_conversation(connection, conversation_id, user_id)
+        lock_own_chat(connection, conversation_id, user_id)
         existing = connection.execute(
             select(thread_operation_applications).where(
                 thread_operation_applications.c.user_id == user_id,
@@ -171,7 +171,7 @@ def _update_thread(connection, user_id: str, operation: dict[str, Any]):
     if not current:
         raise ValueError("conversation thread was not found for this user")
     if changes.get("last_conversation_id"):
-        _require_owned_conversation(connection, changes["last_conversation_id"], user_id)
+        lock_own_chat(connection, changes["last_conversation_id"], user_id)
     if changes.get("status") in {"paused", "completed", "blocked_by_user"}:
         active_state = connection.execute(
             select(conversation_states.c.conversation_id).where(

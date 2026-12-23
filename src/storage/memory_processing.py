@@ -11,10 +11,10 @@ from sqlalchemy.exc import IntegrityError
 
 from security.encryption import decrypt_json, maybe_encrypt_json
 
+from .chat_lock import lock_own_chat
 from .database import ENGINE
 from .schema import (
     memory_batch_failures,
-    agent_conversations,
     memory_processing_leases,
     memory_processing_states,
 )
@@ -50,7 +50,7 @@ def claim_memory_processing_batch(
     expires_at = now + timedelta(seconds=lease_seconds)
     try:
         with ENGINE.begin() as connection:
-            _require_owned_conversation(connection, conversation_id, user_id)
+            lock_own_chat(connection, conversation_id, user_id)
             connection.execute(
                 memory_processing_leases.insert().values(
                     batch_key=batch_key,
@@ -73,7 +73,7 @@ def claim_memory_processing_batch(
         pass
 
     with ENGINE.begin() as connection:
-        _require_owned_conversation(connection, conversation_id, user_id)
+        lock_own_chat(connection, conversation_id, user_id)
         current = connection.execute(
             select(memory_processing_leases).where(
                 memory_processing_leases.c.batch_key == batch_key,
@@ -234,7 +234,7 @@ def save_memory_processing_state(
         handoff[FACTS_THROUGH] = facts_through
 
     with ENGINE.begin() as connection:
-        _require_owned_conversation(connection, conversation_id, user_id)
+        lock_own_chat(connection, conversation_id, user_id)
         current = connection.execute(
             select(memory_processing_states).where(
                 memory_processing_states.c.conversation_id == conversation_id,
@@ -350,7 +350,7 @@ def reset_memory_processing_state(conversation_id: str, user_id: str) -> None:
     vibe lines and threads stay; the rerun reinforces what it finds again instead of copying it.
     """
     with ENGINE.begin() as connection:
-        _require_owned_conversation(connection, conversation_id, user_id)
+        lock_own_chat(connection, conversation_id, user_id)
         for table in (memory_processing_states, memory_processing_leases):
             connection.execute(
                 table.delete().where(
@@ -366,8 +366,12 @@ def record_memory_batch_failure(
     user_id: str,
     error: str,
 ) -> int:
-    """Count one content failure for this batch; returns how many it has had."""
+    """Count one content failure for this batch; returns how many it has had, 0 when the chat is gone."""
     with ENGINE.begin() as connection:
+        try:
+            lock_own_chat(connection, conversation_id, user_id)
+        except ValueError:
+            return 0
         current = connection.execute(
             select(memory_batch_failures.c.attempts).where(
                 memory_batch_failures.c.batch_key == batch_key,
@@ -402,17 +406,6 @@ def memory_batch_attempts(batch_key: str, user_id: str) -> int:
             ).scalar()
             or 0
         )
-
-
-def _require_owned_conversation(connection, conversation_id: str, user_id: str) -> None:
-    found = connection.execute(
-        select(agent_conversations.c.id).where(
-            agent_conversations.c.id == conversation_id,
-            agent_conversations.c.user_id == user_id,
-        )
-    ).first()
-    if not found:
-        raise ValueError("conversation was not found for this user")
 
 
 def _state_from_row(row: Any) -> dict[str, Any]:
