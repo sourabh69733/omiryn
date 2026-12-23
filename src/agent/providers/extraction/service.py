@@ -466,11 +466,10 @@ async def compare_memories(text: str, *, conversation_id: str, timeout_seconds: 
 async def _memory_check(
     system_prompt: str, request_kind: str, field: str, text: str, conversation_id: str, timeout_seconds: float | None
 ) -> dict[str, Any]:
-    """The first check model that gives a readable answer. {} when they answered but none could be
-    read; raises when none could be reached."""
+    """The first check model that gives a readable answer. {} when all answered and none could be
+    read; raises when there is no answer and one could not be reached, since it may know later."""
     models = request_check_models(_provider_name())
     failed: Exception | None = None
-    answered = False
     for name in models:
         try:
             raw = await _upload_call(system_prompt, request_kind, text, conversation_id, name, timeout_seconds)
@@ -478,10 +477,9 @@ async def _memory_check(
             logger.warning("agent.memory_check.model_failed kind=%s model=%s error=%s", request_kind, name, type(error).__name__)
             failed = error
             continue
-        answered = True
         if isinstance(raw, dict) and field in raw:
             return raw
-    if failed is not None and not answered:
+    if failed is not None:
         raise failed
     return {}
 
