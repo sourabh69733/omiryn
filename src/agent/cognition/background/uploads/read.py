@@ -24,10 +24,9 @@ from typing import Any
 
 from agent.memory_engine.memories.application import apply_validated_memory_analysis_v3
 from agent.memory_engine.memories.embeddings import index_agent_memories
-from agent.memory_engine.memories.focus import without_focus_lines
 from agent.memory_engine.memories.operations import MemoryAddProposal, MemoryAnalysisV3
 from agent.memory_engine.memories.same_key import settle_same_keys
-from agent.memory_engine.memories.user_card import validate_user_card, without_replaced_lines
+from agent.memory_engine.memories.user_card import validate_user_card
 from agent.memory_engine.memories.vibe import vibe_texts
 from agent.memory_engine.processing.context import build_memory_batch
 from agent.memory_engine.processing.models import MemoryBatch, MemoryHandoff, MemoryProcessingState
@@ -42,14 +41,14 @@ from agent.providers import analyze_upload_merge, analyze_upload_part
 from agent.shared.clock import utc_now_iso
 from agent.shared.timeline import user_zone
 from agent.shared.forgotten import without_forgotten
-from storage import ChatChangedError, get_user_timezone, list_agent_memories, sweep_forgotten
+from storage import ChatChangedError, get_user_timezone, sweep_forgotten
 from storage.context_sources import get_context_source_metadata, update_context_source_metadata
 from storage.upload_digests import save_upload_digest
-from storage.user_cards import read_user_card, set_user_card
+from storage.user_cards import read_user_card
 from storage.vibe_cards import get_vibe_card
 
 from agent.cognition.background.uploads.person_card import build_person_card
-from agent.cognition.background.memory_run.apply import apply_vibe, replaced_memory_ids
+from agent.cognition.background.memory_run.apply import apply_vibe, replaced_memory_ids, update_user_card
 from agent.cognition.background.memory_run.inputs import existing_memory_context
 from agent.cognition.background.memory_run.service import CHAT_CHANGED, require_same_chat
 from agent.cognition.background.memory_run.settings import context_overlap, timeout_seconds
@@ -288,12 +287,7 @@ async def _save_after(whole: MemoryBatch, applied: Any, operations: tuple[Any, .
     card = validate_user_card(card_lines(merge.get("user_card")))
     replaced_ids = replaced_memory_ids(operations)
     if card or replaced_ids:
-        memories = list_agent_memories(user_id)
-        focus = [memory for memory in memories if memory.get("focus") and memory.get("status") == "active"]
-        replaced = [(memory, replaced_ids[memory["id"]]) for memory in memories if memory["id"] in replaced_ids]
-        new_card = without_replaced_lines(without_focus_lines(card or context["card"].card, focus), replaced)
-        if new_card != context["card"].card:
-            set_user_card(user_id, new_card, over=context["card"])
+        update_user_card(user_id, card, context["card"], replaced_ids)
     updates = merge_vibe(merge.get("vibe"), gathered.vibe, memory_proof(whole, gathered.candidates))
     if updates and context["vibe"] is not None:
         await apply_vibe(whole, context["vibe"], updates)

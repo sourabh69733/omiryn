@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from agent.cognition.background.cards.rebuild import rebuild_user_card
 from agent.cognition.background.idle import run_memory_flush_job
+from agent.cognition.background.memory_run.inputs import existing_memory_context
 from agent.cognition.background.memory_run.service import run_background_cognition
 from agent.cognition.background.uploads import chat_read
 from agent.jobs.worker import _job_handlers
@@ -21,6 +22,7 @@ from agent.matching.notes import NOTE_KINDS, NOTES_VERSION, add_upload_to_notes,
 from agent.memory_engine.processing.service import get_processing_state
 from agent.memory_engine.search import chat_index
 from agent.providers.extraction import service as extraction
+from agent.providers.shared.errors import NoReadableAnswerError
 from security.encryption import decrypt_json
 from storage import (
     delete_conversation,
@@ -161,7 +163,45 @@ class ForgottenMeanwhileTest(unittest.IsolatedAsyncioTestCase):
                 await self._run(_answer(user_card="Smokes daily.\nRuns every morning."), "second")
                 self.assertEqual(get_user_card(USER), "Runs every morning.")
 
+    async def test_a_corrected_fact_keeps_its_card_line(self) -> None:
+        _chat([{"role": "user", "content": "I work as a designer at Google"}, {"role": "user", "content": "sorry, at Meta"}])
+        wrong = _memory("work", "Works as a designer at Google.")
+        review_agent_memory(wrong, USER, "disagree")
+        _memory("work.now", "Works as a designer at Meta.", 1)
+        _chat([{"role": "user", "content": "I got a cat"}], "second")
+        await self._run(_answer(user_card="Works as a designer at Google.\nWorks as a designer at Meta.\nHas a cat."), "second")
+        self.assertEqual(get_user_card(USER), "Works as a designer at Meta.\nHas a cat.")
+
+    async def test_the_card_writers_are_told_what_to_keep_off(self) -> None:
+        _chat(SMOKING)
+        update_agent_memory_allowed_uses(_memory("smoking", "Smokes daily."), USER, ["matching"])
+        _memory("dog", "Has a dog.", 2)
+        shown = {memory["statement"]: memory.get("keep_off_card") for memory in existing_memory_context(USER, 3, "smoke dog")}
+        self.assertEqual(shown, {"Smokes daily.": True, "Has a dog.": None})
+
     # Uploads.
+    async def test_an_upload_does_not_put_a_switched_off_memory_on_the_card(self) -> None:
+        _chat(SMOKING, "first")
+        update_agent_memory_allowed_uses(_memory("smoking", "Smokes daily.", chat="first"), USER, ["matching"])
+        _chat(UPLOAD, import_source_id="upload")
+        merged: list[dict] = []
+
+        async def merge(text: str, **_: object) -> dict:
+            merged.append(json.loads(text))
+            return {"summary": "A trip.", "user_card": "Smokes daily.\nGoes to Goa in May."}
+
+        read = "agent.cognition.background.uploads.read."
+        part = {"memories": [], "threads": [{"title": "Goa trip", "summary": "They plan Goa.", "lines": [2]}], "about_other": [], "plans": [{"what": "Goa in May", "lines": [2]}]}
+        with (
+            patch(read + "analyze_upload_part", AsyncMock(return_value=part)),
+            patch(read + "analyze_upload_merge", side_effect=merge),
+            patch(read + "build_person_card", AsyncMock(return_value={})),
+            patch(read + "RETRY_WAITS", (0.0, 0.0)),
+        ):
+            await run_memory_flush_job({"conversation_id": CHAT, "user_id": USER})
+        self.assertTrue(merged[0]["existing_memories"][0]["keep_off_card"])
+        self.assertEqual(get_user_card(USER), "Goes to Goa in May.")
+
     async def test_an_upload_deleted_while_it_is_read_leaves_no_digest(self) -> None:
         _chat(UPLOAD, import_source_id="upload")
 
@@ -235,14 +275,17 @@ class ForgottenMeanwhileTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Pune", logged)
 
     async def test_proof_that_could_not_be_dropped_is_dropped_by_a_job(self) -> None:
-        _chat(SMOKING)
-        update_vibe_card(USER, {"humor": {"text": "Jokes about smoking.", "evidence": [{"conversation_id": CHAT, "message_index": 0}]}})
-        with patch("storage.vibe_cards.drop_vibe_proof_from_conversation", side_effect=RuntimeError("busy")):
-            delete_conversation_messages(USER, CHAT, [0])
-        self.assertIn("humor", get_vibe_card(USER)["areas"])
-        job = get_agent_job(f"{FORGET_PROOF_JOB}:{USER}:{CHAT}")
-        await _job_handlers()[FORGET_PROOF_JOB](job)
-        self.assertNotIn("humor", get_vibe_card(USER)["areas"])
+        for how, forget in {"message": lambda: delete_conversation_messages(USER, CHAT, [0]), "chat": lambda: delete_conversation(CHAT, USER)}.items():
+            with self.subTest(how):
+                reset_db()
+                _chat(SMOKING)
+                update_vibe_card(USER, {"humor": {"text": "Jokes about smoking.", "evidence": [{"conversation_id": CHAT, "message_index": 0}]}})
+                with patch("storage.vibe_cards.drop_vibe_proof_from_conversation", side_effect=RuntimeError("busy")):
+                    self.assertTrue(forget())
+                self.assertIn("humor", get_vibe_card(USER)["areas"])
+                job = get_agent_job(f"{FORGET_PROOF_JOB}:{USER}:{CHAT}")
+                await _job_handlers()[FORGET_PROOF_JOB](job)
+                self.assertNotIn("humor", get_vibe_card(USER)["areas"])
 
     async def test_rejecting_twice_forgets_once(self) -> None:
         _chat(SMOKING)
@@ -255,13 +298,31 @@ class ForgottenMeanwhileTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(get_user_card(USER), "Has a dog.")
 
     async def test_an_unreadable_answer_is_no_answer_while_another_model_is_down(self) -> None:
-        for answers, raises in (([TimeoutError(), {}], True), ([{}, TimeoutError()], True), ([{}, {}], False), ([TimeoutError(), {"from_user": []}], False)):
+        unreadable = NoReadableAnswerError("not json")
+        for answers, raises in (
+            ([TimeoutError(), {}], NoReadableAnswerError),
+            ([{}, TimeoutError()], NoReadableAnswerError),
+            ([unreadable, TimeoutError()], NoReadableAnswerError),
+            ([TimeoutError(), TimeoutError()], TimeoutError),
+            ([{}, unreadable], None),
+            ([TimeoutError(), {"from_user": []}], None),
+        ):
             with self.subTest(str(answers)), patch.object(extraction, "_upload_call", side_effect=answers), patch.object(extraction, "request_check_models", return_value=["a", "b"]):
                 if raises:
-                    with self.assertRaises(TimeoutError):
+                    with self.assertRaises(raises):
                         await extraction.check_memory_source("{}", conversation_id=CHAT)
                 else:
                     self.assertIsInstance(await extraction.check_memory_source("{}", conversation_id=CHAT), dict)
+
+    async def test_a_batch_is_not_stuck_behind_one_check_model_that_stays_down(self) -> None:
+        _chat([{"role": "user", "content": "meri behen Nagpur mein rehti hai"}, {"role": "assistant", "content": "Your sister lives in Nagpur, works as a doctor, lovely"}])
+        doubtful = _answer(_add("sister", "Sister lives in Nagpur, works as a doctor", 0))
+        for error, cursor in ((TimeoutError(), None), (NoReadableAnswerError("x"), 1)):
+            with self.subTest(type(error).__name__), patch("agent.providers.check_memory_source", AsyncMock(side_effect=error)):
+                for _ in range(3):
+                    await self._run(doubtful)
+                state = get_processing_state(CHAT, USER)
+                self.assertEqual(state.processed_through_message_index if state and state.processed_through_message_index >= 0 else None, cursor)
 
 
 if __name__ == "__main__":
