@@ -158,8 +158,10 @@ Generate = Callable[..., Awaitable[str]]
 
 
 def _history(messages: list[dict[str, Any]]) -> list[dict[str, str]]:
+    from agent.providers.shared.messages import reply_quote_note
+
     kept = [
-        {"role": str(message["role"]), "content": str(message.get("content") or "")}
+        {"role": str(message["role"]), "content": f"{reply_quote_note(message)} {message['content']}".strip()}
         for message in messages
         if message.get("role") in {"user", "assistant"} and not message.get("deleted") and message.get("content")
     ]
@@ -170,12 +172,17 @@ def _read_model_reply(raw: str) -> tuple[bool | None, list[str]]:
     """The model's yes or no (None when missing) and the reply without the marker or hidden tags."""
     from agent.outputs.companion_response import structured_companion_reply
     from agent.runtime.steps.finish import finish_reply
+    from agent.runtime.steps.visible import looks_like_model_transport
 
-    decoded = structured_companion_reply(raw)
-    text = decoded if decoded else str(raw or "")
+    text = structured_companion_reply(raw) or str(raw or "")
     found = _MARKER.search(text)
     said = None if found is None else found.group(1).lower() == "yes"
     text = _MARKER.sub("", text).strip()
+    # The reply may be wrapped after the marker. What cannot be read is tool or JSON syntax, never words
+    # for the person: the fixed reply goes out instead.
+    text = structured_companion_reply(text) or text
+    if looks_like_model_transport(text):
+        return said, []
     finished = finish_reply(text, "")
     return said, [part for part in finished.parts if part.strip()]
 
