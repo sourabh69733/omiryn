@@ -107,6 +107,8 @@ class KeptOffLinesTest(unittest.TestCase):
             ("Has a girlfriend, works at Infosys.", "Has a girlfriend named Riya.", "Works at Infosys."),
             ("Takes medicine for anxiety, lives in Pune.", "Takes medicine for anxiety from Dr Mehta.", "Lives in Pune."),
             ("Lives in Pune, sister works as a doctor.", "Sister works as a doctor in Nagpur.", "Lives in Pune."),
+            ("Lives in Pune, sister works as a doctor.", "Sister lives in Nagpur, works as a doctor.", "Lives in Pune."),
+            ("Lives in Pune with a girlfriend.", "Lives with a girlfriend in Delhi.", "Lives in Pune."),
             (
                 "Works as a product manager at LG and has a cat named Riya.",
                 "Works as a product manager at LG since 2019.",

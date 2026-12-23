@@ -65,7 +65,7 @@ def _says_kept_off(line: str, off: dict[str, Any], usable: list[dict[str, Any]])
     old_words = words(_statement(off))
     statement = set(old_words)
     true_names = {name for memory in usable for name in _names(memory) if says_name(name, spoken) and not says_name(name, old_words)}
-    if true_names and said - _words_of(true_names) == statement - _words_of(names):
+    if true_names and _without_names(spoken, true_names) == _without_names(old_words, names):
         # The same sentence about something true: the UPSC exam, not the CAT exam.
         return False
     whole, rest = _long(statement), _long(said - known)
@@ -86,8 +86,9 @@ def _names(memory: dict[str, Any]) -> set[str]:
     return {name for name in names if words(name)}
 
 
-def _words_of(names: set[str]) -> set[str]:
-    return set(words(" ".join(names)))
+def _without_names(said: list[str], names: set[str]) -> list[str]:
+    named = set(words(" ".join(names)))
+    return [word for word in said if word not in named]
 
 
 def _statement(memory: dict[str, Any]) -> str:
