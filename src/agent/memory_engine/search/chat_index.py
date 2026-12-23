@@ -54,6 +54,10 @@ def chat_chunks(messages: list[dict[str, Any]]) -> list[tuple[int, int, int, str
     return chunks
 
 
+def _searchable_chunks(messages: list[dict[str, Any]]) -> list[tuple[int, int, int, str]]:
+    return chat_chunks(without_forgotten(without_helpline_notes(messages)))
+
+
 async def index_chat(user_id: str, conversation_id: str) -> int:
     """Embed the chunks of one chat that are new or changed; returns how many."""
     target = embedding_target()
@@ -64,7 +68,7 @@ async def index_chat(user_id: str, conversation_id: str) -> int:
     stored = chunk_hashes(user_id, conversation_id, provider, model)
     pending = [
         (chunk, embedding_content_hash(chunk[3]))
-        for chunk in chat_chunks(without_forgotten(without_helpline_notes(list(conversation.get("messages") or []))))
+        for chunk in _searchable_chunks(list(conversation.get("messages") or []))
     ]
     pending = [(chunk, digest) for chunk, digest in pending if stored.get(chunk[0]) != digest]
     done = 0
@@ -79,9 +83,12 @@ async def index_chat(user_id: str, conversation_id: str) -> int:
                 user_id=user_id,
                 request_kind="chat_embedding_index",
             )
-            for ((chunk_index, start, end, _), digest), values in zip(batch, vectors, strict=True):
-                save_chunk_embedding(user_id, conversation_id, chunk_index, start, end, provider, model, list(values), digest)
-                done += 1
+            for (chunk, digest), values in zip(batch, vectors, strict=True):
+                chunk_index, start, end, _ = chunk
+                done += save_chunk_embedding(
+                    user_id, conversation_id, chunk_index, start, end, provider, model, list(values), digest,
+                    still_says=lambda messages, chunk=chunk: chunk in _searchable_chunks(messages),
+                )
     except Exception as error:
         logger.warning("agent.chat_index.failed conversation_id=%s error_type=%s", conversation_id, type(error).__name__)
     return done

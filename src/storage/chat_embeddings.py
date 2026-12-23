@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import array
 import base64
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import delete, select
 
+from .conversations import lock_messages
 from .database import ENGINE
 from .schema import chat_chunk_embeddings
 from .utils import _require_user_id
@@ -48,10 +49,17 @@ def save_chunk_embedding(
     model: str,
     values: list[float],
     content_hash: str,
-) -> None:
+    *,
+    still_says: Callable[[list[dict[str, Any]]], bool] | None = None,
+) -> bool:
+    """False, and nothing saved, when the chat is gone or no longer says what was embedded."""
     owner_id = _require_user_id(user_id, "chat embedding")
     row_id = f"{conversation_id}:{chunk_index}:{provider}:{model}"
     with ENGINE.begin() as connection:
+        if still_says is not None:
+            messages = lock_messages(connection, owner_id, conversation_id)
+            if messages is None or not still_says(messages):
+                return False
         connection.execute(delete(chat_chunk_embeddings).where(chat_chunk_embeddings.c.id == row_id, chat_chunk_embeddings.c.user_id == owner_id))
         connection.execute(
             chat_chunk_embeddings.insert().values(
@@ -67,6 +75,7 @@ def save_chunk_embedding(
                 content_hash=content_hash,
             )
         )
+    return True
 
 
 def list_chunk_embeddings(user_id: str, provider: str, model: str, conversation_ids: set[str] | None = None) -> list[dict[str, Any]]:
