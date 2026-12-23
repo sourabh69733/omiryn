@@ -569,16 +569,23 @@ async def mark_unanswered_failed(user: CurrentUser, conversation_id: str, helpli
         await _publish_new_messages(conversation, len(conversation.messages) - 1)
 
 
-def mark_undelivered(user: CurrentUser, conversation_id: str, lost: list[dict[str, Any]]) -> None:
-    """The messaging app did not take these safety bubbles, though the chat shows them as sent."""
+def mark_undelivered(
+    user: CurrentUser, conversation_id: str, bubbles: list[dict[str, Any]], *, lost: list[dict[str, Any]]
+) -> None:
+    """Which of these safety bubbles the messaging app did not take, though the chat shows them as
+    sent; the others count as delivered."""
     conversation = _get_existing_conversation(conversation_id, user)
-    texts = {message["content"] for message in lost}
+    texts = {message["content"] for message in bubbles}
+    lost_texts = {message["content"] for message in lost}
 
     def mark(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for message in reversed(messages):
             if message.get("safety") and message.get("role") == "assistant" and message.get("content") in texts:
                 texts.discard(message["content"])
-                message[UNDELIVERED] = True
+                if message["content"] in lost_texts:
+                    message[UNDELIVERED] = True
+                else:
+                    message.pop(UNDELIVERED, None)
         return messages
 
     _change_messages(conversation, user, mark)

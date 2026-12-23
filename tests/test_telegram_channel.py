@@ -233,6 +233,38 @@ class TelegramChannelTest(_TelegramTestBase):
         self.assertEqual(message["delivery_status"], "failed")
         self.assertEqual((note["safety"], note["content"]), ("helpline_note", "note 14416"))
 
+    def test_the_helplines_after_a_failed_reply_get_one_more_try_and_are_kept(self) -> None:
+        self._connect()
+        for takes_at, undelivered in ((2, False), (99, True)):
+            with self.subTest(takes_at=takes_at):
+                tries: list[str] = []
+
+                async def send(chat_id: str, bubble: str) -> bool:
+                    tries.append(bubble)
+                    return bubble != "note 14416" or tries.count(bubble) >= takes_at
+
+                with patch.object(telegram_routes, "send_telegram_message", send), patch(
+                    "api.main.run_agent_turn", AsyncMock(side_effect=UncheckedReplyError("note 14416"))
+                ):
+                    self._webhook("hi", update_id=takes_at + 1)
+                self.assertEqual(tries, [telegram_routes._REPLY_FAILED, "note 14416", "note 14416"])
+                self.assertEqual(self._telegram_chat()["messages"][-1].get("undelivered", False), undelivered)
+
+    def test_a_safety_bubble_counts_as_not_delivered_until_the_app_took_it(self) -> None:
+        self._connect()
+        # The server may stop while it tries; what the chat says then is what the next reply goes by.
+        seen: list[list[bool]] = []
+
+        def takes(bubble: str, tried: int) -> bool:
+            seen.append([m.get("undelivered", False) for m in self._telegram_chat()["messages"] if m.get("safety") and m["role"] == "assistant"])
+            return True
+
+        self._crisis(takes)
+        self.assertEqual(seen, [[True, True], [True, True]])
+        self.assertFalse(any(m.get("undelivered") for m in self._telegram_chat()["messages"]))
+        with patch.object(channel_replies, "mark_undelivered", side_effect=RuntimeError("database")):
+            self.assertEqual(len(self._crisis(lambda bubble, tried: True, update_id=3)), 2)
+
     def _crisis(self, app_takes, text: str = "I want to kill myself", update_id: int = 2) -> list[str]:
         """Bubbles the app took, when `app_takes(bubble, how often it was tried)` says so."""
         tries: dict[str, int] = {}
