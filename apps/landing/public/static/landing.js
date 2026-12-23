@@ -63,7 +63,7 @@ function track(eventName, metadata = {}) {
     session_id: sessionId(),
     event_name: eventName,
     path: window.location.pathname,
-    referrer: document.referrer || null,
+    referrer: previousPage(),
     metadata: {
       ...metadata,
       title: document.title,
@@ -75,6 +75,16 @@ function track(eventName, metadata = {}) {
   window.dataLayer.push({ event: eventName, ...payload });
   // keepalive: a tap that leaves the page still gets counted.
   postJson("/api/public/events", payload, { keepalive: true }).catch(() => undefined);
+}
+
+// Where they came from, without the rest of the address: it can carry an email or a name.
+function previousPage() {
+  try {
+    const { origin, pathname } = new URL(document.referrer);
+    return `${origin}${pathname}`;
+  } catch {
+    return null;
+  }
 }
 
 // The ?ref= tag on this page's link goes on to the app, which counts people by it. Only short

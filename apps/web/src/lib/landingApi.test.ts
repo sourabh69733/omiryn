@@ -13,7 +13,7 @@ type Call = { url: string; init: RequestInit };
 type Answer = () => Promise<{ ok: boolean; json: () => Promise<unknown> }>;
 
 /** landing.js run as the page runs it, with a stub page, a stub fetch and no network. */
-function openPage(address: string, { answer, dnt = false, storageOff = false, dataset = {} }: { answer?: Answer; dnt?: boolean; storageOff?: boolean; dataset?: object } = {}) {
+function openPage(address: string, { answer, dnt = false, storageOff = false, referrer = "", dataset = {} }: { answer?: Answer; dnt?: boolean; storageOff?: boolean; referrer?: string; dataset?: object } = {}) {
   const calls: Call[] = [];
   const beacons: string[] = [];
   const status = { textContent: "" };
@@ -38,7 +38,7 @@ function openPage(address: string, { answer, dnt = false, storageOff = false, da
     document: {
       documentElement: { dataset: { apiOrigin: API, supportEmail: "help@example.test", ...dataset } },
       title: "Contact",
-      referrer: "",
+      referrer,
       querySelector: (selector: string) => (selector === "#theme-toggle" ? toggle : selector === "#theme-icon" ? {} : null),
       querySelectorAll: (selector: string) => (selector.startsWith("form") ? [form] : selector.startsWith("a[href^=") ? links : []),
     },
@@ -153,4 +153,11 @@ test("the ?ref= tag goes along to the next page, and only a valid one is sent", 
   const refused = openPage("https://omiryn.com/?ref=me@example.com");
   assert.equal(refused.links[0].href, "https://omiryn.com/about");
   assert.doesNotMatch(String(refused.calls[0].init.body), /me@example/);
+});
+
+test("the previous page is sent without what follows its path", () => {
+  const sent = (referrer: string) => JSON.parse(String(openPage("https://omiryn.com/about", { referrer }).calls[0].init.body)).referrer;
+  assert.equal(sent("https://omiryn.com/?email=me@example.com#x"), "https://omiryn.com/");
+  assert.equal(sent("https://www.reddit.com/r/india/"), "https://www.reddit.com/r/india/");
+  assert.equal(sent(""), null);
 });
