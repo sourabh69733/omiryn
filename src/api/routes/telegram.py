@@ -45,8 +45,8 @@ _REPLY_FAILED = REPLY_FAILED
 
 
 # Looked up when called, so tests can patch this module's send functions.
-async def _send_text(chat_id: str, text: str) -> None:
-    await send_telegram_message(chat_id, text)
+async def _send_text(chat_id: str, text: str) -> bool:
+    return await send_telegram_message(chat_id, text)
 
 
 async def _send_typing(chat_id: str) -> None:
