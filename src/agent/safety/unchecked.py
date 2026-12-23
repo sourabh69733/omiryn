@@ -14,6 +14,8 @@ from agent.shared.clock import utc_now, utc_now_iso
 from agent.shared.timeline import message_time
 
 HELPLINE_NOTE = "helpline_note"
+# On a safety bubble saved in the chat that the messaging app did not take, however often it was sent.
+UNDELIVERED = "undelivered"
 # About one sitting, so a long outage shows a few notes and not one per message.
 NOTE_GAP = timedelta(hours=1)
 # In a fast chat an hour is a long way up, so the note also comes back after this many messages.
@@ -37,10 +39,11 @@ def helpline_note_message(text: str) -> dict[str, Any]:
 
 
 def helplines_in_reach(messages: list[dict[str, Any]]) -> bool:
-    """Whether a note in this chat is recent enough that another would only repeat it."""
+    """Whether a note in this chat is recent enough that another would only repeat it. One a messaging
+    app never took was not seen."""
     since = 0
     for message in reversed(messages):
-        if is_helpline_note(message):
+        if is_helpline_note(message) and not message.get(UNDELIVERED):
             sent = message_time(message)
             return sent is not None and utc_now() - sent < NOTE_GAP and since < NOTE_GAP_USER_MESSAGES
         since += message.get("role") == "user"
@@ -59,6 +62,7 @@ def without_helpline_notes(messages: list[dict[str, Any]]) -> list[dict[str, Any
 
 
 __all__ = [
+    "UNDELIVERED",
     "UncheckedReplyError",
     "helpline_note_message",
     "helplines_in_reach",

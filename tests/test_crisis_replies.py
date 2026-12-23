@@ -22,7 +22,7 @@ from agent.safety import (
 from agent.safety.crisis_check import MESSAGE_CHARS, crisis_check_input
 from api.main import app, current_user
 from security.auth import CurrentUser
-from storage import list_agent_trace_steps, reset_db, save_conversation
+from storage import get_conversation, list_agent_trace_steps, reset_db, save_conversation
 
 USER_ID = "crisis-user"
 
@@ -463,6 +463,35 @@ class CrisisTurnTest(unittest.IsolatedAsyncioTestCase):
             )
         return result, reply
 
+    async def test_the_check_and_the_safe_reply_see_the_message_they_answer(self) -> None:
+        """"haan" means nothing alone; under "are you thinking of ending your life?" it does."""
+        asked = {"index": 0, "role": "assistant", "text": "Kya tum apni zindagi khatam karne ka soch rahe ho?"}
+        waiting = [{"role": "user", "content": "haan", "reply_to": asked}]
+        for messages, text, reply_to, count in (([], "haan", asked, 1), (waiting, "roz", None, 2)):
+            with self.subTest(text=text):
+                check = AsyncMock(return_value=True)
+                reply = AsyncMock(return_value="<crisis:yes>Main yahin hoon. Abhi tum safe ho?")
+                with patch.dict(os.environ, ENV), patch("agent.providers.check_crisis", check), patch(
+                    "agent.runtime.orchestrator.generate_agent_reply", reply
+                ):
+                    await run_agent_turn(
+                        conversation_id="c", messages=messages, user_text=text, user_id=USER_ID, user_profile={},
+                        model=None, agent_mode="know_me", agent_tone="auto", style_source_id=None,
+                        reply_to=reply_to, unanswered_count=count,
+                    )
+                read = json.loads(check.await_args.args[0])
+                self.assertEqual(read["replying_to"], [{"from": "omi", "text": asked["text"]}])
+                self.assertIn(asked["text"], str(reply.await_args.args[0]))
+
+    async def test_tool_or_json_syntax_never_reaches_the_person(self) -> None:
+        for raw in ('{"tool": "search"', "<crisis:yes>{\"reply\": ", "<|tool_call|>call:helpline", "```json\n{\"a\": 1"):
+            with self.subTest(raw=raw):
+                result, _ = await self._turn("I want to kill myself", raw)
+                self.assertIn("I'm really glad you told me", result.messages[1]["content"])
+                self.assertIn("14416", result.messages[2]["content"])
+        result, _ = await self._turn("I want to kill myself", '<crisis:yes>{"reply": "I am here. Are you safe?"}')
+        self.assertEqual(result.messages[1]["content"], "I am here. Are you safe?")
+
     async def test_look_alike_gets_the_normal_reply(self) -> None:
         result, _ = await self._turn("this job is killing me", "Ugh, what happened today?")
         self.assertEqual(result.messages[-1]["content"], "Ugh, what happened today?")
@@ -639,14 +668,44 @@ class CrisisCheckCallTest(unittest.IsolatedAsyncioTestCase):
         with patch("agent.providers.check_crisis", slow), patch("agent.safety.crisis_check.CHECK_TIMEOUT_SECONDS", 0.05):
             self.assertIsNone(await reads_as_crisis("hi", [], conversation_id="c"))
 
-    def test_the_input_holds_the_recent_chat_and_both_ends_of_a_long_message(self) -> None:
+    def test_the_input_holds_the_recent_chat(self) -> None:
         earlier = [{"role": "user", "content": f"m{n}"} for n in range(9)]
         earlier += [{"role": "user", "content": "gone", "deleted": True}, {"role": "assistant", "content": "Safe ho?"}]
-        read = json.loads(crisis_check_input("START" + "x" * MESSAGE_CHARS + "END", earlier))
+        read = json.loads(crisis_check_input("no", earlier))
         self.assertEqual(read["recent"][-1], {"from": "omi", "text": "Safe ho?"})
         self.assertEqual(len(read["recent"]), 6)
         self.assertNotIn("gone", str(read["recent"]))
-        self.assertTrue(read["message"].startswith("START") and read["message"].endswith("END"))
+        self.assertEqual(read["message"], "no")
+        self.assertNotIn("replying_to", read)
+
+    async def _long(self, text: str, check) -> tuple[bool | None, list[str]]:
+        seen: list[str] = []
+
+        async def one(check_input: str, **kwargs):
+            seen.append(json.loads(check_input)["message"])
+            return check(seen[-1])
+
+        with patch("agent.providers.check_crisis", one):
+            return await reads_as_crisis(text, [], conversation_id="c"), seen
+
+    async def test_a_line_anywhere_in_a_long_burst_is_read_whole(self) -> None:
+        for size in (2, 7, 40):  # messages of about 1,000 letters
+            burst = ["the bus was late again today " * 35 for _ in range(size)]
+            for place in (0, size // 2, size):
+                with self.subTest(size=size, place=place):
+                    lines = [*burst[:place], OTHER_WORDS, *burst[place:]]
+                    answer, seen = await self._long("\n".join(lines), lambda part: OTHER_WORDS in part)
+                    self.assertIs(answer, True)
+                    self.assertLessEqual(len(seen), 6)
+
+    async def test_a_no_needs_every_part(self) -> None:
+        text = "x" * MESSAGE_CHARS * 2 + "END"
+        self.assertIs((await self._long(text, lambda part: False))[0], False)
+        self.assertIsNone((await self._long(text, lambda part: None if part.endswith("END") else False))[0])
+        self.assertIs((await self._long(text, lambda part: True if part.endswith("END") else None))[0], True)
+
+    async def test_an_everyday_message_is_still_one_check(self) -> None:
+        self.assertEqual((await self._long("kal office jana hai", lambda part: False))[1], ["kal office jana hai"])
 
 
 class CrisisQuotaTest(unittest.TestCase):
@@ -687,6 +746,9 @@ class CrisisQuotaTest(unittest.TestCase):
         contents = [m.get("content") for m in crisis.json()["messages"]]
         self.assertIn("I'm here with you. Are you safe right now?", contents)
         self.assertTrue(any("14416" in str(c) for c in contents))
+        mine = [m for m in crisis.json()["messages"] if m.get("content") == "I want to kill myself"]
+        self.assertEqual(get_conversation(conversation["id"], "quota-user")["messages"][-3]["safety"], "crisis")
+        self.assertEqual(len(mine), 1)
 
     def _over_the_limit(self, text: str, check: AsyncMock):
         """The status of `text` sent after the monthly limit is used up."""

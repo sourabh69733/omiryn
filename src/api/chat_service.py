@@ -30,6 +30,7 @@ from agent.cognition.background.memory_run.service import (
 )
 from agent.runtime.orchestrator import run_agent_turn
 from agent.safety import (
+    UNDELIVERED,
     crisis_signal,
     helpline_note_message,
     helplines_in_reach,
@@ -330,7 +331,12 @@ def _reply_quote(messages: list[dict[str, Any]], index: int) -> dict[str, Any]:
     text = " ".join(str(quoted.get("content") or "").replace("<next_message>", " ").split())
     if quoted.get("deleted") or not text or quoted.get("role") not in {"user", "assistant"}:
         raise HTTPException(status_code=400, detail="You can't reply to that message.")
-    return {"index": index, "role": quoted["role"], "text": text[:REPLY_QUOTE_CHARS]}
+    return {
+        "index": index,
+        "role": quoted["role"],
+        "text": text[:REPLY_QUOTE_CHARS],
+        **({"safety": quoted["safety"]} if is_helpline_note(quoted) else {}),
+    }
 
 async def _run_turn(
     conversation: AgentConversation,
@@ -498,7 +504,8 @@ async def commit_reply(
     """
     conversation = _get_existing_conversation(draft.conversation_id, user)
     answered = draft.answered_through
-    quality = draft.turn.messages[answered].get("quality")
+    # What the turn learned about the message itself.
+    marks = {key: value for key in ("quality", "safety") if (value := draft.turn.messages[answered].get(key))}
     replies = [dict(message) for message in draft.turn.messages[answered + 1 :]]
     placed: dict[str, int | None] = {"first": None, "start": None}
     reaction = getattr(draft.turn, "reaction", None)
@@ -509,8 +516,7 @@ async def commit_reply(
         if index is None:
             # The message was deleted while Omi wrote; the reply no longer fits the chat.
             return None
-        if quality:
-            stored[index]["quality"] = quality
+        stored[index].update(marks)
         placed["first"] = _mark_answered(stored, index)
         # After marking: a message with one of these no longer counts as unanswered.
         if reaction:
@@ -557,6 +563,35 @@ async def mark_unanswered_failed(user: CurrentUser, conversation_id: str, helpli
         await _publish_new_messages(conversation, len(conversation.messages) - 1)
 
 
+def mark_undelivered(user: CurrentUser, conversation_id: str, lost: list[dict[str, Any]]) -> None:
+    """The messaging app did not take these safety bubbles, though the chat shows them as sent."""
+    conversation = _get_existing_conversation(conversation_id, user)
+    texts = {message["content"] for message in lost}
+
+    def mark(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        for message in reversed(messages):
+            if message.get("safety") and message.get("role") == "assistant" and message.get("content") in texts:
+                texts.discard(message["content"])
+                message[UNDELIVERED] = True
+        return messages
+
+    _change_messages(conversation, user, mark)
+
+
+def take_undelivered(user: CurrentUser, conversation_id: str) -> list[dict[str, Any]]:
+    """The safety bubbles the app did not take, oldest first, to be sent now."""
+    taken: list[dict[str, Any]] = []
+
+    def take(messages: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+        for message in messages:
+            if message.pop(UNDELIVERED, False) and not message.get("deleted"):
+                taken.append(dict(message))
+        return messages if taken else None
+
+    _change_messages(_get_existing_conversation(conversation_id, user), user, take)
+    return taken
+
+
 async def enforce_reply_quota(user: CurrentUser, conversation_id: str, messages: list[dict[str, Any]]) -> None:
     """Count one reply to the messages waiting in `messages`, or refuse it with a 429.
 
@@ -573,7 +608,8 @@ async def enforce_reply_quota(user: CurrentUser, conversation_id: str, messages:
         # So a script over its limit cannot run free checks without end.
         enforce_quick_message_limit(_user_id(user))
         earlier = messages[: waiting[0]] if waiting else messages
-        if await reads_as_crisis(text, earlier, conversation_id=conversation_id) is False:
+        quoted = [messages[index]["reply_to"] for index in waiting if messages[index].get("reply_to")]
+        if await reads_as_crisis(text, earlier, conversation_id=conversation_id, quoted=quoted) is False:
             raise
 
 
