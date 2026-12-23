@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
+from itertools import groupby
 from typing import Any
 
 from agent.memory_engine.memories.models import MemoryStatus, MemoryUse
-from agent.shared.words import words
+from agent.shared.words import says_name, words
 
 MAX_USER_CARD_CHARS = 900
 
@@ -49,32 +50,48 @@ def without_kept_off_lines(card: str, memories: list[dict[str, Any]]) -> str:
     """Drop card lines that say what a kept-off memory says and not what one a reply may use says:
     "Works at Meta" is not the rejected "Works at Google"."""
     off = [memory for memory in memories if kept_off_card(memory)]
-    usable = [_memory_text(memory) for memory in memories if memory.get("status") == MemoryStatus.ACTIVE.value and not kept_off_card(memory)]
+    usable = [memory for memory in memories if memory.get("status") == MemoryStatus.ACTIVE.value and not kept_off_card(memory)]
     return "\n".join(line for line in card.splitlines() if not any(_says_kept_off(line, old, usable) for old in off))
 
 
-def _says_kept_off(line: str, off: dict[str, Any], usable: list[str]) -> bool:
-    """What only the kept-off memory says is looked for first, so a line that adds something true to
-    it goes too: "Works at HP in Pune". Its names tell the most, however short."""
-    said, known = set(words(line)), set(words(" ".join(usable)))
-    names = _names(off) - known
-    if names & said:
+def _says_kept_off(line: str, off: dict[str, Any], usable: list[dict[str, Any]]) -> bool:
+    """A line may say something true besides, as in "Works at HP in Pune": what counts is what the
+    kept-off memory says and no memory in use does."""
+    spoken = words(line)
+    said, known = set(spoken), {word for memory in usable for word in words(_memory_text(memory))}
+    names = _names(off)
+    if any(says_name(name, spoken) and not any(says_name(name, words(_memory_text(memory))) for memory in usable) for name in names):
         return True
-    if names and any(said & _names({"statement": text}) - names - set(words(_memory_text(off))) for text in usable):
-        # It names something true instead of what the kept-off memory names.
+    old_words = words(_statement(off))
+    statement = set(old_words)
+    true_names = {name for memory in usable for name in _names(memory) if says_name(name, spoken) and not says_name(name, old_words)}
+    if true_names and said - _words_of(true_names) == statement - _words_of(names):
+        # The same sentence about something true: the UPSC exam, not the CAT exam.
         return False
-    whole = _long(set(words(str(off.get("statement") or off.get("value") or ""))))
-    if whole <= said and whole - known:
+    whole, rest = _long(statement), _long(said - known)
+    if whole <= said and whole - known or len(rest) > 1 and rest <= whole:
         return True
-    return _says_old(line, _memory_text(off), usable)
+    return _says_old(line, _memory_text(off), [_memory_text(memory) for memory in usable])
 
 
 def _names(memory: dict[str, Any]) -> set[str]:
-    """The people, places and things a memory names: its `about`, and words with a capital letter
-    that do not open a sentence."""
-    text = str(memory.get("statement") or memory.get("value") or "")
-    named = [word for sentence in re.split(r"[.!?\n]", text) for word in sentence.split()[1:] if word.lstrip("('\"")[:1].isupper()]
-    return set(words(" ".join([*map(str, memory.get("about") or []), *named])))
+    """The people, places and things a memory names, each whole: its `about`, and words with a
+    capital letter that do not open a sentence, taken together when they follow each other. "New
+    York" is one name, so a line with "new" in it does not say it."""
+    names = {str(name) for name in memory.get("about") or []}
+    for sentence in re.split(r"[.!?\n]", _statement(memory)):
+        for capital, run in groupby(sentence.split()[1:], key=lambda word: word.lstrip("('\"")[:1].isupper()):
+            if capital:
+                names.update(re.split(r"[,;:]\s*", " ".join(run)))
+    return {name for name in names if words(name)}
+
+
+def _words_of(names: set[str]) -> set[str]:
+    return set(words(" ".join(names)))
+
+
+def _statement(memory: dict[str, Any]) -> str:
+    return str(memory.get("statement") or memory.get("value") or "")
 
 
 def _says_old(line: str, old: str, now: list[str]) -> bool:
