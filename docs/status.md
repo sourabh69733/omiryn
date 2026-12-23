@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-22
+Updated: 2026-12-23
 
 Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
@@ -8,7 +8,7 @@ its own doc, linked from the item.
 ## Now
 - Merged on 2026-12-22 (your yes): `feature/ask-my-ai` into local `main` as `b9eeb696`, the same code the full gate passed on (2,060 tests). Not pushed, not deployed.
 - Review and testing, 2026-12-22: share links, memory, replies and crisis read by three reviewers; top findings re-run by the manager, two of them in the running app. 44 findings: 4 serious (all memory), the rest medium or low. Nothing private reaches a link visitor. Not tested: real models, Postgres, the live server.
-- Fixes from that review (your yes, 2026-12-22): memory and crisis replies, in progress in local_41fd9f43 on branch `claude/review-fixes` in its worktree. The 13 share link findings wait; needed before that feature is switched on.
+- Fixes from that review (your yes, 2026-12-22), in local_41fd9f43 on branch `claude/review-fixes`. Stopped on 2026-12-22 at 22:37, resumed on 2026-12-23. Committed, not checked by the manager yet (15 commits to 6152fa4a): deleted and rejected facts stay gone, true facts are kept, the crisis word rule. Half done, not committed: helplines always arrive. Left: the other memory bugs, docs, security review, full gate. The 13 share link findings wait; needed before that feature is switched on.
 - Creator idea (yours, 2026-12-22): a link in bio with a personal agent for creators. Research done on Opus 5.5: `reports/creator-agent-link-research-2026-12-22.md` (local only), notes in `research_notes/Creator agent link/` (not committed). Verdict: test first and narrower, as "check this brand ask for me" for Indian creators with 10K to 500K followers; don't build a general bio-link agent, since Linktree, Beacons and SuperProfile shipped inbox sorting in the last three months. Checked by me: seven key sources re-opened, six claims hold, and the two I flagged (Meta AI Studio, and where the 15% comes from) are corrected in the report. No interviews were done. You decided on 2026-12-22 to build it as a creator bio page plus an assistant, not a link agent. Technical plan written: `docs/creator-bio-plan.md` (not committed), about 19 working days on top of the ask my AI code. Nothing is built; no worker started until you OK the plan.
 - [brand.md](growth/brand.md) short description: reworded to match the new landing pages and confirmed by you. Merged into `feature/ask-my-ai` on 2026-12-20 (21e0614f), full gate passes after the merge.
 - Home page example: every example has the person writing first and Omi remembering in its reply; no line says Omi follows up or reminds. Merged into `feature/ask-my-ai` on 2026-12-20 (3915b3eb), full gate passes after the merge (2,060 Python tests). Not deployed.
