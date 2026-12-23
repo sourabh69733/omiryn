@@ -78,13 +78,17 @@ async def without_companion_echoes(analysis: MemoryAnalysisV3, batch: MemoryBatc
     from_user = {str(item) for item in raw["from_user"]}
     echoes = {index for index in doubtful if _fact_id(index) not in from_user}
     logger.info("agent.memory_source_check asked=%s dropped=%s", len(doubtful), len(echoes))
-    return _without(analysis, echoes, "comes from the companion, not the user")
+    return _not_users(analysis, echoes, "comes from the companion, not the user")
 
 
 def without_doubtful(analysis: MemoryAnalysisV3, batch: MemoryBatch) -> MemoryAnalysisV3:
     """The analysis without every memory the check would be asked about, for when its answers stay
     unreadable: the memories nobody doubted are still saved."""
-    return _without(analysis, set(_doubtful(analysis, batch)), "no check could tell whether the user said it")
+    return _not_users(analysis, set(_doubtful(analysis, batch)), "no check could tell whether the user said it")
+
+
+def _not_users(analysis: MemoryAnalysisV3, gone: set[int], reason: str) -> MemoryAnalysisV3:
+    return replace(_without(analysis, gone, reason), not_users=tuple(memory for index, memory in _new_memories(analysis) if index in gone))
 
 
 def _doubtful(analysis: MemoryAnalysisV3, batch: MemoryBatch) -> dict[int, MemoryAddProposal]:

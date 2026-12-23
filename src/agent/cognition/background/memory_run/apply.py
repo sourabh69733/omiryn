@@ -9,8 +9,9 @@ from uuid import NAMESPACE_URL, uuid5
 
 from agent.cognition.background.vibe.verify import stored_quote_lookup, verify_vibe_updates
 from agent.memory_engine.memories.focus import without_focus_lines
+from agent.memory_engine.memories.models import MemoryStatus
 from agent.memory_engine.memories.open_questions import OpenQuestionChanges
-from agent.memory_engine.memories.operations import MemoryRetractProposal, MemorySupersedeProposal
+from agent.memory_engine.memories.operations import MemoryAddProposal, MemoryRetractProposal, MemorySupersedeProposal
 from agent.memory_engine.memories.self_notes import SelfNoteChanges
 from agent.memory_engine.memories.user_card import without_kept_off_lines, without_replaced_lines
 from agent.memory_engine.memories.vibe import with_current_proof
@@ -25,17 +26,22 @@ from storage.vibe_cards import update_vibe_card
 logger = logging.getLogger(__name__)
 
 
-def update_user_card(user_id: str, new_card: str | None, current: CardSnapshot, replaced_ids: dict[str, str | None]) -> None:
+def update_user_card(user_id: str, new_card: str | None, current: CardSnapshot, replaced_ids: dict[str, str | None], not_users: tuple[MemoryAddProposal, ...] = ()) -> None:
     """Writes the model's card (or the current one), without lines about a finished focus, a memory
-    this batch replaced, or one the user rejected or switched off for chats. The model sometimes
+    this batch replaced, one the user rejected or switched off for chats, or one that is not theirs
+    (`not_users`: the same answer wrote it on the card). The model sometimes
     updates a memory but returns no new card; its old line must not stay. Written only over the
     card the model was shown: if it was emptied or rebuilt meanwhile, the one there now is newer."""
     memories = list_agent_memories(user_id)
     focus = [memory for memory in memories if memory.get("focus") and memory.get("status") == "active"]
     replaced = [(memory, replaced_ids[memory["id"]]) for memory in memories if memory["id"] in replaced_ids]
-    card = without_kept_off_lines(without_replaced_lines(without_focus_lines(new_card or current.card, focus), replaced), memories)
+    card = without_kept_off_lines(without_replaced_lines(without_focus_lines(new_card or current.card, focus), replaced), [*memories, *map(_as_rejected, not_users)])
     if card != current.card and not set_user_card(user_id, card, over=current):
         logger.info("agent.user_card.changed_meanwhile user_id=%s", user_id)
+
+
+def _as_rejected(memory: MemoryAddProposal) -> dict[str, Any]:
+    return {"statement": memory.statement, "value": memory.value, "about": list(memory.about), "status": MemoryStatus.RETRACTED.value}
 
 
 def replaced_memory_ids(operations: tuple[Any, ...]) -> dict[str, str | None]:
