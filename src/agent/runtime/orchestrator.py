@@ -146,10 +146,12 @@ async def run_agent_turn(
     )
 
     def needs_note(in_crisis: bool | None) -> bool:
-        """Traces a check with no answer; True when nobody read the message and no note is near."""
+        """Traces a check with no answer; True when no note is near. The reply model's own no to
+        "possible" words is not enough alone: words that may well be a crisis then end with no
+        helpline on one model's word."""
         if in_crisis is not None:
             return False
-        note = crisis_words is None and not helplines_in_reach
+        note = not helplines_in_reach
         trace.step(1, "crisis_check", "failed", {"level": crisis_words, "helpline_note": note})
         return note
 

@@ -284,13 +284,15 @@ class UncheckedTurnTest(TurnCase):
         self.assertEqual(result.reaction, "👍")
         self.assertEqual(notes_in(result.messages), [1])
 
-    async def test_words_the_reply_model_already_judged_need_no_stand_in_or_note(self) -> None:
+    async def test_words_only_the_reply_model_judged_get_the_note(self) -> None:
         async def reply(messages, **kwargs):
             return "<crisis:no>" if "<crisis:" in str(kwargs.get("system_prompt")) else "Kya kar diya?"
 
         models = Models(first=DOWN, second=DOWN)
         result = await self._turn("boss mujhe maar dega kal", models, reply)
-        self.assertEqual(result.messages[-1]["content"], "Kya kar diya?")
+        self.assertEqual(result.messages[-2]["content"], "Kya kar diya?")
+        self.assertTrue(is_note(result.messages[-1]))
+        # It already read the message, so it is not asked a second time as the stand-in.
         self.assertEqual(models.names, ["first", "second"])
 
     async def test_the_missed_train_message_with_every_check_down(self) -> None:
@@ -424,6 +426,9 @@ class OutageChatTest(unittest.TestCase):
         self.assertEqual(rated.status_code, 200)
         with self._models(NO) as (_, stub):
             self.assertEqual(self.client.post(url, json={"message": "what is this", "reply_to_index": note}).status_code, 200)
+        batch = build_memory_batch(conversation_id=self.chat_id, user_id=USER_ID, messages=self._saved())
+        self.assertIn("what is this", str(batch))
+        self.assertNotIn("14416", str(batch))
         # As the provider gets them: the reply step's own list still holds the saved message.
         read = str(_provider_messages(stub.await_args.args[0]))
         self.assertIn("[Replying to the app's note with helpline numbers]", read)

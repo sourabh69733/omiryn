@@ -156,7 +156,7 @@ def _replying_to(message: dict[str, object]) -> dict[str, object] | None:
     reply_to = message.get("reply_to")
     if message.get("role") != "user" or not isinstance(reply_to, dict):
         return None
-    if reply_to.get("deleted") or not reply_to.get("text"):
+    if reply_to.get("deleted") or not reply_to.get("text") or is_helpline_note(reply_to):
         return None
     return {"message_index": reply_to.get("index"), "text": str(reply_to["text"])}
 
