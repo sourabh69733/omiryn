@@ -55,10 +55,13 @@ def interpret_background_cognition(
     operation_name = (
         str(thread_operation.get("operation")) if isinstance(thread_operation, dict) else "invalid"
     )
+    has_thread_change = operation_name not in {"none", "invalid"}
     if decision not in {"propose", "no_change"}:
         errors.append("decision must be propose or no_change")
+    if operations is None and has_thread_change:
+        # What it proposes is the topic: it left out a list it had nothing for.
+        operations = []
     has_memory_change = isinstance(operations, list) and bool(operations)
-    has_thread_change = operation_name not in {"none", "invalid"}
     if decision == "no_change" and (has_memory_change or has_thread_change):
         errors.append("no_change cannot include memory or thread operations")
     if decision == "propose" and not (has_memory_change or has_thread_change):

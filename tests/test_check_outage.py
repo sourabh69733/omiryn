@@ -159,10 +159,10 @@ class CheckOutageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self._saved(), [DOG, SISTER])
         self.assertEqual(record_check_outage(CHAT, USER, date(2027, 1, 1)), 1)
 
-    async def test_an_answer_that_only_lacks_the_list_is_an_answer(self) -> None:
+    async def test_a_topic_without_the_list_is_an_answer(self) -> None:
         self._start()
-        handoff = {**_answer()["handoff"]}
-        with patch(RUN, AsyncMock(return_value={"decision": "propose", "thread_operation": {"operation": "none"}, "handoff": handoff})):
+        topic = {"operation": "create", "title": "Dog", "summary": "Has a dog", "evidence_message_indexes": [0], "confidence": 0.9}
+        with patch(RUN, AsyncMock(return_value=_answer(decision="propose", operations=None, thread_operation=topic))):
             result = await run_background_cognition(CHAT, USER, get_conversation(CHAT, USER)["messages"])
         self.assertNotIn("failed_attempts", result)
 
@@ -175,7 +175,7 @@ class CheckOutageTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(get_user_card(USER), "Has a dog.")
 
     async def test_a_main_answer_without_operations_costs_no_fact(self) -> None:
-        for raw in ({}, {"error": {"message": "overloaded"}}, {"answer": "ok"}, {"decision": "propose", "operations": None}):
+        for raw in ({}, {"error": {"message": "overloaded"}}, {"answer": "ok"}, {"decision": "propose", "operations": None}, _answer(decision="propose", operations=None)):
             with self.subTest(raw):
                 self._start()
                 with patch(RUN, AsyncMock(return_value=raw)):
