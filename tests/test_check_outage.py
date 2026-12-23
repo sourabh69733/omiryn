@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import os
 import unittest
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
 
+from agent.cognition.background.memory_run import service as run_service
 from agent.cognition.background.memory_run.service import run_background_cognition
 from agent.memory_engine.processing.service import get_processing_state
 from agent.providers import check_memory_source
@@ -17,7 +19,11 @@ from agent.providers.gateway.embeddings import provider_embeddings
 from agent.providers.gateway.router import provider_chat
 from agent.providers.shared.errors import AgentProviderTruncationError, NoReadableAnswerError, ProviderResponseError
 from agent.providers.shared.json_utils import _parse_json_object
-from storage import get_conversation, list_agent_memories, reset_db
+from agent.shared.clock import utc_now
+from storage import get_conversation, get_user_card, list_agent_memories, reset_db
+from storage.database import ENGINE
+from storage.memory_processing import memory_batch_waiting_since
+from storage.schema import memory_processing_states
 from tests.test_forgetting import CHAT, USER, _add, _answer, _chat
 
 RUN = "agent.cognition.background.memory_run.service.analyze_background_cognition"
@@ -37,6 +43,8 @@ OUTAGES = {
     "200 with an error": lambda: httpx.Response(200, json={"error": {"message": "overloaded"}}),
     "200 with a list": lambda: httpx.Response(200, json=[]),
     "200 with no choices": lambda: httpx.Response(200, json={"choices": []}),
+    "200 with no message": lambda: httpx.Response(200, json={"choices": [{"finish_reason": "stop"}]}),
+    "200 broken off": lambda: _said('{"from_user": [', "error"),
     "200 with empty content": lambda: _said(""),
     "200 with no content": lambda: _said(None),
 }
@@ -83,9 +91,9 @@ class CheckOutageTest(unittest.IsolatedAsyncioTestCase):
 
         return patch.object(httpx, "AsyncClient", client)
 
-    async def _read(self, first, second) -> dict:
+    async def _read(self, first, second, **parts: object) -> dict:
         """One run over a chat with one fact in doubt (Omi's words) and one that never was."""
-        answer = _answer(_add("sister", SISTER, 0), _add("dog", DOG, 0))
+        answer = _answer(_add("sister", SISTER, 0), _add("dog", DOG, 0), **parts)
         with patch(RUN, AsyncMock(return_value=answer)), self._provider(first, second):
             return await run_background_cognition(CHAT, USER, get_conversation(CHAT, USER)["messages"])
 
@@ -113,6 +121,55 @@ class CheckOutageTest(unittest.IsolatedAsyncioTestCase):
                     result = await self._read(first, second)
                     self.assertNotIn("failed_attempts", result)
                     self.assertEqual((self._saved(), get_processing_state(CHAT, USER)), ([], None))
+                await self._read(YES, YES)
+                self.assertEqual(self._saved(), [DOG, SISTER])
+
+    async def test_a_check_that_never_comes_back_does_not_stop_the_chat_for_good(self) -> None:
+        retired = lambda: httpx.Response(404, json={"error": {"message": "no such model"}})  # noqa: E731
+        for name, first, second in (
+            ("retired and unreadable", retired, UNREADABLE["plain text"]),
+            ("always empty", OUTAGES["200 with empty content"], OUTAGES["200 with empty content"]),
+        ):
+            with self.subTest(name):
+                self._start()
+                await self._read(first, second)
+                for days, saved in ((2, []), (4, [DOG])):
+                    with patch.object(run_service, "utc_now", return_value=utc_now() + timedelta(days=days)):
+                        result = await self._read(first, second)
+                    self.assertEqual(self._saved(), saved)
+                    self.assertNotIn("failed_attempts", result)
+                self.assertEqual(get_processing_state(CHAT, USER).processed_through_message_index, 1)
+
+    def test_the_wait_is_counted_from_the_last_progress_of_the_chat(self) -> None:
+        self._start()
+        first = memory_batch_waiting_since("one", CHAT, USER)
+        # Another message joined the batch, so it has another key.
+        self.assertEqual(memory_batch_waiting_since("two", CHAT, USER), first)
+        with ENGINE.begin() as connection:
+            connection.execute(
+                memory_processing_states.insert().values(
+                    conversation_id=CHAT, user_id=USER, processed_through_message_index=0, handoff_json={}, version=1, updated_at=utc_now() + timedelta(seconds=5)
+                )
+            )
+        with patch("storage.memory_processing.datetime") as clock:
+            clock.now.return_value = first + timedelta(days=9)
+            self.assertEqual(memory_batch_waiting_since("three", CHAT, USER), first + timedelta(days=9))
+
+    async def test_what_is_not_the_users_does_not_reach_the_card_either(self) -> None:
+        for name, model, runs in (("no", NO, 1), ("unreadable", UNREADABLE["plain text"], 3)):
+            with self.subTest(name):
+                self._start()
+                for _ in range(runs):
+                    await self._read(model, model, user_card="Has a dog.\nSister works as a doctor in Nagpur.")
+                self.assertEqual(get_user_card(USER), "Has a dog.")
+
+    async def test_a_main_answer_without_operations_costs_no_fact(self) -> None:
+        for raw in ({}, {"error": {"message": "overloaded"}}, {"answer": "ok"}, {"decision": "propose", "operations": None}):
+            with self.subTest(raw):
+                self._start()
+                with patch(RUN, AsyncMock(return_value=raw)):
+                    result = await run_background_cognition(CHAT, USER, get_conversation(CHAT, USER)["messages"])
+                self.assertEqual((result["failed_attempts"], get_processing_state(CHAT, USER)), (1, None))
                 await self._read(YES, YES)
                 self.assertEqual(self._saved(), [DOG, SISTER])
 
@@ -144,12 +201,13 @@ class CheckOutageTest(unittest.IsolatedAsyncioTestCase):
         async def ask() -> str:
             return await provider_chat(provider="deepinfra", system_prompt="s", messages=[{"role": "user", "content": "x"}], model="first")
 
-        for name in ("200 with HTML", "200 with nothing", "200 with an error", "200 with a list", "200 with no choices"):
+        for name in ("200 with HTML", "200 with nothing", "200 with an error", "200 with a list", "200 with no choices", "200 with no message", "200 broken off", "503"):
             with self.subTest(name), self._provider(OUTAGES[name], OUTAGES[name]):
                 with self.assertRaises(ProviderResponseError):
                     await ask()
-                with self.assertRaises(ProviderResponseError):
-                    await provider_embeddings(provider="deepinfra", model="first", inputs=["x"])
+                if name != "503":
+                    with self.assertRaises(ProviderResponseError):
+                        await provider_embeddings(provider="deepinfra", model="first", inputs=["x"])
 
     async def test_the_parser_tells_nothing_from_something_unreadable(self) -> None:
         for content in ("", "  \n", None):

@@ -23,6 +23,7 @@ from agent.cognition.background.memory_run.debug import handoff_dict, operation_
 from agent.cognition.background.memory_run.inputs import existing_memory_context, open_question_context, self_note_context
 from agent.cognition.background.memory_run.prompt import background_cognition_prompt
 from agent.cognition.background.memory_run.settings import (
+    CHECK_OUTAGE_LIMIT,
     MAX_BATCH_CONTENT_FAILURES,
     background_cognition_enabled,
     background_cognition_threshold,
@@ -55,6 +56,7 @@ from agent.memory_engine.processing.service import (
 from agent.observability.usage import BACKGROUND_COGNITION, MEMORY_SHADOW_EXTRACT
 from agent.providers import analyze_background_cognition
 from agent.providers.shared.errors import NoReadableAnswerError
+from agent.shared.clock import utc_now
 from agent.shared.waiting import settled_messages
 from storage import (
     CardSnapshot,
@@ -65,6 +67,7 @@ from storage import (
     latest_agent_usage_event_id,
     read_user_card,
     memory_batch_attempts,
+    memory_batch_waiting_since,
     record_memory_batch_failure,
     sweep_forgotten,
 )
@@ -329,13 +332,10 @@ async def _run_claimed_background_cognition(
             # an outage, like the call above, not a batch that keeps failing on its content.
             model_answered = False
             try:
-                cognition = replace(cognition, memory=await without_companion_echoes(cognition.memory, batch))
+                cognition = replace(cognition, memory=await _without_what_omi_said(cognition.memory, batch))
             except NoReadableAnswerError:
                 model_answered = True
-                if memory_batch_attempts(batch.batch_key, batch.user_id) + 1 < MAX_BATCH_CONTENT_FAILURES:
-                    raise
-                # The last try: only what is in doubt goes, not the whole batch.
-                cognition = replace(cognition, memory=without_doubtful(cognition.memory, batch))
+                raise
             model_answered = True
         analysis = cognition.memory
         if memory_version == 3 and not analysis.valid:
@@ -398,6 +398,22 @@ async def _run_claimed_background_cognition(
         }
 
 
+async def _without_what_omi_said(memory: Any, batch: MemoryBatch) -> Any:
+    """The memories that are the user's. Raises while a later run may still get an answer. When it
+    stays away, only the memories in doubt go, not the whole batch."""
+    try:
+        return await without_companion_echoes(memory, batch)
+    except NoReadableAnswerError:
+        if memory_batch_attempts(batch.batch_key, batch.user_id) + 1 < MAX_BATCH_CONTENT_FAILURES:
+            raise
+    except Exception:
+        since = memory_batch_waiting_since(batch.batch_key, batch.conversation_id, batch.user_id)
+        if since is None or utc_now() - since < CHECK_OUTAGE_LIMIT:
+            raise
+        logger.error("agent.memory_source_check.gave_up conversation_id=%s", batch.conversation_id)
+    return without_doubtful(memory, batch)
+
+
 def _same_chat(batch: MemoryBatch) -> bool:
     conversation = get_conversation(batch.conversation_id, batch.user_id)
     return conversation is not None and batch_still_matches(batch, list(conversation.get("messages") or []))
@@ -422,7 +438,7 @@ async def _apply_extras(batch: MemoryBatch, analysis: Any, cognition: Any, input
     """Card, self notes, open questions and vibe lines; returns the vibe lines that passed the proof check."""
     replaced_ids = replaced_memory_ids(analysis.operations) if memory_version == 3 else {}
     if inputs.user_card is not None and (cognition.user_card or replaced_ids):
-        update_user_card(batch.user_id, cognition.user_card, inputs.user_card, replaced_ids)
+        update_user_card(batch.user_id, cognition.user_card, inputs.user_card, replaced_ids, getattr(analysis, "not_users", ()))
     if not cognition.self_notes.empty:
         apply_self_notes(batch, cognition.self_notes)
     if not cognition.open_questions.empty:
