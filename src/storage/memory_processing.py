@@ -306,18 +306,24 @@ def restart_memory_processing(connection, conversation_id: str, owner_id: str) -
         memory_processing_states.c.conversation_id == conversation_id,
         memory_processing_states.c.user_id == owner_id,
     )
-    current = connection.execute(select(memory_processing_states).where(*where).with_for_update()).mappings().first()
+    stored = select(memory_processing_states).where(*where).with_for_update()
+    current = connection.execute(stored).mappings().first()
     if current is None:
-        connection.execute(
-            memory_processing_states.insert().values(
-                conversation_id=conversation_id,
-                user_id=owner_id,
-                processed_through_message_index=-1,
-                handoff_json=maybe_encrypt_json(owner_id, {}),
-                version=1,
-            )
-        )
-        return
+        try:
+            with connection.begin_nested():
+                connection.execute(
+                    memory_processing_states.insert().values(
+                        conversation_id=conversation_id,
+                        user_id=owner_id,
+                        processed_through_message_index=-1,
+                        handoff_json=maybe_encrypt_json(owner_id, {}),
+                        version=1,
+                    )
+                )
+            return
+        except IntegrityError:
+            # The chat's first run saved its row at the same moment.
+            current = connection.execute(stored).mappings().one()
     facts_through = max(int(current["processed_through_message_index"]), _facts_through(owner_id, current["handoff_json"]))
     connection.execute(
         memory_processing_states.update()

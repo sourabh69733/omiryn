@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from agent.shared.clock import utc_now
 
@@ -29,16 +30,25 @@ class CardSnapshot:
 
 
 def read_user_card(user_id: str) -> CardSnapshot:
+    """For a writer. Makes an empty row when there is none, so that a card written after the
+    user's data was cleared meanwhile is told from a first card."""
     owner_id = _require_user_id(user_id, "agent user card")
     with ENGINE.begin() as connection:
         row = _row(connection, owner_id)
-    if row is None:
-        return CardSnapshot(card="", stored=None, updated_at=None)
-    return CardSnapshot(card=_unprotect_text(owner_id, row["card"]) if row["card"] else "", stored=row["card"], updated_at=row["updated_at"])
+        if row is None:
+            _write(connection, owner_id, {"card": "", "updated_at": utc_now()})
+            row = _row(connection, owner_id)
+    return CardSnapshot(card=_text(owner_id, row), stored=row["card"], updated_at=row["updated_at"])
 
 
 def get_user_card(user_id: str) -> str | None:
-    return read_user_card(user_id).card or None
+    owner_id = _require_user_id(user_id, "agent user card")
+    with ENGINE.begin() as connection:
+        return _text(owner_id, _row(connection, owner_id)) or None
+
+
+def _text(owner_id: str, row) -> str:
+    return _unprotect_text(owner_id, row["card"]) if row is not None and row["card"] else ""
 
 
 def set_user_card(user_id: str, card: str, *, rebuilt: bool = False, over: CardSnapshot | None = None) -> bool:
@@ -49,9 +59,9 @@ def set_user_card(user_id: str, card: str, *, rebuilt: bool = False, over: CardS
     values = {"card": _protect_text(owner_id, card), "updated_at": now, **({"rebuilt_at": now} if rebuilt else {})}
     with ENGINE.begin() as connection:
         row = _row(connection, owner_id, lock=True)
-        if over is not None and (row["card"] if row else None, row["updated_at"] if row else None) != (over.stored, over.updated_at):
+        if over is not None and (row is None or (row["card"], row["updated_at"]) != (over.stored, over.updated_at)):
             return False
-        _write(connection, owner_id, values, exists=row is not None)
+        _write(connection, owner_id, values)
     return True
 
 
@@ -59,8 +69,7 @@ def clear_user_card(connection, owner_id: str) -> None:
     """Something the card may repeat was forgotten: empty it now, in the same transaction, and
     leave it due for a rebuild. The row is written even when there was no card, so a card made from
     what was known before is not saved afterwards."""
-    exists = _row(connection, owner_id, lock=True) is not None
-    _write(connection, owner_id, {"card": "", "updated_at": utc_now(), "rebuilt_at": None}, exists=exists)
+    _write(connection, owner_id, {"card": "", "updated_at": utc_now(), "rebuilt_at": None})
 
 
 def card_rebuilt_at(user_id: str) -> datetime | None:
@@ -79,11 +88,16 @@ def _row(connection, owner_id: str, *, lock: bool = False):
     return connection.execute(query.with_for_update() if lock else query).mappings().first()
 
 
-def _write(connection, owner_id: str, values: dict, *, exists: bool) -> None:
-    if exists:
-        connection.execute(agent_user_cards.update().where(agent_user_cards.c.user_id == owner_id).values(**values))
-    else:
-        connection.execute(agent_user_cards.insert().values(user_id=owner_id, **values))
+def _write(connection, owner_id: str, values: dict) -> None:
+    update = agent_user_cards.update().where(agent_user_cards.c.user_id == owner_id).values(**values)
+    if connection.execute(update).rowcount:
+        return
+    try:
+        with connection.begin_nested():
+            connection.execute(agent_user_cards.insert().values(user_id=owner_id, **values))
+    except IntegrityError:
+        # Another first card was written at the same moment.
+        connection.execute(update)
 
 
 __all__ = ["CardSnapshot", "card_rebuilt_at", "clear_user_card", "get_user_card", "read_user_card", "set_user_card"]
