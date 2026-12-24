@@ -33,6 +33,7 @@ async def _open_on(hub: InMemoryRealtimeHub) -> None:
 class PresenceTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         reset_db()
+        storage.save_conversation({"id": CONVERSATION_ID, "status": "active", "messages": []}, USER_ID)
         self.here = InMemoryRealtimeHub("instance-a")
         self.there = InMemoryRealtimeHub("instance-b")
 

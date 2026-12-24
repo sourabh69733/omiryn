@@ -324,3 +324,21 @@ What broke: taking the card's lock makes the row when there is none, so a run th
 Fix: tests/test_lock_order.py::LockOrderTest::test_nothing_of_a_deleted_account_comes_back
 Rule: code that can run after an account is deleted never inserts a row for it: check that one of the user's own rows is still there, in the same transaction
 ```
+
+### Late work that wrote rows for a deleted account
+
+```text
+2026-12-24 | found in: review
+What broke: a card rebuild, a usage row or a job that ended after the account delete saved the user's talk style, usage or job again; taking proof off match notes could write the whole notes back
+Fix: tests/test_deleted_account.py::DeletedAccountTest::test_nothing_is_saved_after_the_delete
+Rule: a save that can come late calls `hold_account` (or locks its chat) in its own transaction and saves nothing when that says no; what is made from chats is read and saved in that same transaction
+```
+
+### A user without a profile looked like a deleted one
+
+```text
+2026-12-24 | found in: review
+What broke: the first version of the check above looked for a chat or a profile only, so someone without a profile who deleted their only chat got no job to take its proof away
+Fix: tests/test_deleted_account.py::DeletedAccountTest::test_a_user_without_a_profile_who_deletes_their_only_chat_is_there
+Rule: "the account is gone" means none of the rows only a live user has (`_SHOW_A_USER` in `src/storage/user_cards.py`), not one missing row
+```

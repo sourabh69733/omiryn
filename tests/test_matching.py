@@ -12,7 +12,7 @@ from agent.matching.compatibility import shareable_areas
 from agent.shared.vibe import BASIC_AREA_IDS, DEEPER_AREA_IDS, PRIVATE_AREA_IDS
 from api.main import app, current_user
 from security.auth import CurrentUser
-from storage import reset_db, save_user_profile, set_private_matching_consent, update_vibe_card
+from storage import reset_db, save_setup_basics, save_user_profile, set_private_matching_consent, update_vibe_card
 
 
 def line(text: str, days: int = 2, chat: str = "c") -> dict:
@@ -61,6 +61,7 @@ class ReadinessTest(unittest.TestCase):
 
     def test_the_api_returns_it(self) -> None:
         reset_db()
+        save_setup_basics("ready-user", "Ready")
         app.dependency_overrides.clear()
 
         async def signed_in() -> CurrentUser:

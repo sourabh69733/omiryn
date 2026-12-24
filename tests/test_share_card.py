@@ -48,6 +48,7 @@ from storage import (
     purge_expired_records,
     reset_db,
     save_conversation,
+    save_setup_basics,
     update_card_line,
     update_vibe_card,
 )
@@ -334,6 +335,7 @@ class OwnWordsTest(unittest.TestCase):
 
     def setUp(self) -> None:
         reset_db()
+        save_setup_basics(OWNER, "Riya Sen")
 
     def tell(self, text: str, writer: AsyncMock | None = None, check: AsyncMock | None = None):
         with patch("agent.guest.card.card_lines_from_own_words", writer) if writer else patch.dict(os.environ, {}), patch("agent.guest.never.check_card_lines", check or flags()):
@@ -978,6 +980,7 @@ class CardRoutesTest(unittest.TestCase):
         self.assertEqual(list_card_lines(self.user), [])
 
     def test_the_card_page_gets_the_proof_and_the_visitor_page_does_not(self) -> None:
+        save_setup_basics(self.user, "Riya Sen")
         update_vibe_card(self.user, {"interests": vibe_line("Could talk about trains for hours.")})
         made = add_card_line(self.user, "work", "Talks about trains.", source_kind="vibe", source_id="interests", status="draft")
 

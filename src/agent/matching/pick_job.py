@@ -48,7 +48,7 @@ def start_pick(pool_id: str, *, created_by: str | None = None) -> dict[str, Any]
     run, created = start_match_pick_run(pool_id, created_by=created_by)
     # Queued again even for a run already going: harmless when its job is alive (one job per pool),
     # and it restarts a run whose job was lost.
-    schedule_job(MATCH_PICK_JOB, PICK_JOB_OWNER, None, payload={"pool_id": pool_id, "run_id": run["id"]}, key=pool_id)
+    schedule_job(MATCH_PICK_JOB, PICK_JOB_OWNER, None, payload={"pool_id": pool_id, "run_id": run["id"]}, key=pool_id, for_user=False)
     logger.info("agent.matching.pick_job.queued pool_id=%s run_id=%s new=%s", pool_id, run["id"], created)
     return run
 
@@ -99,7 +99,8 @@ async def run_match_pick_job(job: dict[str, Any]) -> bool:
     if done.proposal is None:
         update_match_pick_run(run["id"], progress=progress)
         schedule_job(
-            MATCH_PICK_JOB, str(job["user_id"]), None, delay_seconds=RETRY_AFTER_FAILURE_SECONDS if done.failed else 0.0, payload=payload, key=run["pool_id"]
+            MATCH_PICK_JOB, str(job["user_id"]), None, delay_seconds=RETRY_AFTER_FAILURE_SECONDS if done.failed else 0.0, payload=payload, key=run["pool_id"],
+            for_user=False,
         )
         return True
     proposal = done.proposal

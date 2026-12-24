@@ -23,12 +23,14 @@ from storage import (
     list_profile_facts,
     profile_facts,
     reset_db,
+    save_setup_basics,
 )
 
 
 class TurnOutputV2Test(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         reset_db()
+        save_setup_basics("user-a", "Asha")
 
     def tearDown(self) -> None:
         reset_db()

@@ -37,7 +37,7 @@ from agent.providers import _deep_fact_extraction_text
 from api.main import app
 from ingestion.whatsapp import build_whatsapp_structured_memory
 from security.auth import CurrentUser, current_user
-from storage import list_agent_behavior_rules, reset_db, save_conversation
+from storage import list_agent_behavior_rules, reset_db, save_conversation, save_setup_basics
 
 
 class AgentControlFrameworkTest(unittest.TestCase):
@@ -383,6 +383,7 @@ class AgentControlFrameworkTest(unittest.TestCase):
     @patch.dict("os.environ", {"AGENT_PIPELINE_VERSION": "v2"})
     def test_user_taught_agent_behavior_rule_is_saved_and_included_in_v2_context(self) -> None:
         # Phrase rules are captured by the v2 data-point path; v3 uses voice markers instead.
+        save_setup_basics("user-a", "Asha")
         capture_profile_facts_from_user_message(
             "conversation-a",
             "user-a",

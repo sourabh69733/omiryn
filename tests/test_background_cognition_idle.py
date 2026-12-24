@@ -30,6 +30,7 @@ from storage import (
     get_agent_job,
     reset_db,
     save_conversation,
+    save_setup_basics,
     schedule_agent_job,
 )
 
@@ -52,6 +53,7 @@ def _schedule(run_after: datetime, now: datetime = NOW, key: str = "k1") -> dict
 class AgentJobStorageTest(unittest.TestCase):
     def setUp(self) -> None:
         reset_db()
+        save_setup_basics(USER, "Asha")
 
     def test_rescheduling_moves_one_row_instead_of_adding_rows(self) -> None:
         first = _schedule(NOW + timedelta(minutes=2))
@@ -129,6 +131,7 @@ class AgentJobStorageTest(unittest.TestCase):
 class JobWorkerTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         reset_db()
+        save_setup_basics(USER, "Asha")
 
     async def test_worker_runs_due_job_and_marks_it_done(self) -> None:
         handler = AsyncMock()

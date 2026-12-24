@@ -83,7 +83,7 @@ async def backfill_user_vibe(
         return {"status": "nothing_found", "areas": {}, "milestone": milestone}
     if apply:
         # Dated to the last chat, so an old milestone is not announced as news.
-        update_vibe_card(user_id, updates, replace_evidence=True, now=last_sent_at)
+        update_vibe_card(user_id, updates, replace_evidence=True, only_with_proof=True, now=last_sent_at)
     return {"status": "written" if apply else "would_write", "areas": updates, "milestone": milestone}
 
 
@@ -118,7 +118,7 @@ async def recheck_user_vibe(
     )
     milestone = vibe_progress(kept).milestone
     if apply and changed:
-        update_vibe_card(user_id, kept, drop=tuple(dropped), replace_evidence=True)
+        update_vibe_card(user_id, kept, drop=tuple(dropped), replace_evidence=True, only_with_proof=True)
     return {
         "status": ("rechecked" if apply else "would_recheck") if changed else "unchanged",
         "kept": kept,

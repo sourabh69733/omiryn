@@ -380,6 +380,7 @@ class ForgettingTest(unittest.IsolatedAsyncioTestCase):
         _chat(SMOKING)
         home = _memory("home", "Lives in Pune.", 0)
         smoking = _memory("smoking", "Smokes daily.", 0)
+        _chat([{"role": "assistant", "content": "Later chat."}] * 8, "elsewhere")
         add_open_questions(USER, "elsewhere", [{"id": "q", "text": "Still smoking?", "message_index": 7, "about_memory_ids": [smoking]}])
         add_self_notes(USER, CHAT, [
             {"id": "from-reply", "kind": "promise", "text": "Ask about cutting down.", "message_index": 1},

@@ -42,6 +42,7 @@ from .schema import (
     draft_profiles,
     feedback_attachments,
     feedback_submissions,
+    live_presence,
     memory_operation_applications,
     memory_batch_failures,
     memory_processing_leases,
@@ -73,7 +74,9 @@ _TRIES = 3
 
 
 # The orders inside both lists are those of whoever else touches the same tables: a visitor's
-# question takes the link, then its session; deleting an upload goes from messages to style.
+# question takes the link, then its session; deleting an upload goes from messages to style. The
+# chats go first: one started after they were locked can still take late rows (usage, a trace), and
+# those are saved before its row goes, so the tables after it see them, or find no chat.
 def delete_user_private_data(user_id: str, email: str | None = None) -> dict[str, Any]:
     return _again_after_deadlock(lambda: _delete_user_private_data(user_id, email))
 
@@ -107,6 +110,7 @@ def _delete_user_private_data(user_id: str, email: str | None) -> dict[str, Any]
         summary["profile_photo_file_names"] = _profile_photo_file_names(profile)
 
         for table in (
+            agent_conversations,
             data_point_feedback,
             profile_facts,
             agent_behavior_rules,
@@ -135,7 +139,6 @@ def _delete_user_private_data(user_id: str, email: str | None) -> dict[str, Any]
             agent_trace_steps,
             agent_traces,
             agent_usage_events,
-            agent_conversations,
             agent_user_settings,
             channel_links,
             channel_link_codes,
@@ -155,6 +158,7 @@ def _delete_user_private_data(user_id: str, email: str | None) -> dict[str, Any]
             feedback_attachments,
             feedback_submissions,
             data_requests,
+            live_presence,
             user_profiles,
         ):
             result = connection.execute(table.delete().where(table.c.user_id == user_id))
@@ -176,6 +180,7 @@ def _delete_user_private_data(user_id: str, email: str | None) -> dict[str, Any]
 # Everything Omi has about the user: chats and what it learned from them. Not the account,
 # profile, settings, usage limits or requests to us.
 _OMI_TABLES = (
+    agent_conversations,
     data_point_feedback,
     profile_facts,
     agent_behavior_rules,
@@ -204,7 +209,6 @@ _OMI_TABLES = (
     agent_trace_steps,
     agent_traces,
     agent_usage_events,
-    agent_conversations,
     agent_user_cards,
     agent_user_style,
     agent_match_notes,

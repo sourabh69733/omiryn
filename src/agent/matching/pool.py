@@ -182,9 +182,13 @@ async def propose_pair(pool_id: str, user_a: str, user_b: str, *, created_by: st
         from .common import mark_common
 
         everyone = await mark_common({user_id: load_person(user_id) for user_id in members})
-        return save_match_pair(pool_id, user_a, user_b, await check_two(everyone[user_a], everyone[user_b]), created_by=created_by)
-    check = await check_compatibility(user_a, user_b)
-    return save_match_pair(pool_id, user_a, user_b, check.as_dict(), created_by=created_by)
+        check = await check_two(everyone[user_a], everyone[user_b])
+    else:
+        check = (await check_compatibility(user_a, user_b)).as_dict()
+    pair = save_match_pair(pool_id, user_a, user_b, check, created_by=created_by)
+    if pair is None:
+        raise ValueError("one of these two deleted their account")
+    return pair
 
 
 __all__ = ["SUGGESTION_LIMIT", "operator_check", "operator_pair", "operator_plan", "pick_run_view", "pool_view", "propose_pair"]

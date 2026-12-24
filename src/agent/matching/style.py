@@ -203,14 +203,13 @@ def _reply(counts: dict[str, Any]) -> str | None:
     return "within a minute" if lag <= _QUICK_REPLY_SECONDS else "after a while" if lag >= _SLOW_REPLY_SECONDS else None
 
 
-def rebuild_user_style(user_id: str) -> dict[str, Any]:
-    """Count the user's chats and store the result; returns the counts."""
+def rebuild_user_style(user_id: str) -> dict[str, Any] | None:
+    """Count the user's chats and store the result; returns the counts, None when the account is gone."""
     from agent.shared.timeline import user_zone
-    from storage import get_user_timezone, list_conversations, set_user_style
+    from storage import get_user_timezone, save_user_style
 
-    counts = style_counts(list_conversations(user_id), user_zone(get_user_timezone(user_id)))
-    set_user_style(user_id, counts)
-    return counts
+    zone = user_zone(get_user_timezone(user_id))
+    return save_user_style(user_id, lambda conversations: style_counts(conversations, zone))
 
 
 __all__ = [

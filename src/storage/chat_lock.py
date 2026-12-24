@@ -5,6 +5,7 @@ from __future__ import annotations
 from sqlalchemy import select
 
 from .schema import agent_conversations
+from .user_cards import hold_account
 
 
 def lock_own_chat(connection, conversation_id: str, user_id: str) -> None:
@@ -23,4 +24,16 @@ def lock_own_chat(connection, conversation_id: str, user_id: str) -> None:
         raise ValueError("conversation was not found for this user")
 
 
-__all__ = ["lock_own_chat"]
+def hold_chat_or_account(connection, conversation_id: str | None, user_id: str) -> bool:
+    """For a row that may come after the account was deleted: hold this user's chat, or when that
+    is not there, the account. False when both are gone, and then nothing may be saved."""
+    if conversation_id:
+        try:
+            lock_own_chat(connection, conversation_id, user_id)
+            return True
+        except ValueError:
+            pass
+    return hold_account(connection, user_id)
+
+
+__all__ = ["hold_chat_or_account", "lock_own_chat"]

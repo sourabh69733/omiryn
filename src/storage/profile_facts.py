@@ -11,10 +11,14 @@ from agent.shared.fact_taxonomy import canonical_fact_type
 from .chat_lock import lock_own_chat
 from .database import ENGINE
 from .schema import data_point_extraction_debug, data_point_feedback, profile_facts
+from .user_cards import hold_account
 from .utils import _isoformat_utc, _require_user_id
 
-def upsert_profile_fact(fact: dict[str, Any]) -> dict[str, Any]:
+def upsert_profile_fact(fact: dict[str, Any]) -> dict[str, Any] | None:
+    """None, and nothing saved, when the account is gone."""
     with ENGINE.begin() as connection:
+        if not hold_account(connection, str(fact["user_id"])):
+            return None
         return _upsert_profile_fact_in_transaction(connection, fact)
 
 
@@ -312,7 +316,8 @@ def list_data_point_feedback(
 
 def save_data_point_extraction_debug(entry: dict[str, Any], *, only_with_chat: bool = False) -> dict[str, Any] | None:
     """`only_with_chat` is for a row about a chat (`source_id`): it holds what was learned there, so
-    it is not saved, and None is returned, once the chat is gone."""
+    it is not saved, and None is returned, once the chat is gone. Without it the same goes for the
+    account."""
     user_id = _require_user_id(entry.get("user_id"), "data point extraction debug")
     payload = {
         "id": entry.get("id") or str(uuid4()),
@@ -332,6 +337,8 @@ def save_data_point_extraction_debug(entry: dict[str, Any], *, only_with_chat: b
                 lock_own_chat(connection, str(payload["source_id"]), user_id)
             except ValueError:
                 return None
+        elif not hold_account(connection, user_id):
+            return None
         connection.execute(data_point_extraction_debug.insert().values(**payload))
         row = connection.execute(
             select(data_point_extraction_debug).where(

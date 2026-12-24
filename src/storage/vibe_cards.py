@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -12,8 +12,10 @@ from sqlalchemy.exc import IntegrityError
 from agent.shared.vibe import line_evidence, line_text, merge_vibe, proof_after_rejection, vibe_progress
 from agent.shared.clock import utc_now
 
+from .conversations import places_still_there
 from .database import ENGINE
 from .schema import agent_vibe_cards
+from .user_cards import hold_account
 from .utils import _protect_text, _require_user_id, _unprotect_text
 
 # Writers that lose a race re-read the card and merge again, this many times at most.
@@ -63,19 +65,23 @@ def update_vibe_card(
     reject: tuple[str, ...] = (),
     drop: tuple[str, ...] = (),
     replace_evidence: bool = False,
+    only_with_proof: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Merge area lines; the milestone moves (up or down) only when the count crosses one.
+    """Merge area lines; the milestone moves (up or down) only when the count crosses one. Saves
+    nothing ("applied" is empty) when the account is gone.
 
     reject: areas the user marked wrong. The line goes, and that area takes a new line only with
     proof sent afterwards; a saved new line clears the mark. "applied" lists the areas written.
     drop: areas removed without marking them wrong (their proof is gone).
     replace_evidence: the updates' proof replaces the old proof (see merge_vibe).
+    only_with_proof: for lines a model wrote: saves nothing when a message that proves them was
+    deleted or forgotten meanwhile.
     """
     owner_id = _require_user_id(user_id, "agent vibe card")
     for _ in range(WRITE_ATTEMPTS):
         current, version = _read(owner_id)
-        written = _write(owner_id, current, version, updates, reject, drop, replace_evidence, now)
+        written = _write(owner_id, current, version, updates, reject, drop, replace_evidence, now, only_with_proof)
         if written is not None:
             return written
     raise RuntimeError("vibe card kept changing during the update")
@@ -90,8 +96,10 @@ def _write(
     drop: tuple[str, ...],
     replace_evidence: bool,
     now: datetime | None,
+    only_with_proof: bool = False,
 ) -> dict[str, Any] | None:
     """Merge onto the card read as `version`; None when someone else wrote it first."""
+    unchanged = {**current, "applied": ()}
     rejected = dict(current["rejected"])
     rejected_at = utc_now().isoformat()
     for area_id in reject:
@@ -118,7 +126,11 @@ def _write(
     }
     try:
         with ENGINE.begin() as connection:
+            if only_with_proof and not places_still_there(connection, owner_id, _places(updates)):
+                return unchanged
             if version is None:
+                if not hold_account(connection, owner_id):
+                    return unchanged
                 connection.execute(agent_vibe_cards.insert().values(user_id=owner_id, **values))
             elif not connection.execute(
                 agent_vibe_cards.update()
@@ -137,14 +149,37 @@ def _write(
     }
 
 
+def _places(lines: dict[str, dict[str, Any]]) -> list[tuple[str, int]]:
+    return [
+        (item["conversation_id"], int(item["message_index"]))
+        for line in lines.values()
+        for item in line_evidence(line)
+        if item.get("message_index") is not None
+    ]
+
+
 def drop_vibe_proof_from_conversation(
     user_id: str, conversation_id: str, message_indexes: set[int] | None = None
 ) -> dict[str, Any] | None:
-    """A deleted chat (or deleted messages) takes its proof with it; a line left without proof goes too."""
+    """A deleted chat (or deleted messages) takes its proof with it; a line left without proof goes
+    too. Looks again at each try, so a card deleted meanwhile is not written back."""
     owner_id = _require_user_id(user_id, "agent vibe card")
-    current = get_vibe_card(owner_id)
-    gone = _proof_matcher(conversation_id, message_indexes)
-    touched = {
+    for _ in range(WRITE_ATTEMPTS):
+        current, version = _read(owner_id)
+        touched = _without_proof(current, _proof_matcher(conversation_id, message_indexes))
+        if not touched:
+            return None
+        keep = {area_id: line for area_id, line in touched.items() if line["evidence"]}
+        drop = tuple(area_id for area_id in touched if area_id not in keep)
+        written = _write(owner_id, current, version, keep, (), drop, True, None)
+        if written is not None:
+            return written
+    raise RuntimeError("vibe card kept changing during the update")
+
+
+def _without_proof(current: dict[str, Any], gone: Callable[[dict[str, Any]], bool]) -> dict[str, dict[str, Any]]:
+    """The lines that had some of this proof, with what is left of it."""
+    return {
         area_id: {
             "text": line_text(line),
             "evidence": [item for item in line_evidence(line) if not gone(item)],
@@ -152,15 +187,6 @@ def drop_vibe_proof_from_conversation(
         for area_id, line in current["areas"].items()
         if any(gone(item) for item in line_evidence(line))
     }
-    if not touched:
-        return None
-    keep = {area_id: line for area_id, line in touched.items() if line["evidence"]}
-    return update_vibe_card(
-        owner_id,
-        keep,
-        drop=tuple(area_id for area_id, line in touched.items() if not line["evidence"]),
-        replace_evidence=True,
-    )
 
 
 def vibe_deletion_impact(
@@ -203,9 +229,11 @@ def prune_vibe_proof_from_missing_chats(user_id: str, existing_conversation_ids:
     return bool(missing)
 
 
-def set_vibe_intro(user_id: str, intro: dict[str, Any]) -> None:
-    """Save the intro; the lines and milestone stay as they are. Skipped if the card keeps changing."""
-    _replace_extra(user_id, intro=intro)
+def set_vibe_intro(user_id: str, intro: dict[str, Any], *, while_true: Callable[[dict[str, Any]], bool] | None = None) -> bool:
+    """Save the intro; the lines and milestone stay as they are. Skipped if the card keeps changing.
+    `while_true`: for an intro a model wrote, whether the card is still the one it was made from;
+    when not, or when the card is gone, nothing is saved. False when it was not saved."""
+    return _replace_extra(user_id, intro=intro, while_true=while_true)
 
 
 def set_private_matching_consent(user_id: str, allowed: bool) -> dict[str, Any]:
@@ -224,11 +252,16 @@ def private_matching_allowed(card: dict[str, Any]) -> bool:
 _KEEP = object()
 
 
-def _replace_extra(user_id: str, *, intro: Any = _KEEP, consent: Any = _KEEP) -> None:
-    """Replace the intro or the consent; everything else on the card stays. Skipped if it keeps changing."""
+def _replace_extra(
+    user_id: str, *, intro: Any = _KEEP, consent: Any = _KEEP, while_true: Callable[[dict[str, Any]], bool] | None = None
+) -> bool:
+    """Replace the intro or the consent; everything else on the card stays. Skipped if it keeps
+    changing, and then False."""
     owner_id = _require_user_id(user_id, "agent vibe card")
     for _ in range(WRITE_ATTEMPTS):
         current, version = _read(owner_id)
+        if while_true is not None and (version is None or not while_true(current)):
+            return False
         card = _card_text(
             owner_id,
             current["areas"],
@@ -239,20 +272,24 @@ def _replace_extra(user_id: str, *, intro: Any = _KEEP, consent: Any = _KEEP) ->
         try:
             with ENGINE.begin() as connection:
                 if version is None:
+                    # The consent is the user's own choice, made now; an intro can come late.
+                    if consent is _KEEP and not hold_account(connection, owner_id):
+                        return False
                     connection.execute(
                         agent_vibe_cards.insert().values(
                             user_id=owner_id, card=card, milestone="starting", milestone_reached_at=utc_now()
                         )
                     )
-                    return
+                    return True
                 if connection.execute(
                     agent_vibe_cards.update()
                     .where(agent_vibe_cards.c.user_id == owner_id, agent_vibe_cards.c.card == version)
                     .values(card=card)
                 ).rowcount:
-                    return
+                    return True
         except IntegrityError:
             continue
+    return False
 
 
 def _card_text(

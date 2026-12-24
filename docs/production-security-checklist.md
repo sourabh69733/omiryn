@@ -112,6 +112,7 @@ This checklist tracks the privacy and security layer required before a real publ
 - [ ] Daily backups are enabled.
 - [ ] Restore process is tested.
 - [x] User deletion process covers profile, chats, memories, photos, learned signals, usage logs, app events, feedback, data requests, Telegram and WhatsApp links, and public leads where applicable.
+- [x] (2026-12-24, branch `claude/busy-hawking-6d76fa`, not merged) Background work that ends after an account was deleted saves no row for it; tried on Postgres with forced overlap. Not covered: what the user's own request saves in the same moment as the delete.
 - [x] Add admin/internal view for deletion and export requests.
 - [x] Raw chat/import text is not written to application logs or provider error usage metadata.
 - [x] Production startup requires profile photos to use GCS instead of ephemeral local disk.

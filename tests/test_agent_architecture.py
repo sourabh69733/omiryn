@@ -80,7 +80,7 @@ class AgentArchitectureTest(unittest.IsolatedAsyncioTestCase):
             patch("agent.runtime.orchestrator.save_agent_trace_step") as save_trace_step,
             patch("agent.runtime.orchestrator.finish_agent_trace") as finish_trace,
         ):
-            save_trace.return_value = {"id": "trace-1"}
+            save_trace.return_value = None  # what it returns when the account was just deleted
             build_context.return_value = ModelContextPackage(
                 system_prompt="system prompt",
                 user_profile={"user_id": "user-a", "interested_in": "women"},
@@ -150,7 +150,7 @@ class AgentArchitectureTest(unittest.IsolatedAsyncioTestCase):
         save_trace.assert_called_once()
         self.assertEqual(save_trace_step.call_count, 6)
         finish_trace.assert_called_once_with(
-            "trace-1",
+            save_trace.call_args.args[0]["id"],
             status="completed",
             summary={
                 "ending_message_count": 3,

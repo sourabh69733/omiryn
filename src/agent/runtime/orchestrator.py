@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from typing import Any
+from uuid import uuid4
 
 from agent.config import agent_pipeline_config
 from agent.context_engine.policy import direct_turn_reply
@@ -85,8 +86,11 @@ async def run_agent_turn(
     updated_messages = [dict(message) for message in messages]
     # What models read. The note is the app's, not something Omi said; positions stay the same.
     messages = without_helpline_notes(messages)
-    saved = save_agent_trace(
+    # Made here: the trace is not saved when the account was just deleted, and the turn goes on.
+    trace_id = str(uuid4())
+    save_agent_trace(
         {
+            "id": trace_id,
             "user_id": user_id,
             "conversation_id": conversation_id,
             "turn_index": len(messages) + 1,
@@ -101,7 +105,7 @@ async def run_agent_turn(
             },
         }
     )
-    trace = _TurnTrace(saved["id"], user_id, conversation_id)
+    trace = _TurnTrace(trace_id, user_id, conversation_id)
 
     # 1. Input: stamped on arrival so gap notes and time context see when the user actually wrote.
     user_message: dict[str, Any] = {

@@ -18,6 +18,7 @@ from .schema import (
     memory_processing_leases,
     memory_processing_states,
 )
+from .user_cards import hold_account
 from .utils import _isoformat_utc
 
 
@@ -120,7 +121,8 @@ def claim_user_background_lease(
 
     Runs read the user card, vibe card and memories before a long model call and write them
     after it; two chats doing that at once would overwrite each other. Returns an owner token
-    to the winner; an expired lease (a crashed worker) can be taken over by any chat.
+    to the winner; an expired lease (a crashed worker) can be taken over by any chat. Nobody wins
+    when the account is gone.
     """
     if not user_id or not conversation_id:
         raise ValueError("user background lease requires user and conversation")
@@ -136,6 +138,8 @@ def claim_user_background_lease(
     }
     try:
         with ENGINE.begin() as connection:
+            if not hold_account(connection, user_id):
+                return None
             connection.execute(
                 memory_processing_leases.insert().values(batch_key=key, user_id=user_id, **values)
             )

@@ -7,12 +7,16 @@ from sqlalchemy import func, select
 
 from .database import ENGINE
 from .schema import agent_behavior_rules
+from .user_cards import hold_account
 from .utils import _isoformat_utc
 
 
-def upsert_agent_behavior_rule(rule: dict[str, Any]) -> dict[str, Any]:
+def upsert_agent_behavior_rule(rule: dict[str, Any]) -> dict[str, Any] | None:
+    """None, and nothing saved, when the account is gone."""
     payload = _agent_behavior_rule_payload(rule)
     with ENGINE.begin() as connection:
+        if not hold_account(connection, payload["user_id"]):
+            return None
         existing = connection.execute(
             select(agent_behavior_rules).where(
                 agent_behavior_rules.c.user_id == payload["user_id"],

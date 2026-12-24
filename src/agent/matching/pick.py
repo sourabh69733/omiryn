@@ -377,6 +377,11 @@ async def _mutual_pass(pool_id: str, *, created_by: str | None, deadline: float 
     )
     for pair in result.pairs:
         stored = save_match_pair(pool_id, pair.user_a, pair.user_b, pair.check, created_by=created_by, status="proposed")
+        if stored is None:
+            # One of them deleted their account while the others were ranked; the other one waits.
+            left = {member["user_id"] for member in match_pool_members_of(pool_id)}
+            proposal.waiting.extend(user_id for user_id in (pair.user_a, pair.user_b) if user_id in left)
+            continue
         proposal.pairs.append(Candidate(stored["id"], pair.user_a, pair.user_b, pair.check, style_gaps(styles[pair.user_a], styles[pair.user_b])))
     logger.info("agent.matching.pick_mutual pool_id=%s ready=%s ranked=%s pairs=%s waiting=%s errors=%s", pool_id, len(ready), len(result.looks), len(proposal.pairs), len(proposal.waiting), len(result.errors))
     done.judged = len(result.looks)

@@ -125,7 +125,7 @@ async def get_intro(user: CurrentUser = Depends(require_user)) -> dict[str, obje
     public = _public_lines(card)
     if len(public) < INTRO_MIN_LINES:
         return {"intro": None, "chips": [], "ready": False, "edited": False}
-    source = json.dumps({"style": INTRO_STYLE, "lines": public}, ensure_ascii=False, sort_keys=True)
+    source = _intro_source(public)
     if saved.get("source") == source and saved.get("text"):
         return _intro_payload(saved)
     conversation_ids = sorted(list_conversation_ids(user.id))
@@ -155,7 +155,12 @@ async def get_intro(user: CurrentUser = Depends(require_user)) -> dict[str, obje
             return _intro_payload(saved)
         return {"intro": None, "chips": [], "ready": False, "edited": False}
     written = {"text": intro, "chips": chips, "source": source, **({"user_wording": user_wording} if user_wording else {})}
-    set_vibe_intro(user.id, written)
+    if not set_vibe_intro(
+        user.id, written, while_true=lambda now: _intro_source(_public_lines(now)) == source and (now.get("intro") or {}) == saved
+    ):
+        # The lines were deleted or changed, or the user wrote their own, while the model wrote.
+        newer = get_vibe_card(user.id).get("intro") or {}
+        return _intro_payload(newer) if newer.get("text") and newer != saved else {"intro": None, "chips": [], "ready": False, "edited": False}
     return _intro_payload(written)
 
 
@@ -194,6 +199,10 @@ def _public_lines(card: dict[str, object]) -> dict[str, str]:
         for area_id, _, _ in VIBE_AREAS
         if area_id not in PRIVATE_AREA_IDS and line_text(areas.get(area_id))
     }
+
+
+def _intro_source(public: dict[str, str]) -> str:
+    return json.dumps({"style": INTRO_STYLE, "lines": public}, ensure_ascii=False, sort_keys=True)
 
 
 def _intro_payload(saved: dict[str, object]) -> dict[str, object]:

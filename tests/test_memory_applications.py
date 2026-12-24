@@ -143,6 +143,7 @@ class MemoryApplicationsTest(unittest.TestCase):
         self.assertEqual(self._list_applications(), [])
 
     def test_target_from_another_user_is_rejected(self) -> None:
+        storage.save_setup_basics("another-user", "Bina")
         other = storage.upsert_profile_fact(
             {
                 **self._fact_payload(),

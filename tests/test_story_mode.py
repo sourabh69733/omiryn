@@ -215,6 +215,7 @@ class StoryJobTest(unittest.IsolatedAsyncioTestCase):
         generate.assert_not_awaited()
 
     async def test_worker_runs_story_jobs(self) -> None:
+        self._save(STORY_START)
         handled = AsyncMock()
         worker = JobWorker(handlers={STORY_PART_JOB: handled})
         with patch.dict(os.environ, {"AGENT_STORY_PART_MIN_SECONDS": "0", "AGENT_STORY_PART_MAX_SECONDS": "0"}):
