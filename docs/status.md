@@ -6,7 +6,7 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
-- Database deadlock on Postgres when a message or memory is deleted while another change runs (the delete fails): fix started 2026-12-24 (your yes) in local_41fd9f43 on branch `claude/forget-lock-order`. Its second review and full gate are running; not checked by the manager, not merged.
+- Database deadlock on Postgres when a message or memory is deleted while another change runs (the delete fails): fixed in local_41fd9f43 on branch `claude/forget-lock-order` at 9049e6f8. Checked by the manager on 2026-12-24: full gate passes on `main` plus the fix; in my own races on Postgres 16 the old code deadlocked in 22 of 352, the fixed code in 0 of 708, and nothing deleted was left behind. Not merged, waits on your yes.
 - "Bring it back" on a rejected memory now really restores it, or says why it can't. Built in local_41fd9f43, checked by the manager (full gate passes, 2,223 tests; restore tried through the real API), merged into local `main` on 2026-12-24 (your yes, ce589f63), the same code the gate passed on. Not pushed, not deployed. Not tested: real models, the final page wording in a browser. Known and left: it refuses when Omi has since learned another fact under the same label, even if both are true.
 - Merged on 2026-12-22 (your yes): `feature/ask-my-ai` into local `main` as `b9eeb696`, the same code the full gate passed on (2,060 tests). Not pushed, not deployed.
 - Review and testing, 2026-12-22: share links, memory, replies and crisis read by three reviewers; top findings re-run by the manager, two of them in the running app. 44 findings: 4 serious (all memory), the rest medium or low. Nothing private reaches a link visitor. Not tested: real models, Postgres, the live server.
@@ -36,6 +36,7 @@ its own doc, linked from the item.
 - Android app on `mobile/android` (own worktree): not merged or pushed; iOS parked.
 
 ## Need you
+- Merge the deadlock fix (`claude/forget-lock-order`) into `main`?
 - Creator bio plan (`docs/creator-bio-plan.md`): OK to start step 0, the spec? Your calls in it: lives inside Omiryn at `/c/<handle>` or under its own name; creators may show work rates and one business contact; a visitor's name and contact are kept with an ask (new privacy wording); 10 to 15 creators for the test; which goes first, this or the 30-day test. Also: may the plan and research notes be committed, given the repo is public?
 - Outreach drafts in `docs/growth/reach-queue.md` (local only): about 12 post drafts still say Omi follows up or checks in on plans and finds places nearby. Have them reworded too, before any post goes out?
 - Privacy and Terms: the worker changed their wording (places, introductions, Telegram and WhatsApp "may not be available to you yet") and dated both December 19, 2026. Legal text, so read it.
@@ -58,7 +59,7 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
-- local_41fd9f43: deadlock fix, working; "Bring it back" and the review fixes are merged.
+- local_41fd9f43: deadlock fix, idle; done, waits on your yes to merge. "Bring it back" and the review fixes are merged.
 - local_d3979f54: research on the creator link idea, idle; done and checked.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
