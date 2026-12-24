@@ -5,7 +5,7 @@ import { Notice, StateView } from "../StateView";
 import { MemoryUploads } from "../MemoryUploads";
 import { trackAppEvent } from "../../../lib/appLogger";
 import type { CanonicalMemory, ContextSource, MemoryResponse, ProfileFact, ProfileResponse } from "../types";
-import { canonicalMemoryCardTone, canonicalMemoryControls, memoryLabel, memoryValueLines, canonicalMemoryEvidenceHref, canonicalMemoryReviewPayload, canonicalMemoryValueText, groupCanonicalMemories, memoryRepeatsLabel, oldMemoryNote, partitionCanonicalMemories, toggleCanonicalMemoryReviewReason } from "../memoryPresentation";
+import { canonicalMemoryCardTone, canonicalMemoryControls, memoryLabel, memoryValueLines, canonicalMemoryEvidenceHref, canonicalMemoryReviewPayload, canonicalMemoryValueText, feelsRightHint, groupCanonicalMemories, memoryRepeatsLabel, notTrueNote, oldMemoryNote, partitionCanonicalMemories, toggleCanonicalMemoryReviewReason } from "../memoryPresentation";
 
 const memoryReviewReasons = [
   { value: "incorrect", label: "Incorrect" },
@@ -293,7 +293,7 @@ export function MemoriesPage({ onOpenRead }: { onOpenRead?: (sourceId: string) =
       {showRejectedCanonical ? (
         <section className="mem-group">
           <h2>Memories you rejected <span>{canonicalMemoryGroups.rejected.length}</span></h2>
-          <p className="mem-group-note">You marked these as not true. Open one and choose "Feels right" to bring it back.</p>
+          <p className="mem-group-note">You marked these as not true, here or in chat. Open one and choose "Feels right" to bring it back. If that's not possible, you'll see why.</p>
           <div className="mem-list">{canonicalMemoryGroups.rejected.map(renderCanonicalMemory)}</div>
         </section>
       ) : null}
@@ -310,7 +310,7 @@ export function MemoriesPage({ onOpenRead }: { onOpenRead?: (sourceId: string) =
                 <div className="signal-feedback-options" role="radiogroup" aria-label="Signal feedback">
                   <label className={feedbackRating === "agree" ? "selected" : ""}>
                     <input type="radio" name="signal-feedback" value="agree" checked={feedbackRating === "agree"} onChange={() => { setFeedbackRating("agree"); setFeedbackReasons([]); }} />
-                    <span><strong>Feels right</strong><small>Omi will trust this more.</small></span>
+                    <span><strong>Feels right</strong><small>{isCanonicalMemory(reviewItem) ? feelsRightHint(reviewItem) : "Omi will trust this more."}</small></span>
                   </label>
                   <label className={feedbackRating === "disagree" ? "selected" : ""}>
                     <input type="radio" name="signal-feedback" value="disagree" checked={feedbackRating === "disagree"} onChange={() => setFeedbackRating("disagree")} />
@@ -335,7 +335,7 @@ export function MemoriesPage({ onOpenRead }: { onOpenRead?: (sourceId: string) =
                   </div>
                 ) : null}
                 <textarea value={reviewReason} onChange={(event) => setReviewReason(event.target.value)} rows={4} placeholder="Add context or a correction (optional)" />
-                {isCanonicalMemory(reviewItem) && feedbackRating === "disagree" ? <p className="privacy-note">It moves to "Memories you rejected". You can bring it back later.</p> : null}
+                {isCanonicalMemory(reviewItem) && feedbackRating === "disagree" && notTrueNote(reviewItem) ? <p className="privacy-note">{notTrueNote(reviewItem)}</p> : null}
                 {error ? <Notice tone="error">{error}</Notice> : null}
                 <div className="confirm-actions">
                   <button className="secondary-button" type="button" onClick={() => { setReviewItem(null); setReviewMode(null); setError(""); }} disabled={savingFactId === reviewItem.id}>Cancel</button>

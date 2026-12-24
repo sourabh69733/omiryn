@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canonicalMemoryEvidenceHref, canonicalMemoryValueText, groupCanonicalMemories, memoryLabel, memoryRepeatsLabel, memoryValueLines, oldMemoryNote, partitionCanonicalMemories } from "./memoryPresentation";
+import { canonicalMemoryEvidenceHref, canonicalMemoryValueText, feelsRightHint, groupCanonicalMemories, memoryLabel, memoryRepeatsLabel, memoryValueLines, notTrueNote, oldMemoryNote, partitionCanonicalMemories } from "./memoryPresentation";
 
 test("groups canonical memories by their actual cognitive kind", () => {
   const sections = groupCanonicalMemories([
@@ -106,4 +106,21 @@ test("says how a memory repeats", () => {
   assert.equal(memoryRepeatsLabel("monthly:5"), "Every month");
   assert.equal(memoryRepeatsLabel("weekly:tue,thu"), "Every Tue, Thu");
   assert.equal(memoryRepeatsLabel(null), "");
+});
+
+test("the review dialog only promises what happens", () => {
+  const now = new Date("2026-12-24T10:00:00Z");
+  const memory = { id: "m", kind: "semantic" as const, key: "home.city", value: "Pune" };
+  const cases = [
+    [{ ...memory, status: "active" }, "Omi will trust this more.", true],
+    [{ ...memory, status: "active", focus_state: "archived" as const }, "Omi will use this again.", true],
+    [{ ...memory, status: "active", valid_until: "2026-12-01T00:00:00Z" }, "It stays in your old memories.", false],
+    [{ ...memory, status: "superseded" }, "It stays in your old memories.", false]
+  ] as const;
+  for (const [item, hint, canComeBack] of cases) {
+    assert.equal(feelsRightHint(item, now), hint);
+    assert.equal(notTrueNote(item, now).includes("bring it back"), canComeBack);
+  }
+  assert.equal(feelsRightHint({ ...memory, status: "retracted" }, now), "Omi will use this again.");
+  assert.equal(notTrueNote({ ...memory, status: "retracted" }, now), "");
 });
