@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 
 from security.encryption import decrypt_json, maybe_encrypt_json
 
-from .chat_lock import hold_chat_or_account
+from .chat_lock import hold_chat, hold_chat_or_account
 from .database import ENGINE
 from .schema import (
     agent_context_snapshots,
@@ -92,7 +92,8 @@ def _agent_message_feedback_from_row(row: Any) -> dict[str, Any]:
 
 
 def save_agent_usage_event(event: dict[str, Any]) -> None:
-    """Saves nothing when the account is gone."""
+    """Saves nothing when the account is gone. The row of a chat that is gone is kept: the money was
+    spent, and it holds counts and fixed words, so never put text of a chat or an answer in it."""
     user_id = _require_user_id(
         event.get("user_id") or _conversation_user_id(event.get("conversation_id")),
         "agent usage event",
@@ -144,7 +145,7 @@ def save_agent_usage_event(event: dict[str, Any]) -> None:
 
 
 def save_agent_trace(trace: dict[str, Any]) -> dict[str, Any] | None:
-    """None, and nothing saved, when the account is gone."""
+    """None, and nothing saved, when the chat is gone."""
     user_id = _require_user_id(
         trace.get("user_id") or _conversation_user_id(trace.get("conversation_id")),
         "agent trace",
@@ -161,7 +162,7 @@ def save_agent_trace(trace: dict[str, Any]) -> dict[str, Any] | None:
         "summary_json": maybe_encrypt_json(user_id, trace.get("summary") or {}),
     }
     with ENGINE.begin() as connection:
-        if not hold_chat_or_account(connection, payload["conversation_id"], user_id):
+        if not hold_chat(connection, payload["conversation_id"], user_id):
             return None
         connection.execute(agent_traces.insert().values(**payload))
         row = connection.execute(
@@ -204,7 +205,7 @@ def finish_agent_trace(
 
 
 def save_agent_trace_step(step: dict[str, Any]) -> dict[str, Any] | None:
-    """None, and nothing saved, when the account is gone."""
+    """None, and nothing saved, when the chat is gone."""
     user_id = _require_user_id(
         step.get("user_id") or _conversation_user_id(step.get("conversation_id")),
         "agent trace step",
@@ -220,7 +221,7 @@ def save_agent_trace_step(step: dict[str, Any]) -> dict[str, Any] | None:
         "metadata_json": maybe_encrypt_json(user_id, step.get("metadata") or {}),
     }
     with ENGINE.begin() as connection:
-        if not hold_chat_or_account(connection, payload["conversation_id"], user_id):
+        if not hold_chat(connection, payload["conversation_id"], user_id):
             return None
         connection.execute(agent_trace_steps.insert().values(**payload))
         row = connection.execute(
@@ -426,7 +427,7 @@ def _agent_trace_step_from_row(row: Any) -> dict[str, Any]:
 
 
 def save_agent_context_snapshot(snapshot: dict[str, Any]) -> dict[str, Any] | None:
-    """None, and nothing saved, when the account is gone."""
+    """None, and nothing saved, when the chat is gone."""
     user_id = _require_user_id(
         snapshot.get("user_id") or _conversation_user_id(snapshot.get("conversation_id")),
         "agent context snapshot",
@@ -440,7 +441,7 @@ def save_agent_context_snapshot(snapshot: dict[str, Any]) -> dict[str, Any] | No
         "context_json": maybe_encrypt_json(user_id, _snapshot_memory_pointers(snapshot.get("context"))),
     }
     with ENGINE.begin() as connection:
-        if not hold_chat_or_account(connection, payload["conversation_id"], user_id):
+        if not hold_chat(connection, payload["conversation_id"], user_id):
             return None
         connection.execute(agent_context_snapshots.insert().values(**payload))
         row = connection.execute(
