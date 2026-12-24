@@ -306,3 +306,12 @@ What broke: "Feels right" on an active memory wrote status=active back, so a run
 Fix: tests/test_memory_restore.py::MemoryRestoreTest::test_chat_changing_it_during_a_review_wins
 Rule: a lock on one chat does not cover a memory; write a status only where the row still has the one you read, and start over when it does not
 ```
+
+### Two deletes at the same moment, and one failed
+
+```text
+2026-12-24 | found in: review
+What broke: deleting a message took the memories first and the user's card after, switching a memory off took them the other way round, and a run on another chat took memories in its own order; on Postgres each waited for the other and one ended with an error (87 of 660 forced races). SQLite has no row locks, so no test saw it
+Fix: tests/test_lock_order.py::LockOrderTest::test_chats_then_the_card_then_the_rest
+Rule: a transaction that touches rows more than one chat can reach locks its chats (sorted), calls `hold_user_card`, then does the rest; a cleanup over all users commits after each table or row
+```
