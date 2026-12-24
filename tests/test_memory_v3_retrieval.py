@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import importlib
+import math
 import os
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import storage
 from agent.context_engine.assembly.sources import build_reply_context_sources
+from agent.context_engine.sources.memories import memory_time_note
+from storage.memory_embeddings import save_agent_memory_embedding
 
 
 USER_ID = "memory-v3-retrieval-user"
@@ -63,16 +67,82 @@ def test_retrieval_includes_memory_before_valid_until() -> None:
     assert current["id"] in {memory["id"] for memory in selected}
 
 
-def test_retrieval_excludes_memory_before_valid_from() -> None:
-    future = _save_memory(
+def test_a_plan_that_has_not_started_comes_with_its_start_date() -> None:
+    plan = _save_memory(
         key="home.location",
         value="Pune",
-        valid_from=NOW + timedelta(seconds=1),
+        statement="Is moving to Pune.",
+        valid_from=NOW + timedelta(days=9),
     )
 
-    selected = _retrieve("What is my home location in Pune?")
+    selected = _retrieve("What do I still need for Pune?")
 
-    assert future["id"] not in {memory["id"] for memory in selected}
+    assert [memory["id"] for memory in selected] == [plan["id"]]
+    note = memory_time_note(selected[0], ZoneInfo("Asia/Kolkata"), now=NOW)
+    assert "not yet: starts Fri 11 Sep 2026" in note
+    assert "not yet" not in memory_time_note(selected[0], ZoneInfo("Asia/Kolkata"), now=NOW + timedelta(days=9))
+
+
+_ORDINARY = (
+    "Lives in Pune.", "Works at a bank in Pune.", "Has a dog called Bruno.", "Is allergic to peanuts.",
+    "Goes to the gym on Tuesdays.", "Sister Riya is getting married in Jaipur.", "Loves biryani and chai.",
+    "Wants to learn the guitar.", "Is the youngest of three children.", "Moved from Jaipur to Pune for work.",
+    "Is afraid of flying.", "Broke up with Arjun in May.",
+)
+
+
+def test_a_message_that_touches_nothing_brings_nothing() -> None:
+    for index, statement in enumerate(_ORDINARY):
+        _save_memory(key=f"profile.fact.{index}", value=statement, statement=statement)
+
+    # Little words, and our own labels ("profile"), are not something in common.
+    for message in ("what is the time in tokyo?", "update my profile", "is it going to rain", "for real?", "write a poem to the moon"):
+        assert _retrieve(message) == [], message
+
+
+def test_a_word_or_a_name_in_common_still_brings_the_memory() -> None:
+    for index, statement in enumerate(_ORDINARY):
+        _save_memory(key=f"profile.fact.{index}", value=statement, statement=statement)
+
+    for message, expected in {
+        "is bruno's food finished": "Has a dog called Bruno.",
+        "my guitar is out of tune": "Wants to learn the guitar.",
+        "arjun texted": "Broke up with Arjun in May.",
+        "can i eat a peanut bar": "Is allergic to peanuts.",
+    }.items():
+        assert [memory["statement"] for memory in _retrieve(message)] == [expected], message
+
+
+def test_a_word_in_most_memories_brings_none_of_them_by_itself() -> None:
+    for index in range(20):
+        _save_memory(key=f"fact.{index}", value=index, statement=f"Talked with {chr(97 + index) * 4} yesterday.")
+
+    assert _retrieve("come with me") == []
+    assert len(_retrieve("cccc called yesterday")) == 1
+
+
+def test_the_right_memory_is_not_pushed_out_by_ones_that_share_a_small_word() -> None:
+    def near(similarity: float) -> dict[str, object]:
+        return {"provider": "p", "model": "m", "dimensions": 2, "values": [similarity, math.sqrt(1 - similarity**2)]}
+
+    right = _save_memory(key="nerves", value="x", statement="Gets nervous when speaking on stage.", confidence=0.7, importance=0.4)
+    save_agent_memory_embedding(right["id"], USER_ID, near(0.5))
+    exam = _save_memory(key="exam", value="x", statement="Is preparing for an exam.")
+    save_agent_memory_embedding(exam["id"], USER_ID, near(0.42))
+    for index, statement in enumerate(
+        ("Lives in the old part of Pune.", "Has a front room.", "Has an office key.", "Goes out in the morning.", "Is part of a choir.")
+    ):
+        memory = _save_memory(key=f"junk.{index}", value="x", statement=statement, confidence=0.95, importance=0.9)
+        save_agent_memory_embedding(memory["id"], USER_ID, near(0.38))
+
+    def recall(message: str) -> list[str]:
+        package = importlib.import_module("agent.memory_engine.memories")
+        found = package.retrieve_agent_memories_for_reply(USER_ID, message, now=NOW, query_embedding=near(1.0))
+        return [memory["id"] for memory in found]
+
+    assert recall("the big part in front of the office") == [right["id"]]
+    # Close in meaning and a word in common together are enough.
+    assert set(recall("my exam is in front of the whole office")) == {right["id"], exam["id"]}
 
 
 def test_retrieval_returns_no_unrelated_content_memories() -> None:

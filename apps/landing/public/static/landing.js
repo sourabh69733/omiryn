@@ -5,23 +5,32 @@ const themeKey = "omiryn.landing.theme";
 const sessionKey = "omiryn.public.session";
 const localHosts = new Set(["localhost", "127.0.0.1", "::1", "0.0.0.0"]);
 
-function sessionId() {
-  let value;
+// Some browser modes refuse storage by throwing. Nothing on the page may stop because of that.
+function readStored(key) {
   try {
-    value = localStorage.getItem(sessionKey);
+    return localStorage.getItem(key);
   } catch {
-    value = null;
+    return null;
   }
-  if (!value) {
-    value = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    try {
-      localStorage.setItem(sessionKey, value);
-    } catch {
-      // Storage can be unavailable in restrictive browser modes. Use the
-      // ephemeral value for this page view and avoid blocking the experience.
-    }
+}
+
+function store(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // The value then holds for this page view only.
   }
-  return value;
+}
+
+let currentSession = null;
+
+function sessionId() {
+  currentSession ||= readStored(sessionKey);
+  if (!currentSession) {
+    currentSession = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    store(sessionKey, currentSession);
+  }
+  return currentSession;
 }
 
 function analyticsAllowed() {
@@ -54,17 +63,28 @@ function track(eventName, metadata = {}) {
     session_id: sessionId(),
     event_name: eventName,
     path: window.location.pathname,
-    referrer: document.referrer || null,
+    referrer: previousPage(),
     metadata: {
       ...metadata,
       title: document.title,
-      search: window.location.search || "",
+      // Never the raw address: a link can carry an email or a name.
+      ...(refTag() ? { ref: refTag() } : {}),
     },
   };
   window.dataLayer = window.dataLayer || [];
   window.dataLayer.push({ event: eventName, ...payload });
   // keepalive: a tap that leaves the page still gets counted.
   postJson("/api/public/events", payload, { keepalive: true }).catch(() => undefined);
+}
+
+// Where they came from, without the rest of the address: it can carry an email or a name.
+function previousPage() {
+  try {
+    const { origin, pathname } = new URL(document.referrer);
+    return `${origin}${pathname}`;
+  } catch {
+    return null;
+  }
 }
 
 // The ?ref= tag on this page's link goes on to the app, which counts people by it. Only short
@@ -123,6 +143,11 @@ document.querySelectorAll("[data-app-link]").forEach((link) => {
   link.href = withRef(appUrl());
 });
 
+// The tag also stays in the address from page to page here, so nothing has to be stored for it.
+document.querySelectorAll("a[href^='/']:not([data-app-link])").forEach((link) => {
+  link.href = withRef(link.href);
+});
+
 function systemTheme() {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
@@ -134,12 +159,11 @@ function setTheme(theme) {
   toggle.setAttribute("aria-label", `Switch to ${theme === "dark" ? "light" : "dark"} theme`);
 }
 
-const savedTheme = localStorage.getItem(themeKey);
-setTheme(savedTheme || systemTheme());
+setTheme(readStored(themeKey) || systemTheme());
 
 toggle?.addEventListener("click", () => {
   const nextTheme = root.dataset.theme === "dark" ? "light" : "dark";
-  localStorage.setItem(themeKey, nextTheme);
+  store(themeKey, nextTheme);
   setTheme(nextTheme);
   track("theme_changed", { theme: nextTheme });
 });

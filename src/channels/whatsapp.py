@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import logging
 import os
 from urllib.parse import quote
 
-import httpx
-
-logger = logging.getLogger(__name__)
+from .sending import post_to_app
 
 CHANNEL = "whatsapp"
 # The first word of the message that connects an account: "connect <code>".
@@ -73,7 +70,7 @@ async def send_whatsapp_message(to: str, text: str) -> bool:
     """Send plain text, split when longer than WhatsApp allows. False if any part failed."""
     sent = True
     for chunk in _chunks(text):
-        sent = await _call({"to": to, "type": "text", "text": {"body": chunk}}) and sent
+        sent = await _call({"to": to, "type": "text", "text": {"body": chunk}}, again=True) and sent
     return sent
 
 
@@ -87,24 +84,16 @@ async def send_whatsapp_typing(message_id: str) -> None:
     await _call({"status": "read", "message_id": message_id, "typing_indicator": {"type": "text"}})
 
 
-async def _call(payload: dict[str, object]) -> bool:
+async def _call(payload: dict[str, object], *, again: bool = False) -> bool:
     version = os.getenv("WHATSAPP_GRAPH_VERSION", "v23.0").strip()
     url = f"{_GRAPH_BASE}/{version}/{_phone_number_id()}/messages"
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.post(
-                url,
-                json={"messaging_product": "whatsapp", **payload},
-                headers={"Authorization": f"Bearer {_token()}"},
-            )
-    except httpx.HTTPError as error:
-        logger.warning("whatsapp.send.failed error=%s", type(error).__name__)
-        return False
-    if response.status_code != 200:
-        # The body names the problem (expired token, number not allowed); it never holds the token.
-        logger.warning("whatsapp.send.failed status=%s body=%s", response.status_code, response.text[:200])
-        return False
-    return True
+    return await post_to_app(
+        "whatsapp.send",
+        url,
+        {"messaging_product": "whatsapp", **payload},
+        headers={"Authorization": f"Bearer {_token()}"},
+        again=again,
+    )
 
 
 def _chunks(text: str) -> list[str]:

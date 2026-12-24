@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import logging
 import os
 
-import httpx
-
-logger = logging.getLogger(__name__)
+from .sending import post_to_app
 
 CHANNEL = "telegram"
 _API_BASE = "https://api.telegram.org"
@@ -51,7 +48,7 @@ async def send_telegram_message(chat_id: str, text: str) -> bool:
     """Send plain text, split when longer than Telegram allows. False if any part failed."""
     sent = True
     for chunk in _chunks(text):
-        sent = await _call("sendMessage", {"chat_id": chat_id, "text": chunk}) and sent
+        sent = await _call("sendMessage", {"chat_id": chat_id, "text": chunk}, again=True) and sent
     return sent
 
 
@@ -67,18 +64,8 @@ async def send_telegram_typing(chat_id: str) -> None:
     await _call("sendChatAction", {"chat_id": chat_id, "action": "typing"})
 
 
-async def _call(method: str, payload: dict[str, object]) -> bool:
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.post(f"{_API_BASE}/bot{_token()}/{method}", json=payload)
-    except httpx.HTTPError as error:
-        logger.warning("telegram.%s.failed error=%s", method, type(error).__name__)
-        return False
-    if response.status_code != 200:
-        # The body names the problem (blocked bot, bad chat id); it never holds the token.
-        logger.warning("telegram.%s.failed status=%s body=%s", method, response.status_code, response.text[:200])
-        return False
-    return True
+async def _call(method: str, payload: dict[str, object], *, again: bool = False) -> bool:
+    return await post_to_app(f"telegram.{method}", f"{_API_BASE}/bot{_token()}/{method}", payload, again=again)
 
 
 def _chunks(text: str) -> list[str]:

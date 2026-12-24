@@ -2,7 +2,7 @@
 
 Omi writes Hindi in Roman letters, and the prompt asks every model for that. Some still answer in
 Devanagari, so this is the safety net: it works on any model's reply, needs no model call, and
-never leaves a Hindi letter inside a Roman word.
+never leaves a Hindi letter inside a Roman word. Links stay as they are.
 
 Each word is read as syllables and written the way people text it. Devanagari does not mark that an
 "a" is silent ("घर" is "ghar", "करना" is "karna"), so `_drop_silent_a` decides that by the usual
@@ -52,12 +52,20 @@ _HINDI = r"ऀ-ॣ॰-ॿ"
 _ANY_HINDI = re.compile(r"[ऀ-ॿ]")
 # A Hindi word, with the joiners that shape its letters and the Roman letter or digit it may touch.
 _WORD = re.compile(rf"(?P<before>[^\W{_HINDI}])?(?P<word>[{_HINDI}][{_HINDI}‌‍]*)(?=(?P<after>[^\W{_HINDI}])?)")
+_LINK = re.compile(r"((?:https?://|www\.)[^\s।॥]+)", re.IGNORECASE)
 _DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 
 
 def normalize_assistant_script(text: str) -> str:
     if not _ANY_HINDI.search(text):
         return text
+    # Every second part is a link: another spelling of it is another page.
+    parts = _LINK.split(text)
+    parts[::2] = [_roman_text(part) for part in parts[::2]]
+    return "".join(parts)
+
+
+def _roman_text(text: str) -> str:
     text = re.sub(r"[ \t]*[।॥]+(?=\w)", ". ", text.translate(_DIGITS))
     text = re.sub(r"[ \t]*[।॥]+", ".", text)
     return _WORD.sub(_replace_word, text)

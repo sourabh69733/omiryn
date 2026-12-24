@@ -7,7 +7,7 @@ facts; a query holding one is not sent, and the model is told to search without 
 
 from __future__ import annotations
 
-import re
+from agent.shared.words import words
 
 from .registry import ToolContext, ToolResult
 
@@ -25,13 +25,13 @@ def private_names(context: ToolContext) -> set[str]:
     profile = get_user_profile(context.user_id) or {}
     names.append(str(profile.get("display_name") or ""))
     names.extend(str(stored.get("partner_name") or "") for stored in list_upload_digests(context.user_id))
-    return {word.casefold() for name in names for word in re.findall(r"\w+", name) if len(word) >= _MIN_NAME_CHARS}
+    return {word for name in names for word in words(name) if len(word) >= _MIN_NAME_CHARS}
 
 
 def named_person(query: str, names: set[str]) -> str | None:
     """The first private name word the query holds, or None."""
-    words = {word.casefold() for word in re.findall(r"\w+", query)}
-    found = sorted(words & names)
+    said = {form for word in words(query) for form in (word, word.removesuffix("'s"))}
+    found = sorted(said & names)
     return found[0] if found else None
 
 

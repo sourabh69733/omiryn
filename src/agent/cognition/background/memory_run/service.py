@@ -23,6 +23,7 @@ from agent.cognition.background.memory_run.debug import handoff_dict, operation_
 from agent.cognition.background.memory_run.inputs import existing_memory_context, open_question_context, self_note_context
 from agent.cognition.background.memory_run.prompt import background_cognition_prompt
 from agent.cognition.background.memory_run.settings import (
+    CHECK_OUTAGE_DAYS,
     MAX_BATCH_CONTENT_FAILURES,
     background_cognition_enabled,
     background_cognition_threshold,
@@ -35,13 +36,16 @@ from agent.cognition.background.memory_run.settings import (
 from agent.config import agent_pipeline_config
 from agent.context_engine.threads import apply_validated_thread_proposal, background_thread_candidates
 from agent.memory_engine.memories.application import apply_validated_memory_analysis_v3
+from agent.memory_engine.memories.echo import without_companion_echoes, without_doubtful
+from agent.memory_engine.memories.same_key import settle_same_keys
 from agent.memory_engine.memories.talk_requests import without_unclear_requests
 from agent.memory_engine.memories.embeddings import embed_memory_query, index_agent_memories, refresh_user_memory_embeddings
 from agent.memory_engine.memories.vibe import rejected_texts, vibe_texts
 from agent.memory_engine.processing.application import apply_validated_memory_analysis
-from agent.memory_engine.processing.context import build_memory_batch
+from agent.memory_engine.processing.context import batch_still_matches, build_memory_batch
 from agent.memory_engine.processing.models import MemoryBatch, MemoryProcessingState
 from agent.memory_engine.processing.service import (
+    MemoryProcessingStateConflictError,
     claim_processing_batch,
     claim_user_lease,
     get_processing_state,
@@ -51,18 +55,30 @@ from agent.memory_engine.processing.service import (
 )
 from agent.observability.usage import BACKGROUND_COGNITION, MEMORY_SHADOW_EXTRACT
 from agent.providers import analyze_background_cognition
+from agent.providers.shared.errors import NoReadableAnswerError
+from agent.shared.clock import utc_now
+from agent.shared.waiting import settled_messages
 from storage import (
+    CardSnapshot,
+    ChatChangedError,
     attach_agent_usage_result,
     get_conversation,
-    get_user_card,
     get_user_timezone,
     latest_agent_usage_event_id,
+    read_user_card,
+    clear_check_outages,
+    memory_batch_attempts,
+    record_check_outage,
     record_memory_batch_failure,
+    sweep_forgotten,
 )
 from storage.conversations import is_temporary_conversation
 from storage.vibe_cards import get_vibe_card
 
 logger = logging.getLogger(__name__)
+
+# The user deleted or changed something the run had read. Nothing failed: the chat is read again.
+CHAT_CHANGED = "chat_changed"
 
 
 def _pending_background_cognition_batch(
@@ -76,7 +92,7 @@ def _pending_background_cognition_batch(
     return build_memory_batch(
         conversation_id=conversation_id,
         user_id=user_id,
-        messages=messages,
+        messages=settled_messages(messages),
         state=state,
         context_overlap=context_overlap(),
         max_meaningful_user_messages=background_cognition_threshold(),
@@ -204,13 +220,17 @@ async def _run_with_batch_lease(
             state=state,
             model=model,
         )
-        if result.get("status") in {"live_error", "shadow_error"} and get_conversation(
+        if result.get("content_failure"):
+            result = _count_failure_or_skip(batch, state, result)
+        result.pop("content_failure", None)
+        if result.get("status") == CHAT_CHANGED or (result.get("errors") and not _same_chat(batch)):
+            # It stopped halfway, so what it had already written is not covered by the user's delete.
+            sweep_forgotten(user_id, conversation_id)
+        if result.get("status") in {"live_error", "shadow_error", CHAT_CHANGED} and get_conversation(
             conversation_id, user_id
         ) is None:
             # The chat was deleted while this batch waited; nothing to do.
             result = {"status": "conversation_unavailable", "batch_key": batch.batch_key, "operation_count": 0}
-        elif result.pop("content_failure", False):
-            result = _count_failure_or_skip(batch, result)
         attach_agent_usage_result(
             conversation_id,
             user_id,
@@ -240,7 +260,7 @@ class _Inputs:
 
     existing_memories: list[dict[str, Any]]
     thread_candidates: list[dict[str, Any]]
-    user_card: str | None
+    user_card: CardSnapshot | None
     self_notes: list[dict[str, Any]] | None
     open_questions: list[dict[str, Any]] | None
     vibe_card: dict[str, Any] | None
@@ -250,11 +270,13 @@ async def _read_inputs(batch: MemoryBatch, memory_version: int) -> _Inputs:
     user_id = batch.user_id
     evidence_text = " ".join(message.content for message in batch.new_messages if message.role == "user")
     v3 = memory_version == 3
+    # Before the memories: if one is forgotten between the two reads, the card does not match later.
+    user_card = read_user_card(user_id) if v3 else None
     query_embedding = await embed_memory_query(evidence_text, conversation_id=batch.conversation_id) if v3 else None
     return _Inputs(
         existing_memories=existing_memory_context(user_id, memory_version, evidence_text, query_embedding=query_embedding),
         thread_candidates=background_thread_candidates(batch.conversation_id, user_id, evidence_text),
-        user_card=(get_user_card(user_id) or "") if v3 else None,
+        user_card=user_card,
         self_notes=self_note_context(user_id) if v3 else None,
         open_questions=open_question_context(user_id) if v3 else None,
         vibe_card=get_vibe_card(user_id) if v3 else None,
@@ -285,7 +307,7 @@ async def _run_claimed_background_cognition(
                 inputs.existing_memories,
                 inputs.thread_candidates,
                 get_user_timezone(batch.user_id),
-                inputs.user_card,
+                inputs.user_card.card if inputs.user_card is not None else None,
                 inputs.self_notes,
                 vibe_texts(vibe_card["areas"]) if vibe_card is not None else None,
                 rejected_texts(vibe_card.get("rejected")) if vibe_card is not None else None,
@@ -306,6 +328,16 @@ async def _run_claimed_background_cognition(
             active_self_note_ids={str(note["id"]) for note in inputs.self_notes or []},
             open_question_ids={str(question["id"]) for question in inputs.open_questions or []},
         )
+        if memory_version == 3 and cognition.memory.valid:
+            # Omi's own words never become facts about the user. A check that cannot be reached is
+            # an outage, like the call above, not a batch that keeps failing on its content.
+            model_answered = False
+            try:
+                cognition = replace(cognition, memory=await _without_what_omi_said(cognition.memory, batch))
+            except NoReadableAnswerError:
+                model_answered = True
+                raise
+            model_answered = True
         analysis = cognition.memory
         if memory_version == 3 and not analysis.valid:
             return _invalid_result(batch, state, analysis, raw, memory_version)
@@ -313,9 +345,14 @@ async def _run_claimed_background_cognition(
         # 1. Memories.
         if analysis.valid and writes_memories:
             try:
+                if memory_version == 3:
+                    analysis = await settle_same_keys(batch, await without_unclear_requests(batch, analysis))
                 application_result = await _apply_memories(batch, analysis, model, memory_version)
+            except ChatChangedError:
+                raise
             except Exception as error:
                 return _apply_error_result(batch, state, analysis, cognition, raw, memory_version, error)
+        require_same_chat(batch)
         # 2. Threads.
         if bool(cognition.thread.get("valid")) and config.live_thread_writes:
             thread_application_result = apply_validated_thread_proposal(
@@ -329,6 +366,9 @@ async def _run_claimed_background_cognition(
         vibe_verified = await _apply_extras(batch, analysis, cognition, inputs, memory_version) if analysis.valid and writes_memories else None
         # 4. Move the cursor and keep a record.
         return _finish(batch, state, analysis, cognition, raw, memory_version, application_result, thread_application_result, vibe_verified)
+    except (ChatChangedError, MemoryProcessingStateConflictError) as error:
+        logger.info("agent.memory_run.chat_changed conversation_id=%s reason=%s", batch.conversation_id, type(error).__name__)
+        return {"status": CHAT_CHANGED, "batch_key": batch.batch_key, "operation_count": 0}
     except Exception as error:
         live_attempted = config.live_memory_writes or config.live_v3_memory_writes or config.live_thread_writes
         live_writes = application_result is not None or thread_application_result is not None
@@ -359,10 +399,39 @@ async def _run_claimed_background_cognition(
         }
 
 
+async def _without_what_omi_said(memory: Any, batch: MemoryBatch) -> Any:
+    """The memories that are the user's. Raises while a later run may still get an answer. When it
+    stays away, only the memories in doubt go, not the whole batch."""
+    try:
+        checked = await without_companion_echoes(memory, batch)
+        if without_doubtful(memory, batch).not_users:
+            # Something was asked, so this was an answer.
+            clear_check_outages(batch.conversation_id, batch.user_id)
+        return checked
+    except NoReadableAnswerError:
+        clear_check_outages(batch.conversation_id, batch.user_id)
+        if memory_batch_attempts(batch.batch_key, batch.user_id) + 1 < MAX_BATCH_CONTENT_FAILURES:
+            raise
+    except Exception:
+        if record_check_outage(batch.conversation_id, batch.user_id, utc_now().date()) < CHECK_OUTAGE_DAYS:
+            raise
+        logger.error("agent.memory_source_check.gave_up conversation_id=%s", batch.conversation_id)
+    return without_doubtful(memory, batch)
+
+
+def _same_chat(batch: MemoryBatch) -> bool:
+    conversation = get_conversation(batch.conversation_id, batch.user_id)
+    return conversation is not None and batch_still_matches(batch, list(conversation.get("messages") or []))
+
+
+def require_same_chat(batch: MemoryBatch) -> None:
+    if not _same_chat(batch):
+        raise ChatChangedError("the chat changed while it was being read")
+
+
 async def _apply_memories(batch: MemoryBatch, analysis: Any, model: str | None, memory_version: int) -> Any:
     if memory_version != 3:
         return apply_validated_memory_analysis(batch, analysis)
-    analysis = await without_unclear_requests(batch, analysis)
     result = apply_validated_memory_analysis_v3(batch, analysis, extractor_model=background_model(model))
     await index_agent_memories(result.memories, conversation_id=batch.conversation_id)
     # Heals memories whose embedding failed in an earlier run.
@@ -373,8 +442,8 @@ async def _apply_memories(batch: MemoryBatch, analysis: Any, model: str | None, 
 async def _apply_extras(batch: MemoryBatch, analysis: Any, cognition: Any, inputs: _Inputs, memory_version: int) -> dict[str, Any] | None:
     """Card, self notes, open questions and vibe lines; returns the vibe lines that passed the proof check."""
     replaced_ids = replaced_memory_ids(analysis.operations) if memory_version == 3 else {}
-    if cognition.user_card or replaced_ids:
-        update_user_card(batch.user_id, cognition.user_card, inputs.user_card, replaced_ids)
+    if inputs.user_card is not None and (cognition.user_card or replaced_ids):
+        update_user_card(batch.user_id, cognition.user_card, inputs.user_card, replaced_ids, getattr(analysis, "not_users", ()))
     if not cognition.self_notes.empty:
         apply_self_notes(batch, cognition.self_notes)
     if not cognition.open_questions.empty:
@@ -534,7 +603,7 @@ def _finish(
     }
 
 
-def _count_failure_or_skip(batch: MemoryBatch, result: dict[str, Any]) -> dict[str, Any]:
+def _count_failure_or_skip(batch: MemoryBatch, state: MemoryProcessingState | None, result: dict[str, Any]) -> dict[str, Any]:
     """Count a content failure; after a few on the same batch, move the cursor past it.
 
     The model runs at temperature 0, so a batch that fails on its content fails the same way on
@@ -546,18 +615,20 @@ def _count_failure_or_skip(batch: MemoryBatch, result: dict[str, Any]) -> dict[s
     )
     if attempts < MAX_BATCH_CONTENT_FAILURES:
         return {**result, "failed_attempts": attempts}
-    current = get_processing_state(batch.conversation_id, batch.user_id) or MemoryProcessingState(
-        conversation_id=batch.conversation_id,
-        user_id=batch.user_id,
-    )
+    # The state this run started from, not a fresh one: if the chat was set to be read again
+    # meanwhile, this must not move its cursor.
+    current = state or MemoryProcessingState(conversation_id=batch.conversation_id, user_id=batch.user_id)
     # The previous summary and session log are kept; only this batch's messages are passed over.
-    saved = save_processing_state(
-        replace(
-            current,
-            processed_through_message_index=batch.new_end_message_index,
-            last_batch_key=batch.batch_key,
+    try:
+        saved = save_processing_state(
+            replace(
+                current,
+                processed_through_message_index=batch.new_end_message_index,
+                last_batch_key=batch.batch_key,
+            )
         )
-    )
+    except MemoryProcessingStateConflictError:
+        return {"status": CHAT_CHANGED, "batch_key": batch.batch_key, "operation_count": 0}
     save_cognition_debug_once(
         batch=batch,
         memory_version=3,
@@ -582,10 +653,12 @@ def _count_failure_or_skip(batch: MemoryBatch, result: dict[str, Any]) -> dict[s
 
 
 __all__ = [
+    "CHAT_CHANGED",
     "MAX_BATCH_CONTENT_FAILURES",
     "background_cognition_enabled",
     "background_cognition_threshold",
     "has_pending_background_cognition",
+    "require_same_chat",
     "run_background_cognition",
     "should_schedule_background_cognition",
     "should_schedule_idle_background_cognition",

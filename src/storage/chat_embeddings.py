@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import array
 import base64
-from typing import Any
+from contextlib import nullcontext
+from typing import Any, Callable
 
 from sqlalchemy import delete, select
 
+from .conversations import lock_messages
 from .database import ENGINE
 from .schema import chat_chunk_embeddings
 from .utils import _require_user_id
+
+
+# (chunk_index, first message, last message, text)
+Chunk = tuple[int, int, int, str]
 
 
 def encode_vector(values: list[float]) -> str:
@@ -48,10 +54,11 @@ def save_chunk_embedding(
     model: str,
     values: list[float],
     content_hash: str,
+    connection: Any = None,
 ) -> None:
     owner_id = _require_user_id(user_id, "chat embedding")
     row_id = f"{conversation_id}:{chunk_index}:{provider}:{model}"
-    with ENGINE.begin() as connection:
+    with ENGINE.begin() if connection is None else nullcontext(connection) as connection:
         connection.execute(delete(chat_chunk_embeddings).where(chat_chunk_embeddings.c.id == row_id, chat_chunk_embeddings.c.user_id == owner_id))
         connection.execute(
             chat_chunk_embeddings.insert().values(
@@ -67,6 +74,26 @@ def save_chunk_embedding(
                 content_hash=content_hash,
             )
         )
+
+
+def save_chat_vectors(
+    user_id: str,
+    conversation_id: str,
+    provider: str,
+    model: str,
+    embedded: list[tuple[Chunk, list[float], str]],
+    chunks_of: Callable[[list[dict[str, Any]]], list[Chunk]],
+) -> int:
+    """Save (chunk, vector, hash) for the chunks the chat still holds; returns how many. One that was
+    deleted or forgotten while it was embedded is not saved."""
+    owner_id = _require_user_id(user_id, "chat embedding")
+    with ENGINE.begin() as connection:
+        messages = lock_messages(connection, owner_id, conversation_id)
+        there = set(chunks_of(messages)) if messages is not None else set()
+        kept = [item for item in embedded if item[0] in there]
+        for (chunk_index, start, end, _), values, content_hash in kept:
+            save_chunk_embedding(owner_id, conversation_id, chunk_index, start, end, provider, model, values, content_hash, connection)
+    return len(kept)
 
 
 def list_chunk_embeddings(user_id: str, provider: str, model: str, conversation_ids: set[str] | None = None) -> list[dict[str, Any]]:
@@ -107,5 +134,6 @@ __all__ = [
     "delete_chat_embeddings",
     "encode_vector",
     "list_chunk_embeddings",
+    "save_chat_vectors",
     "save_chunk_embedding",
 ]

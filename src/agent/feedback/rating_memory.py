@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+from agent.shared.forgotten import without_forgotten
 from agent.shared.clock import utc_now
 from agent.shared.timeline import parse_time
 from storage import (
@@ -78,11 +79,14 @@ def _evidence(user_id: str, ratings: list[dict[str, Any]]) -> list[dict[str, Any
     for item in ratings:
         conversation_id = str(item["conversation_id"])
         if conversation_id not in chats:
-            chats[conversation_id] = list((get_conversation(conversation_id, user_id) or {}).get("messages") or [])
+            # A reply behind a rating memory the user rejected is no proof for making it again.
+            chats[conversation_id] = without_forgotten(list((get_conversation(conversation_id, user_id) or {}).get("messages") or []))
         messages = chats[conversation_id]
         index = int(item["message_index"])
-        reply = str(messages[index].get("content") or "") if 0 <= index < len(messages) else ""
-        if not reply.strip():
+        rated = messages[index] if 0 <= index < len(messages) else {}
+        reply = str(rated.get("content") or "")
+        # Safety bubbles are not a way of talking to learn from, and a helpline note is not Omi's.
+        if not reply.strip() or rated.get("safety"):
             continue
         evidence.append(
             {

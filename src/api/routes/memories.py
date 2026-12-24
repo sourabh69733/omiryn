@@ -6,12 +6,13 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from security.auth import CurrentUser, require_user
 from storage.conversations import import_conversation_ids
+from agent.cognition.background.idle import rebuild_after_forgetting
 from agent.memory_engine.memories.focus import focus_state, last_mentioned
 from agent.shared.clock import utc_now
 from storage.audit_log import record_audit_event
 from storage import (
     clear_omi_data,
-    delete_agent_memory,
+    forget_memory,
     latest_agent_memory_reviews,
     list_agent_memories,
     list_open_questions,
@@ -111,6 +112,7 @@ async def patch_me_memory_permissions(
     )
     if memory is None:
         raise HTTPException(status_code=404, detail="Memory not found.")
+    rebuild_after_forgetting(user.id)
     feedback = latest_agent_memory_reviews(user.id, [memory_id]).get(memory_id)
     return _user_memory_payload(memory, feedback)
 
@@ -133,6 +135,8 @@ async def review_me_memory(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if memory is None:
         raise HTTPException(status_code=404, detail="Memory not found.")
+    if payload.rating == "disagree":
+        rebuild_after_forgetting(user.id, sorted({str(item["conversation_id"]) for item in memory.get("evidence") or []}))
     return _user_memory_payload(memory)
 
 
@@ -179,8 +183,10 @@ async def delete_me_memory(
     memory_id: str,
     user: CurrentUser = Depends(require_user),
 ) -> dict[str, str]:
-    if not delete_agent_memory(memory_id, user.id):
+    chats = forget_memory(memory_id, user.id)
+    if chats is None:
         raise HTTPException(status_code=404, detail="Memory not found.")
+    rebuild_after_forgetting(user.id, chats)
     record_audit_event("memory.delete", actor_id=user.id, actor_role="user", target_user_id=user.id, target_id=memory_id)
     return {"memory_id": memory_id, "status": "deleted"}
 

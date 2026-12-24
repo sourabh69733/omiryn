@@ -19,6 +19,7 @@ import json
 import logging
 from typing import Any
 
+from agent.shared.forgotten import without_forgotten
 from agent.shared.clock import utc_now
 from agent.shared.timeline import message_time
 
@@ -93,7 +94,7 @@ def own_messages(conversations: list[dict[str, Any]], *, after: str | None = Non
     for conversation in conversations:
         if conversation.get("temporary") or (bool(conversation.get("import_source_id")) != uploads):
             continue
-        for index, message in enumerate(conversation.get("messages") or []):
+        for index, message in enumerate(without_forgotten(conversation.get("messages") or [])):
             text = " ".join(str(message.get("content") or "").split())
             if message.get("role") != "user" or not text:
                 continue
@@ -196,6 +197,9 @@ def match_notes_readiness(user_id: str) -> dict[str, Any]:
     return notes_readiness(stored["notes"] if stored else [])
 
 
+_UPLOAD_TRIES = 3
+
+
 def rebuild_due(user_id: str) -> bool:
     """There are enough new messages since the last build (or no build yet and enough to read)."""
     from storage import get_match_notes, list_conversations
@@ -206,9 +210,11 @@ def rebuild_due(user_id: str) -> bool:
 
 async def rebuild_match_notes(user_id: str, *, force: bool = False, model: str | None = None) -> dict[str, Any]:
     """Read the messages since the last build and write the notes as they should now stand."""
-    from storage import get_match_notes, list_conversations, set_match_notes
+    from storage import get_match_notes, list_conversations
+    from storage.match_notes import save_match_notes_read
 
-    stored = get_match_notes(user_id) or {"notes": [], "covered_upto": None, "messages_seen": 0}
+    before = get_match_notes(user_id)
+    stored = before or {"notes": [], "covered_upto": None, "messages_seen": 0}
     current = _current(stored)
     messages = own_messages(list_conversations(user_id), after=stored.get("covered_upto"))
     if not messages or (len(messages) < MIN_NEW_MESSAGES and not force):
@@ -219,7 +225,11 @@ async def rebuild_match_notes(user_id: str, *, force: bool = False, model: str |
     if not notes:
         return {"status": "nothing_found", "notes": 0, "new_messages": len(messages)}
     covered = max((message["sent_at"] for message in messages if message.get("sent_at")), default=stored.get("covered_upto"))
-    set_match_notes(user_id, {**stored, "version": NOTES_VERSION, "notes": notes, "covered_upto": covered, "messages_seen": int(stored.get("messages_seen") or 0) + len(messages)})
+    new = {**stored, "version": NOTES_VERSION, "notes": notes, "covered_upto": covered, "messages_seen": int(stored.get("messages_seen") or 0) + len(messages)}
+    if not save_match_notes_read(user_id, new, over=before, read=_places(messages)):
+        # Something was deleted while the model wrote; the same messages are read again next time.
+        logger.info("agent.match_notes.changed_meanwhile user_id=%s", user_id)
+        return {"status": "chat_changed", "notes": len(current), "new_messages": len(messages)}
     logger.info("agent.match_notes.rebuilt user_id=%s notes=%s new_messages=%s", user_id, len(notes), len(messages))
     return {"status": "rebuilt", "notes": len(notes), "new_messages": len(messages), "ready": notes_readiness(notes)["ready"]}
 
@@ -229,10 +239,22 @@ async def add_upload_to_notes(user_id: str, source_id: str, *, model: str | None
     knows someone after one upload instead of after weeks: a real chat with a friend shows their
     humour, what they love and how they keep in touch far faster than first chats with Omi do.
     The proof points at the stored upload, so deleting the upload takes the proof with it."""
-    from storage import get_match_notes, set_match_notes
-    from storage.conversations import import_conversation
+    result: dict[str, Any] = {}
+    # Nobody asks for this again, so a delete while the model writes is answered here.
+    for _ in range(_UPLOAD_TRIES):
+        result = await _add_upload_once(user_id, source_id, model)
+        if result["status"] != "chat_changed":
+            break
+    return result
 
-    stored = get_match_notes(user_id) or {"notes": [], "covered_upto": None, "messages_seen": 0}
+
+async def _add_upload_once(user_id: str, source_id: str, model: str | None) -> dict[str, Any]:
+    from storage import get_match_notes
+    from storage.conversations import import_conversation
+    from storage.match_notes import save_match_notes_read
+
+    before = get_match_notes(user_id)
+    stored = before or {"notes": [], "covered_upto": None, "messages_seen": 0}
     done = list(stored.get("uploads") or [])
     if source_id in done:
         return {"status": "already_read", "notes": len(_current(stored))}
@@ -244,11 +266,16 @@ async def add_upload_to_notes(user_id: str, source_id: str, *, model: str | None
     notes = await _fold(user_id, current, messages, "friend_chat", model)
     if notes is None:
         return {"status": "kept", "notes": len(current), "new_messages": len(messages)}
-    # Read again by now? Another writer may have saved meanwhile; take the newest stored state for the rest.
-    latest = get_match_notes(user_id) or stored
-    set_match_notes(user_id, {**latest, "version": NOTES_VERSION, "notes": notes or current, "uploads": sorted({*(latest.get("uploads") or []), source_id}), "messages_seen": int(latest.get("messages_seen") or 0) + len(messages)})
+    new = {**stored, "version": NOTES_VERSION, "notes": notes or current, "uploads": sorted({*done, source_id}), "messages_seen": int(stored.get("messages_seen") or 0) + len(messages)}
+    if not save_match_notes_read(user_id, new, over=before, read=_places(messages)):
+        logger.info("agent.match_notes.changed_meanwhile user_id=%s", user_id)
+        return {"status": "chat_changed", "notes": len(current), "new_messages": len(messages)}
     logger.info("agent.match_notes.upload_read user_id=%s notes=%s lines=%s", user_id, len(notes or current), len(messages))
     return {"status": "rebuilt" if notes else "nothing_found", "notes": len(notes or current), "new_messages": len(messages), "ready": notes_readiness(notes or current)["ready"]}
+
+
+def _places(messages: list[dict[str, Any]]) -> list[tuple[str, int]]:
+    return [(message["conversation_id"], message["message_index"]) for message in messages]
 
 
 def _current(stored: dict[str, Any]) -> list[dict[str, Any]]:

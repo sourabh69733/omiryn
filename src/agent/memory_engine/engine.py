@@ -16,6 +16,7 @@ from agent.memory_engine.data_points.extraction.registry import data_point_captu
 from agent.memory_engine.behavior.extraction import extract_agent_behavior_rules_from_message
 from agent.memory_engine.data_points import normalize_data_point
 from agent.shared.utils import conversation_extraction_window
+from agent.shared.waiting import settled_messages
 from agent.providers import extract_deep_profile_facts
 from storage.conversations import is_temporary_conversation
 from storage import (
@@ -106,7 +107,7 @@ def pending_data_point_messages(
 ) -> list[dict[str, object]]:
     last_extracted_index = _last_extracted_message_index(user_id, conversation_id)
     pending: list[dict[str, object]] = []
-    for index, message in enumerate(messages):
+    for index, message in enumerate(settled_messages(messages)):
         if message.get("role") != "user":
             continue
         if message.get("quality") in {"low_information", "simple_acknowledgement"}:

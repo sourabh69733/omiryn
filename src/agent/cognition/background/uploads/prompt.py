@@ -70,7 +70,7 @@ UPLOAD_MERGE_SYSTEM_PROMPT = """You finish reading a chat the user uploaded with
 read separately; merge their notes into one digest. Return one JSON object only. Refer to the notes
 by their ids; code copies proof and dates from them.
 
-Input: chat_with, chat_dates, current_user_card, existing_memories (id, statement), and the parts'
+Input: chat_with, chat_dates, current_user_card, existing_memories (id, statement, maybe keep_off_card), and the parts'
 notes: candidates (memories about the user, ids c..), threads (t..), about_other (o..), plans (p..),
 dynamics, vibe_areas, current_vibe and vibe_candidates (v..).
 

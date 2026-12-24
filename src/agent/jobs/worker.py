@@ -64,7 +64,13 @@ def _job_handlers() -> dict[str, JobHandler]:
     from agent.proactive.story import run_story_part_job
     from agent.runtime.story_mode import STORY_PART_JOB
 
+    from storage.forgetting import FORGET_PROOF_JOB, drop_forgotten_proof
+
+    async def run_forget_proof_job(job: dict[str, Any]) -> None:
+        drop_forgotten_proof(job["user_id"], job["conversation_id"])
+
     return {
+        FORGET_PROOF_JOB: run_forget_proof_job,
         MEMORY_FLUSH_JOB: run_memory_flush_job,
         STORY_PART_JOB: run_story_part_job,
         CARD_REBUILD_JOB: run_card_rebuild_job,

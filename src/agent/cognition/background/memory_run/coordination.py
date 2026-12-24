@@ -9,7 +9,7 @@ from agent.memory_engine.processing.models import MemoryBatch
 from agent.memory_engine.memories.open_questions import OpenQuestionChanges, validate_open_questions
 from agent.memory_engine.memories.self_notes import SelfNoteChanges, validate_self_notes
 from agent.memory_engine.memories.user_card import validate_user_card
-from agent.memory_engine.memories.echo import without_companion_echoes
+from agent.memory_engine.memories.echo import without_upload_only_keys
 from agent.memory_engine.memories.vibe import validate_vibe_updates
 from agent.memory_engine.memories.validation import validate_memory_analysis_v3
 from agent.memory_engine.processing.validation import validate_memory_analysis
@@ -55,29 +55,30 @@ def interpret_background_cognition(
     operation_name = (
         str(thread_operation.get("operation")) if isinstance(thread_operation, dict) else "invalid"
     )
+    has_thread_change = operation_name not in {"none", "invalid"}
     if decision not in {"propose", "no_change"}:
         errors.append("decision must be propose or no_change")
+    if operations is None and has_thread_change:
+        # What it proposes is the topic: it left out a list it had nothing for.
+        operations = []
     has_memory_change = isinstance(operations, list) and bool(operations)
-    has_thread_change = operation_name not in {"none", "invalid"}
     if decision == "no_change" and (has_memory_change or has_thread_change):
         errors.append("no_change cannot include memory or thread operations")
     if decision == "propose" and not (has_memory_change or has_thread_change):
         errors.append("propose requires a memory or thread operation")
 
     memory_payload = {
-        "decision": "propose" if has_memory_change else "no_change",
-        "operations": operations if isinstance(operations, list) else operations,
+        "decision": "propose" if has_memory_change else "no_change" if isinstance(operations, list) else decision,
+        "operations": operations,
         "handoff": raw.get("handoff"),
     }
     memory = (
-        # Omi's own words never become facts about the user.
-        without_companion_echoes(
+        without_upload_only_keys(
             validate_memory_analysis_v3(
                 memory_payload,
                 batch=batch,
                 existing_memory_ids=existing_memory_ids,
-            ),
-            batch,
+            )
         )
         if memory_version == 3
         else validate_memory_analysis(
@@ -103,6 +104,8 @@ def interpret_background_cognition(
             if message.content.strip()
         },
     )
+    # Messages read a second time give a summary and topics, nothing else (MemoryBatch.summary_only).
+    learns = memory_version == 3 and not batch.summary_only
     errors.extend(f"memory: {error}" for error in memory.errors)
     errors.extend(f"thread: {error}" for error in thread.get("errors") or [])
     return BackgroundCognitionAnalysis(
@@ -112,10 +115,10 @@ def interpret_background_cognition(
         thread_operation=operation_name,
         valid=not errors and memory.valid and bool(thread.get("valid")),
         errors=tuple(errors),
-        user_card=validate_user_card(raw.get("user_card")) if memory_version == 3 else None,
+        user_card=validate_user_card(raw.get("user_card")) if learns else None,
         vibe=(
             validate_vibe_updates(raw.get("vibe"), resolve_evidence=_user_message_resolver(batch))
-            if memory_version == 3
+            if learns
             else {}
         ),
         self_notes=(
@@ -124,7 +127,7 @@ def interpret_background_cognition(
                 batch=batch,
                 active_note_ids=active_self_note_ids or set(),
             )
-            if memory_version == 3
+            if learns
             else SelfNoteChanges()
         ),
         open_questions=(
@@ -134,7 +137,7 @@ def interpret_background_cognition(
                 open_question_ids=open_question_ids or set(),
                 memory_ids=existing_memory_ids,
             )
-            if memory_version == 3
+            if learns
             else OpenQuestionChanges()
         ),
     )

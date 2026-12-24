@@ -8,6 +8,7 @@ from typing import Any
 
 from agent.memory_engine.memories.models import MemoryStatus
 from agent.memory_engine.memories.reconciliation import select_reconciliation_candidates
+from agent.memory_engine.memories.user_card import kept_off_card
 from agent.shared.timeline import date_label, user_zone
 from storage import get_user_timezone, list_agent_memories, list_agent_memory_embeddings, list_profile_facts
 from storage.open_questions import list_open_questions
@@ -84,6 +85,7 @@ def existing_memory_context(
                 "supersedes_memory_id": memory.get("supersedes_memory_id"),
                 "updated_at": memory["updated_at"],
                 "statement": memory.get("statement"),
+                **({"keep_off_card": True} if kept_off_card(memory) else {}),
                 **({"focus": True} if memory.get("focus") else {}),
                 **({"repeats": memory["repeats"]} if memory.get("repeats") else {}),
                 **({"about": memory["about"]} if memory.get("about") else {}),

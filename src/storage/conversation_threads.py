@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 
+from .chat_lock import lock_own_chat
 from .database import ENGINE
 from .schema import (
     agent_conversations,
@@ -23,8 +24,8 @@ class ConversationStateConflictError(RuntimeError):
 def _insert_conversation_thread(payload: dict[str, Any]) -> dict[str, Any]:
     owner_id = str(payload["user_id"])
     with ENGINE.begin() as connection:
-        _require_owned_conversation(connection, payload["created_in_conversation_id"], owner_id)
-        _require_owned_conversation(connection, payload["last_conversation_id"], owner_id)
+        lock_own_chat(connection, payload["created_in_conversation_id"], owner_id)
+        lock_own_chat(connection, payload["last_conversation_id"], owner_id)
         values = _protected_thread_values(payload, owner_id)
         connection.execute(conversation_threads.insert().values(**values))
         row = connection.execute(
@@ -84,7 +85,7 @@ def _update_conversation_thread(
         if int(current["version"]) != expected_version:
             raise ConversationStateConflictError("conversation thread version is stale")
         if changes.get("last_conversation_id"):
-            _require_owned_conversation(connection, changes["last_conversation_id"], user_id)
+            lock_own_chat(connection, changes["last_conversation_id"], user_id)
         if changes.get("status") in {"paused", "completed", "blocked_by_user"}:
             active_state = connection.execute(
                 select(conversation_states.c.conversation_id).where(
@@ -205,7 +206,7 @@ def _save_conversation_state(
     conversation_id = str(payload["conversation_id"])
     owner_id = str(payload["user_id"])
     with ENGINE.begin() as connection:
-        _require_owned_conversation(connection, conversation_id, owner_id)
+        lock_own_chat(connection, conversation_id, owner_id)
         _require_available_thread(
             connection,
             payload.get("active_thread_id"),
@@ -256,17 +257,6 @@ def _save_conversation_state(
             )
         ).mappings().one()
     return _state_from_row(row)
-
-
-def _require_owned_conversation(connection, conversation_id: str, user_id: str) -> None:
-    found = connection.execute(
-        select(agent_conversations.c.id).where(
-            agent_conversations.c.id == conversation_id,
-            agent_conversations.c.user_id == user_id,
-        )
-    ).first()
-    if not found:
-        raise ValueError("conversation was not found for this user")
 
 
 def _require_available_thread(connection, thread_id: str | None, user_id: str) -> None:

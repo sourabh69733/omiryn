@@ -5,10 +5,8 @@ background cursor, feedback and notes point at messages by position, so removing
 every later link point at the wrong message. Its text is gone; the app hides it and the model
 never sees it.
 
-What points at a message is removed exactly (memory and vibe proof, Omi's notes, open questions,
-ratings); memories left with no proof go. What summarizes the whole chat (chat summary, session
-log, topics) cannot be edited line by line, so it is cleared and rebuilt by a fresh background
-run over the remaining messages.
+What points at a message is removed exactly, and what summarizes the whole chat is cleared and
+rebuilt from the remaining messages: see forgetting.py, which every way to forget goes through.
 """
 
 from __future__ import annotations
@@ -19,26 +17,13 @@ from sqlalchemy import func, select
 
 from agent.shared.clock import utc_now_iso
 
-from .conversation_threads import _delete_threads_only_from
-from .conversations import forget_memory_evidence, get_conversation, save_conversation
+from .conversations import forget_memory_evidence, get_conversation, lock_messages, write_messages
 from .database import ENGINE
-from .schema import (
-    chat_chunk_embeddings,
-    agent_memories,
-    agent_memory_evidence,
-    agent_message_feedback,
-    agent_open_questions,
-    agent_self_notes,
-    conversation_states,
-    data_point_extraction_debug,
-    memory_batch_failures,
-    memory_operation_applications,
-    memory_processing_leases,
-    memory_processing_states,
-    thread_operation_applications,
-)
+from .forgetting import drop_proof, forget_in_chat, mark_forgotten
+from .schema import agent_conversations, agent_memories, agent_memory_evidence, agent_message_feedback
+from .user_cards import clear_user_card
 from .utils import _require_user_id
-from .vibe_cards import drop_vibe_proof_from_conversation, vibe_deletion_impact
+from .vibe_cards import vibe_deletion_impact
 
 
 class MessageDeletionError(ValueError):
@@ -62,72 +47,63 @@ def delete_conversation_messages(user_id: str, conversation_id: str, message_ind
     """Blank the messages and remove what came only from them; returns what was removed."""
     owner_id = _require_user_id(user_id, "message deletion")
     impact = message_deletion_impact(owner_id, conversation_id, message_indexes)
-    indexes = _valid_indexes(owner_id, conversation_id, message_indexes)
-    conversation = get_conversation(conversation_id, owner_id) or {}
-    messages = list(conversation.get("messages") or [])
+    with ENGINE.begin() as connection:
+        # The text and what was learned from it go in one step: a background run saves only while
+        # the chat still says what it read, so it sees all of this or none of it.
+        messages = lock_messages(connection, owner_id, conversation_id)
+        if messages is None:
+            raise MessageDeletionError("Conversation not found.")
+        indexes = _chosen(messages, message_indexes)
+        chosen = set(indexes)
+        # Omi's reply usually says the thing back, so nothing is learned from it any more either.
+        forgotten = mark_forgotten(messages, chosen)
+        _blank(messages, chosen)
+        write_messages(connection, owner_id, conversation_id, messages)
+        connection.execute(
+            agent_conversations.update()
+            .where(agent_conversations.c.id == conversation_id, agent_conversations.c.user_id == owner_id)
+            .values(updated_at=func.now())
+        )
+        forget_memory_evidence(connection, owner_id, conversation_id, chosen)
+        connection.execute(
+            agent_message_feedback.delete().where(
+                agent_message_feedback.c.user_id == owner_id,
+                agent_message_feedback.c.conversation_id == conversation_id,
+                agent_message_feedback.c.message_index.in_(indexes),
+            )
+        )
+        forget_in_chat(connection, owner_id, conversation_id, forgotten)
+        clear_user_card(connection, owner_id)
+    drop_proof(owner_id, {conversation_id: forgotten})
+    return {**impact, "message_indexes": indexes}
+
+
+def _blank(messages: list[dict[str, Any]], chosen: set[int]) -> None:
     deleted_at = utc_now_iso()
-    chosen = set(indexes)
     for position, message in enumerate(messages):
+        if position in chosen:
+            messages[position] = {
+                "role": message.get("role"),
+                "content": "",
+                "deleted": True,
+                "deleted_at": deleted_at,
+                **({"created_at": message["created_at"]} if message.get("created_at") else {}),
+            }
+            continue
         # A reply keeps pointing at the deleted message, but no longer quotes it.
         reply_to = message.get("reply_to")
         if isinstance(reply_to, dict) and reply_to.get("index") in chosen:
             messages[position] = {**message, "reply_to": {"index": reply_to["index"], "deleted": True}}
-    for index in indexes:
-        original = messages[index]
-        messages[index] = {
-            "role": original.get("role"),
-            "content": "",
-            "deleted": True,
-            "deleted_at": deleted_at,
-            **({"created_at": original["created_at"]} if original.get("created_at") else {}),
-        }
-    save_conversation({**conversation, "messages": messages}, owner_id)
-
-    with ENGINE.begin() as connection:
-        forget_memory_evidence(connection, owner_id, conversation_id, set(indexes))
-        for table in (agent_self_notes, agent_open_questions, agent_message_feedback):
-            connection.execute(
-                table.delete().where(
-                    table.c.user_id == owner_id,
-                    table.c.conversation_id == conversation_id,
-                    table.c.message_index.in_(indexes),
-                )
-            )
-        # Whole-chat summaries are rebuilt from what is left: clear them and the cursor.
-        _delete_threads_only_from(connection, owner_id, {conversation_id})
-        for table in (
-            conversation_states,
-            thread_operation_applications,
-            memory_operation_applications,
-            memory_processing_states,
-            memory_processing_leases,
-            memory_batch_failures,
-            chat_chunk_embeddings,
-        ):
-            connection.execute(
-                table.delete().where(table.c.user_id == owner_id, table.c.conversation_id == conversation_id)
-            )
-        connection.execute(
-            data_point_extraction_debug.delete().where(
-                data_point_extraction_debug.c.user_id == owner_id,
-                data_point_extraction_debug.c.source_id == conversation_id,
-            )
-        )
-    drop_vibe_proof_from_conversation(owner_id, conversation_id, set(indexes))
-    from .match_notes import drop_match_note_proof_from_conversation
-
-    drop_match_note_proof_from_conversation(owner_id, conversation_id, set(indexes))
-    from .share import drop_card_proof_from_conversation
-
-    drop_card_proof_from_conversation(owner_id, conversation_id, set(indexes))
-    return {**impact, "message_indexes": indexes}
 
 
 def _valid_indexes(owner_id: str, conversation_id: str, message_indexes: list[int]) -> list[int]:
     conversation = get_conversation(conversation_id, owner_id)
     if conversation is None:
         raise MessageDeletionError("Conversation not found.")
-    messages = conversation.get("messages") or []
+    return _chosen(conversation.get("messages") or [], message_indexes)
+
+
+def _chosen(messages: list[dict[str, Any]], message_indexes: list[int]) -> list[int]:
     indexes = sorted({int(index) for index in message_indexes})
     if not indexes:
         raise MessageDeletionError("Choose at least one message.")

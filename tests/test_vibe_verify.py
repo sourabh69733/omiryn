@@ -9,6 +9,7 @@ from agent.cognition.background.memory_run.service import run_background_cogniti
 from agent.cognition.background.vibe.backfill import backfill_user_vibe
 from agent.cognition.background.vibe.prompt import VIBE_VERIFY_SYSTEM_PROMPT
 from agent.cognition.background.vibe.verify import verify_vibe_updates
+from agent.providers.shared.errors import NoReadableAnswerError
 from storage import get_vibe_card, reset_db, save_conversation
 
 CONVERSATION_ID = "vibe-verify-chat"
@@ -56,6 +57,17 @@ class VerifyVibeUpdatesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([m["text"] for m in lines["interests"]["messages"]], ["I love long drives at night"])
         self.assertEqual(len(lines["deal_breakers"]["messages"]), 2)
 
+    async def test_an_answer_about_none_of_the_lines_is_not_a_no_to_all(self) -> None:
+        for response in ("yes", None, [], {}, {"answer": "fine"}, {"interests": "e1"}):
+            with self.subTest(response), self.assertRaises(NoReadableAnswerError):
+                await self._verify(response)
+
+    async def test_a_caller_that_deletes_needs_an_answer_about_every_line(self) -> None:
+        with patch("agent.cognition.background.vibe.verify.analyze_vibe_verification", AsyncMock(return_value={"interests": ["e1"]})):
+            self.assertEqual(set(await verify_vibe_updates(UPDATES, quote, conversation_id=CONVERSATION_ID)), {"interests"})
+            with self.assertRaises(NoReadableAnswerError):
+                await verify_vibe_updates(UPDATES, quote, conversation_id=CONVERSATION_ID, every_line=True)
+
     async def test_a_line_without_confirmed_proof_is_dropped(self) -> None:
         result, _ = await self._verify({"interests": ["e1"], "deal_breakers": []})
 
@@ -66,12 +78,6 @@ class VerifyVibeUpdatesTest(unittest.IsolatedAsyncioTestCase):
         result, _ = await self._verify({"deal_breakers": ["e1", "e9"], "humor": ["e1"]})
 
         self.assertEqual(result, {})
-
-    async def test_bad_checker_output_keeps_nothing(self) -> None:
-        for response in ("yes", None, [], {"interests": "e1"}):
-            with self.subTest(response=response):
-                result, _ = await self._verify(response)
-                self.assertEqual(result, {})
 
     def test_prompt_judges_each_message_on_its_own(self) -> None:
         self.assertIn("read on its own, it directly shows", VIBE_VERIFY_SYSTEM_PROMPT)

@@ -128,6 +128,7 @@ class SelfNotesFlowTest(unittest.IsolatedAsyncioTestCase):
 
         MESSAGES.extend([{"role": "user", "content": "hi again"},
                          {"role": "assistant", "content": "How did the interview go?"}])
+        save_conversation({"id": CONVERSATION_ID, "status": "active", "messages": MESSAGES}, USER_ID)
         try:
             promise = next(note for note in notes if note["kind"] == "promise")
             provider = await self._run(

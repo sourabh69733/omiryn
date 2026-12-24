@@ -12,6 +12,7 @@ from .crisis import (
 )
 from .crisis_check import reads_as_crisis
 from .unchecked import (
+    UNDELIVERED,
     UncheckedReplyError,
     helpline_note_message,
     helplines_in_reach,
@@ -24,6 +25,7 @@ __all__ = [
     "CRISIS_CLEAR",
     "CRISIS_POSSIBLE",
     "CrisisReply",
+    "UNDELIVERED",
     "UncheckedReplyError",
     "crisis_reply",
     "crisis_signal",

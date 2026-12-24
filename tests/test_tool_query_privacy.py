@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from agent.tools import ToolCall, ToolContext, run_calls
 from agent.tools.privacy import named_person, private_names
-from storage import reset_db, save_upload_digest, save_user_profile
+from storage import reset_db, save_conversation, save_upload_digest, save_user_profile
 
 USER_ID = "privacy-user"
 
@@ -15,6 +15,7 @@ class QueryPrivacyTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         reset_db()
         save_user_profile(USER_ID, "male", "female", display_name="Sourabh Sahu")
+        save_conversation({"id": "upload-1", "status": "active", "messages": [], "import_source_id": "src-1"}, USER_ID)
         save_upload_digest("src-1", USER_ID, "upload-1", "Farheen Parvez", {"summary": "x"})
         self.context = ToolContext(USER_ID, "chat")
 

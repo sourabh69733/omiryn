@@ -15,9 +15,9 @@ from fastapi import BackgroundTasks, HTTPException
 
 from security.auth import CurrentUser
 
-from agent.safety import UncheckedReplyError
+from agent.safety import UncheckedReplyError, helpline_note_message, is_helpline_note
 
-from ..chat_service import CommittedReply, save_unanswered_message
+from ..chat_service import CommittedReply, mark_undelivered, save_unanswered_message, take_undelivered
 from ..config import WEB_APP_URL
 from ..reply_bursts import BurstOutput, answer_burst, join
 
@@ -41,7 +41,8 @@ PAGE_PATHS = {
 @dataclass(frozen=True)
 class ChannelSender:
     channel: str
-    send_text: Callable[[str, str], Awaitable[Any]]
+    # False when the app did not take it.
+    send_text: Callable[[str, str], Awaitable[bool]]
     send_typing: Callable[[str], Awaitable[Any]]
     # (chat, the app's id for the message, emoji); False when the app did not take it.
     send_reaction: Callable[[str, str, str], Awaitable[bool]]
@@ -64,19 +65,19 @@ async def handle_channel_message(
     try:
         conversation = await save_unanswered_message(user, text, sender.channel, chat_id, channel_message_id)
     except HTTPException as error:
-        await sender.send_text(chat_id, failure_text(error))
+        await _send(sender, chat_id, failure_text(error))
         return
     burst = join(sender.channel, chat_id, conversation.id)
     if burst is None:
         return
     try:
-        await answer_burst(burst, user, background_tasks, _output(sender, chat_id))
+        await answer_burst(burst, user, background_tasks, _output(sender, chat_id, user, conversation.id))
     except Exception as error:
         if not isinstance(error, HTTPException):
             logger.exception("channel.reply.failed channel=%s", sender.channel)
-        await sender.send_text(chat_id, failure_text(error) if isinstance(error, HTTPException) else REPLY_FAILED)
-        if isinstance(error, UncheckedReplyError):
-            await sender.send_text(chat_id, error.note)
+        failed = _send(sender, chat_id, failure_text(error) if isinstance(error, HTTPException) else REPLY_FAILED)
+        note = [helpline_note_message(error.note)] if isinstance(error, UncheckedReplyError) else []
+        await _send_and_keep_lost(sender, chat_id, user, conversation.id, note, first=failed)
 
 
 def failure_text(error: HTTPException) -> str:
@@ -85,7 +86,7 @@ def failure_text(error: HTTPException) -> str:
     return REPLY_FAILED
 
 
-def _output(sender: ChannelSender, chat_id: str) -> BurstOutput:
+def _output(sender: ChannelSender, chat_id: str, user: CurrentUser, conversation_id: str) -> BurstOutput:
     @asynccontextmanager
     async def writing() -> AsyncIterator[None]:
         await sender.send_typing(chat_id)
@@ -98,33 +99,90 @@ def _output(sender: ChannelSender, chat_id: str) -> BurstOutput:
                 await typing
 
     async def deliver(committed: CommittedReply) -> None:
-        if committed.reaction:
-            await _send_reaction(sender, chat_id, committed)
-        await _send_bubbles(sender, chat_id, committed.messages)
+        reaction = _send_reaction(sender, chat_id, committed) if committed.reaction else None
+        # Helplines the app did not take last time come first: the chat shows them as sent.
+        replies = [*_not_taken_before(sender, user, conversation_id, committed), *committed.messages]
+        await _send_and_keep_lost(sender, chat_id, user, conversation_id, replies, first=reaction)
 
     return BurstOutput(writing, deliver)
+
+
+async def _send_and_keep_lost(
+    sender: ChannelSender, chat_id: str, user: CurrentUser, conversation_id: str, replies: list[dict[str, Any]], *, first: Awaitable[Any] | None = None
+) -> None:
+    """Send `first`, then the bubbles. A safety bubble counts as not delivered from before the first try until the
+    app took it, so the next reply brings it even if the server stops while it still tries."""
+    safety = [message for message in replies if message.get("safety")]
+    _mark(sender, user, conversation_id, safety, lost=safety)
+    if first is not None:
+        try:
+            await first
+        except Exception:
+            logger.exception("channel.first_send.failed channel=%s", sender.channel)
+    lost = [message for message in await _send_bubbles(sender, chat_id, replies) if message.get("safety")]
+    if lost:
+        logger.error("channel.safety_bubble.undelivered channel=%s", sender.channel)
+    _mark(sender, user, conversation_id, safety, lost=lost)
+
+
+def _not_taken_before(sender: ChannelSender, user: CurrentUser, conversation_id: str, committed: CommittedReply) -> list[dict[str, Any]]:
+    """Safety bubbles of an earlier reply to send first. This reply may be the safe one itself, so
+    nothing that goes wrong here may hold it back."""
+    try:
+        earlier = take_undelivered(user, conversation_id)
+    except Exception:
+        logger.exception("channel.undelivered.unreadable channel=%s", sender.channel)
+        return []
+    if any(is_helpline_note(message) for message in committed.messages):
+        # The new reply brings the helplines itself.
+        return [message for message in earlier if not is_helpline_note(message)]
+    return earlier
+
+
+def _mark(sender: ChannelSender, user: CurrentUser, conversation_id: str, safety: list[dict[str, Any]], *, lost: list[dict[str, Any]]) -> None:
+    if not safety:
+        return
+    try:
+        mark_undelivered(user, conversation_id, safety, lost=lost)
+    except Exception:
+        logger.exception("channel.undelivered.not_kept channel=%s", sender.channel)
+
+
+async def _send(sender: ChannelSender, chat_id: str, text: str) -> bool:
+    return await sender.send_text(chat_id, text) is not False
 
 
 async def _send_reaction(sender: ChannelSender, chat_id: str, committed: CommittedReply) -> None:
     """An emoji the app will not put on the message is sent as a message, so Omi is never just silent."""
     target = committed.reaction_target
     if not target or not await sender.send_reaction(chat_id, target, committed.reaction or ""):
-        await sender.send_text(chat_id, committed.reaction or "")
+        await _send(sender, chat_id, committed.reaction or "")
 
 
-async def _send_bubbles(sender: ChannelSender, chat_id: str, replies: list[dict[str, Any]]) -> None:
-    assistant = [message for message in replies if message.get("role") == "assistant"]
-    bubbles = [str(message.get("content") or "").strip() for message in assistant]
-    bubbles = [bubble for bubble in bubbles if bubble]
+async def _send_bubbles(sender: ChannelSender, chat_id: str, replies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Send Omi's bubbles in order; returns the ones the app did not take."""
+    bubbles = [
+        (message, text)
+        for message in replies
+        if message.get("role") == "assistant" and (text := str(message.get("content") or "").strip())
+    ]
     # A button in the web app is a link here, under the last bubble.
-    page = next((message.get("open_page") for message in reversed(assistant) if message.get("open_page")), None)
-    if bubbles and page in PAGE_PATHS:
-        bubbles[-1] = f"{bubbles[-1]}\n{WEB_APP_URL}{PAGE_PATHS[page]}"
-    for index, bubble in enumerate(bubbles):
+    page = next((message.get("open_page") for message, _ in reversed(bubbles) if message.get("open_page")), None)
+    if page in PAGE_PATHS:
+        message, text = bubbles[-1]
+        bubbles[-1] = (message, f"{text}\n{WEB_APP_URL}{PAGE_PATHS[page]}")
+    lost = []
+    for index, (message, text) in enumerate(bubbles):
         if index:
             await sender.send_typing(chat_id)
             await asyncio.sleep(BUBBLE_PAUSE_SECONDS)
-        await sender.send_text(chat_id, bubble)
+        taken = await _send(sender, chat_id, text)
+        if not taken and message.get("safety"):
+            # The app may have it already; helplines read twice are better than none.
+            taken = await _send(sender, chat_id, text)
+        if not taken:
+            lost.append(message)
+    return lost
 
 
 async def _keep_typing(sender: ChannelSender, chat_id: str) -> None:

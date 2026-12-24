@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import timedelta
 import sys
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -30,6 +31,7 @@ from agent.cognition.background.memory_run.service import (
 )
 from agent.runtime.orchestrator import run_agent_turn
 from agent.safety import (
+    UNDELIVERED,
     crisis_signal,
     helpline_note_message,
     helplines_in_reach,
@@ -37,7 +39,7 @@ from agent.safety import (
     reads_as_crisis,
 )
 from agent.shared.clock import utc_now, utc_now_iso
-from agent.shared.timeline import parse_time
+from agent.shared.timeline import message_time, parse_time
 from agent.providers import agent_runtime_status
 from realtime import conversation_event, realtime_hub
 from security.auth import CurrentUser
@@ -235,7 +237,6 @@ async def save_web_message(
         raise HTTPException(status_code=409, detail="Conversation already extracted.")
     if conversation.import_source_id:
         raise HTTPException(status_code=409, detail="This chat came from an upload; it can't be replied to.")
-    await _count_message(user, WEB_CHANNEL, conversation.id, text, conversation)
     pending = {
         "role": "user",
         "content": text,
@@ -244,6 +245,7 @@ async def save_web_message(
         **({"reply_to": _reply_quote(conversation.messages, reply_to_index)} if reply_to_index is not None else {}),
         **({"client_id": client_id} if client_id else {}),
     }
+    await _count_message(user, WEB_CHANNEL, conversation.id, pending, conversation)
     placed: dict[str, int] = {}
 
     def add(messages: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
@@ -309,15 +311,15 @@ def mark_retry_sending(conversation: AgentConversation, user: CurrentUser) -> No
 
 
 async def _count_message(
-    user: CurrentUser, channel: str, chat_id: str, text: str, conversation: AgentConversation
+    user: CurrentUser, channel: str, chat_id: str, message: dict[str, Any], conversation: AgentConversation
 ) -> None:
     """A reply is what costs money, so the quota counts replies: a message that will share a reply
     already under way counts only against a high per-minute cap."""
     if burst_open(channel, chat_id, utc_now()):
-        if not crisis_signal(text):
+        if not crisis_signal(message["content"]):
             enforce_quick_message_limit(_user_id(user))
     else:
-        await enforce_reply_quota(user, conversation.id, [*conversation.messages, {"role": "user", "content": text}])
+        await enforce_reply_quota(user, conversation.id, [*conversation.messages, message])
 
 
 # Enough of the quoted message to show in the bubble and tell Omi what is meant.
@@ -330,7 +332,12 @@ def _reply_quote(messages: list[dict[str, Any]], index: int) -> dict[str, Any]:
     text = " ".join(str(quoted.get("content") or "").replace("<next_message>", " ").split())
     if quoted.get("deleted") or not text or quoted.get("role") not in {"user", "assistant"}:
         raise HTTPException(status_code=400, detail="You can't reply to that message.")
-    return {"index": index, "role": quoted["role"], "text": text[:REPLY_QUOTE_CHARS]}
+    return {
+        "index": index,
+        "role": quoted["role"],
+        "text": text[:REPLY_QUOTE_CHARS],
+        **({"safety": quoted["safety"]} if is_helpline_note(quoted) else {}),
+    }
 
 async def _run_turn(
     conversation: AgentConversation,
@@ -439,7 +446,7 @@ async def save_unanswered_message(
     conversation = channel_conversation(user, channel)
     if conversation.status != "active" or conversation.import_source_id:
         raise HTTPException(status_code=409, detail="This chat can't be replied to.")
-    await _count_message(user, channel, chat_id, text, conversation)
+    await _count_message(user, channel, chat_id, {"role": "user", "content": text}, conversation)
     placed: dict[str, int] = {}
 
     def add(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -498,7 +505,8 @@ async def commit_reply(
     """
     conversation = _get_existing_conversation(draft.conversation_id, user)
     answered = draft.answered_through
-    quality = draft.turn.messages[answered].get("quality")
+    # What the turn learned about the message itself.
+    marks = {key: value for key in ("quality", "safety") if (value := draft.turn.messages[answered].get(key))}
     replies = [dict(message) for message in draft.turn.messages[answered + 1 :]]
     placed: dict[str, int | None] = {"first": None, "start": None}
     reaction = getattr(draft.turn, "reaction", None)
@@ -509,8 +517,7 @@ async def commit_reply(
         if index is None:
             # The message was deleted while Omi wrote; the reply no longer fits the chat.
             return None
-        if quality:
-            stored[index]["quality"] = quality
+        stored[index].update(marks)
         placed["first"] = _mark_answered(stored, index)
         # After marking: a message with one of these no longer counts as unanswered.
         if reaction:
@@ -530,9 +537,14 @@ async def commit_reply(
     _change_messages(conversation, user, commit, fields={"agent_voice": voice} if voice else None)
     if placed["first"] is None or placed["start"] is None:
         return CommittedReply()
-    # From the first answered message, so the web chat also sees them marked read.
-    await _publish_new_messages(conversation, placed["first"])
-    _learn_after_reply(conversation, user, draft.turn.quality_valid, background_tasks)
+    # The reply is saved, so the chat shows it as sent: nothing after this may keep it from going out.
+    try:
+        # From the first answered message, so the web chat also sees them marked read.
+        await _publish_new_messages(conversation, placed["first"])
+        _learn_after_reply(conversation, user, draft.turn.quality_valid, background_tasks)
+    except Exception:
+        # The next reply learns from these messages too.
+        logger.exception("chat.after_reply.failed conversation_id=%s", conversation.id)
     return CommittedReply(
         conversation.messages[placed["start"] : placed["start"] + len(replies)],
         reaction,
@@ -557,6 +569,51 @@ async def mark_unanswered_failed(user: CurrentUser, conversation_id: str, helpli
         await _publish_new_messages(conversation, len(conversation.messages) - 1)
 
 
+def mark_undelivered(
+    user: CurrentUser, conversation_id: str, bubbles: list[dict[str, Any]], *, lost: list[dict[str, Any]]
+) -> None:
+    """Which of these safety bubbles the messaging app did not take, though the chat shows them as
+    sent; the others count as delivered."""
+    conversation = _get_existing_conversation(conversation_id, user)
+    texts = {message["content"] for message in bubbles}
+    lost_texts = {message["content"] for message in lost}
+
+    def mark(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        for message in reversed(messages):
+            if message.get("safety") and message.get("role") == "assistant" and message.get("content") in texts:
+                texts.discard(message["content"])
+                if message["content"] in lost_texts:
+                    message[UNDELIVERED] = True
+                else:
+                    message.pop(UNDELIVERED, None)
+        return messages
+
+    _change_messages(conversation, user, mark)
+
+
+_RESEND_WITHIN = timedelta(days=1)
+
+
+def take_undelivered(user: CurrentUser, conversation_id: str) -> list[dict[str, Any]]:
+    """The safety bubbles the app did not take, oldest first, to be sent now. One from more than a
+    day ago is let go: "are you safe right now?" was about that day."""
+    taken: list[dict[str, Any]] = []
+    found: list[dict[str, Any]] = []
+
+    def take(messages: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+        for message in messages:
+            if not message.pop(UNDELIVERED, False):
+                continue
+            found.append(message)
+            sent = message_time(message)
+            if not message.get("deleted") and sent is not None and utc_now() - sent < _RESEND_WITHIN:
+                taken.append(dict(message))
+        return messages if found else None
+
+    _change_messages(_get_existing_conversation(conversation_id, user), user, take)
+    return taken
+
+
 async def enforce_reply_quota(user: CurrentUser, conversation_id: str, messages: list[dict[str, Any]]) -> None:
     """Count one reply to the messages waiting in `messages`, or refuse it with a 429.
 
@@ -573,7 +630,8 @@ async def enforce_reply_quota(user: CurrentUser, conversation_id: str, messages:
         # So a script over its limit cannot run free checks without end.
         enforce_quick_message_limit(_user_id(user))
         earlier = messages[: waiting[0]] if waiting else messages
-        if await reads_as_crisis(text, earlier, conversation_id=conversation_id) is False:
+        quoted = [messages[index]["reply_to"] for index in waiting if messages[index].get("reply_to")]
+        if await reads_as_crisis(text, earlier, conversation_id=conversation_id, quoted=quoted) is False:
             raise
 
 

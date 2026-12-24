@@ -19,9 +19,11 @@ from agent.memory_engine.search import index_chat
 
 from agent.cognition.background.cards.rebuild import schedule_card_rebuild
 from agent.shared.clock import utc_now_iso
+from agent.shared.waiting import is_waiting
 
 from agent.cognition.background.uploads.read import mark_upload_progress, read_upload
 from agent.cognition.background.memory_run.service import (
+    CHAT_CHANGED,
     background_cognition_enabled,
     has_pending_background_cognition,
     run_background_cognition,
@@ -31,6 +33,10 @@ MEMORY_FLUSH_JOB = "memory_flush"
 DEFAULT_IDLE_FLUSH_SECONDS = 120.0
 # When another worker holds the batch lease, check back after it should have finished.
 _BUSY_RETRY_SECONDS = 60.0
+# The user changed the chat while it was read: read it again soon, but not in a tight loop.
+_CHANGED_RETRY_SECONDS = 5.0
+# Someone cleaning up deletes several things in a row; one rebuild covers them all.
+FORGET_REBUILD_SECONDS = 20.0
 logger = logging.getLogger(__name__)
 
 
@@ -78,6 +84,19 @@ def catch_up_pending(user_id: str) -> list[str]:
     return queued
 
 
+def rebuild_after_forgetting(user_id: str, conversation_ids: list[str] | tuple[str, ...] = ()) -> None:
+    """The user deleted or rejected something: read those chats again for their summary, and write
+    the emptied card again from the memories that are left. Never raises: what had to go is gone
+    already, and both are caught up when the user comes back (catch_up_pending)."""
+    try:
+        if background_cognition_enabled():
+            for conversation_id in conversation_ids:
+                schedule_job(MEMORY_FLUSH_JOB, user_id, conversation_id, delay_seconds=FORGET_REBUILD_SECONDS)
+        schedule_card_rebuild(user_id, delay_seconds=FORGET_REBUILD_SECONDS)
+    except Exception as error:
+        logger.warning("agent.rebuild_after_forgetting.failed error_type=%s", type(error).__name__)
+
+
 def cancel_idle_flush(conversation_id: str, user_id: str) -> None:
     cancel_job(MEMORY_FLUSH_JOB, user_id, conversation_id)
 
@@ -94,12 +113,17 @@ async def run_memory_flush_job(job: dict[str, Any]) -> dict[str, Any]:
         return {"status": "temporary_chat", "operation_count": 0}
     messages = list(conversation.get("messages") or [])
     if not has_pending_background_cognition(conversation_id, user_id, messages):
+        if any(is_waiting(message) for message in messages):
+            # Omi is still writing; a reply that fails would otherwise leave these unread.
+            schedule_job(MEMORY_FLUSH_JOB, user_id, conversation_id, delay_seconds=_BUSY_RETRY_SECONDS)
         return {"status": "no_pending_messages", "operation_count": 0}
     if conversation.get("import_source_id") and _processed_through(conversation_id, user_id) == -1:
         # A fresh upload is read all at once, in parallel parts, instead of 7 lines per run.
         result = await read_upload(conversation, user_id)
         if result.get("status") == "already_processing":
             schedule_job(MEMORY_FLUSH_JOB, user_id, conversation_id, delay_seconds=_BUSY_RETRY_SECONDS)
+        elif result.get("status") == CHAT_CHANGED:
+            schedule_job(MEMORY_FLUSH_JOB, user_id, conversation_id, delay_seconds=_CHANGED_RETRY_SECONDS)
         else:
             await index_chat(user_id, conversation_id)
             source_id = str(conversation["import_source_id"])
@@ -112,6 +136,8 @@ async def run_memory_flush_job(job: dict[str, Any]) -> dict[str, Any]:
     )
     if result.get("status") == "already_processing":
         schedule_job(MEMORY_FLUSH_JOB, user_id, conversation_id, delay_seconds=_BUSY_RETRY_SECONDS)
+    elif result.get("status") == CHAT_CHANGED:
+        schedule_job(MEMORY_FLUSH_JOB, user_id, conversation_id, delay_seconds=_CHANGED_RETRY_SECONDS)
     elif _processed_through(conversation_id, user_id) == cursor_before:
         # Invalid output or a write error leaves the batch pending; the worker retries with backoff.
         raise RuntimeError(
@@ -139,6 +165,7 @@ __all__ = [
     "MEMORY_FLUSH_JOB",
     "cancel_idle_flush",
     "catch_up_pending",
+    "rebuild_after_forgetting",
     "request_flush_now",
     "run_memory_flush_job",
     "schedule_idle_flush",

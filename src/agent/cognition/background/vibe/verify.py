@@ -8,6 +8,8 @@ from typing import Any, Callable
 
 from agent.memory_engine.memories.vibe import VIBE_AREA_GOALS, line_evidence, line_text
 from agent.providers import analyze_vibe_verification
+from agent.providers.shared.errors import NoReadableAnswerError
+from agent.shared.forgotten import without_forgotten
 
 logger = logging.getLogger(__name__)
 
@@ -23,11 +25,13 @@ async def verify_vibe_updates(
     conversation_id: str,
     model: str | None = None,
     timeout_seconds: float | None = 90,
+    every_line: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """The updates with only the proof the checker kept; lines left without proof are dropped.
 
     Raises when the check itself fails; callers then save nothing, since a missing line is better
-    than an unproven one.
+    than an unproven one. With `every_line` an answer that leaves one out counts as failed too, for
+    a caller that deletes what is not confirmed.
     """
     lines: list[dict[str, Any]] = []
     by_id: dict[str, tuple[str, dict[str, Any]]] = {}
@@ -57,8 +61,13 @@ async def verify_vibe_updates(
         model=model,
         timeout_seconds=timeout_seconds,
     )
+    raw = raw if isinstance(raw, dict) else {}
+    answered = [isinstance(raw.get(line["area"]), list) for line in lines]
+    if not (all(answered) if every_line else any(answered)):
+        # Not a "no" to the lines it left out.
+        raise NoReadableAnswerError(f"The vibe proof check answered about {sum(answered)} of {len(lines)} lines.")
     verified: dict[str, dict[str, Any]] = {}
-    for area_id, kept_ids in (raw if isinstance(raw, dict) else {}).items():
+    for area_id, kept_ids in raw.items():
         if area_id not in updates or not isinstance(kept_ids, list):
             continue
         # Only ids this line was given count; the checker cannot move proof between lines.
@@ -85,7 +94,7 @@ def stored_quote_lookup(user_id: str) -> QuoteLookup:
         conversation_id = item["conversation_id"]
         if conversation_id not in chats:
             conversation = get_conversation(conversation_id, user_id)
-            chats[conversation_id] = list((conversation or {}).get("messages") or [])
+            chats[conversation_id] = without_forgotten(list((conversation or {}).get("messages") or []))
         messages = chats[conversation_id]
         index = item["message_index"]
         if 0 <= index < len(messages) and messages[index].get("role") == "user":

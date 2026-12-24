@@ -12,12 +12,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from agent.providers import analyze_person_part
 from agent.shared.timeline import parse_time
+from agent.shared.words import words
 
 from agent.cognition.background.uploads.prompt import PERSON_CARD_CATEGORIES
 
@@ -30,7 +30,6 @@ QUOTE_CHARS = 220
 # A cited line shorter than this ("Yep", "Yeah sure") shows the line before it too.
 SHORT_QUOTE = 40
 FACT_CHARS = 200
-_WORD = re.compile(r"[\w']+")
 
 
 async def build_person_card(
@@ -111,7 +110,7 @@ def _same(left: str, right: str, ignore: set[str] = frozenset()) -> bool:
 
 
 def _words(text: str) -> set[str]:
-    return {word for word in _WORD.findall(text.casefold()) if len(word) > 3}
+    return {word for word in words(text) if len(word) > 3}
 
 
 def _speaker(message: dict[str, Any], partner: str) -> str:
