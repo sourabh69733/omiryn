@@ -58,7 +58,8 @@ def schedule_card_rebuild(user_id: str, *, delay_seconds: float = 0) -> bool:
 async def run_card_rebuild_job(job: dict[str, Any]) -> dict[str, Any]:
     # The talk-style counts (matching) are rebuilt with the card: cheap, no model call.
     try:
-        rebuild_user_style(job["user_id"])
+        if rebuild_user_style(job["user_id"]) is None:
+            return {"status": "no_account"}
     except Exception as error:
         logger.warning("agent.user_style.rebuild_failed error_type=%s", type(error).__name__)
     # Match notes too, for people in a match group with enough new messages: one model call.

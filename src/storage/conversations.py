@@ -324,15 +324,17 @@ def list_conversation_user_ids(*, with_profile: bool = False) -> list[str]:
 
 def list_conversations(user_id: str | None = None) -> list[dict[str, Any]]:
     owner_id = _require_user_id(user_id, "conversation list")
-    statement = (
+    with ENGINE.begin() as connection:
+        return read_conversations(connection, owner_id)
+
+
+def read_conversations(connection, owner_id: str) -> list[dict[str, Any]]:
+    """list_conversations in the caller's transaction."""
+    rows = connection.execute(
         select(agent_conversations)
         .where(agent_conversations.c.user_id == owner_id)
         .order_by(agent_conversations.c.updated_at.desc())
-    )
-
-    with ENGINE.begin() as connection:
-        rows = connection.execute(statement).mappings().all()
-
+    ).mappings().all()
     return [
         {
             "id": row["id"],
