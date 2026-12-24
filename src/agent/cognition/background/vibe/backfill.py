@@ -121,8 +121,10 @@ async def recheck_user_vibe(
     milestone = vibe_progress(kept).milestone
     if apply and changed:
         saved = update_vibe_card(user_id, kept, drop=tuple(dropped), replace_evidence=True, only_with_proof=True)
-        if kept and not saved["applied"]:
+        if not saved["saved"]:
             return {"status": "changed_meanwhile", "kept": {}, "dropped": [], "milestone": saved["milestone"]}
+        # A line the user marked wrong meanwhile stays gone.
+        kept, milestone = {area_id: kept[area_id] for area_id in saved["applied"]}, saved["milestone"]
     return {
         "status": ("rechecked" if apply else "would_recheck") if changed else "unchanged",
         "kept": kept,
