@@ -6,6 +6,7 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
+- Database deadlock on Postgres when a message or memory is deleted while another change runs (the delete fails): fix started 2026-12-24 (your yes) in local_41fd9f43 on branch `claude/forget-lock-order`. Its second review and full gate are running; not checked by the manager, not merged.
 - "Bring it back" on a rejected memory now really restores it, or says why it can't. Built in local_41fd9f43, checked by the manager (full gate passes, 2,223 tests; restore tried through the real API), merged into local `main` on 2026-12-24 (your yes, ce589f63), the same code the gate passed on. Not pushed, not deployed. Not tested: real models, the final page wording in a browser. Known and left: it refuses when Omi has since learned another fact under the same label, even if both are true.
 - Merged on 2026-12-22 (your yes): `feature/ask-my-ai` into local `main` as `b9eeb696`, the same code the full gate passed on (2,060 tests). Not pushed, not deployed.
 - Review and testing, 2026-12-22: share links, memory, replies and crisis read by three reviewers; top findings re-run by the manager, two of them in the running app. 44 findings: 4 serious (all memory), the rest medium or low. Nothing private reaches a link visitor. Not tested: real models, Postgres, the live server.
@@ -57,7 +58,7 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
-- local_41fd9f43: "Bring it back" and the review fixes, idle; done and merged.
+- local_41fd9f43: deadlock fix, working; "Bring it back" and the review fixes are merged.
 - local_d3979f54: research on the creator link idea, idle; done and checked.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
