@@ -13,6 +13,7 @@ from agent.runtime.orchestrator import AgentTurnResult
 from agent.runtime.steps import turn_notes as _turn_notes
 from agent.safety import UncheckedReplyError
 from agent.shared.clock import utc_now
+from api import chat_service
 from api.main import app, current_user
 from api.routes import channel_replies
 from api.routes import telegram as telegram_routes
@@ -24,6 +25,7 @@ from storage import (
     delete_user_private_data,
     list_conversations,
     reset_db,
+    save_conversation,
 )
 from storage.database import ENGINE
 from storage.schema import channel_link_codes
@@ -230,6 +232,120 @@ class TelegramChannelTest(_TelegramTestBase):
         message, note = self._telegram_chat()["messages"]
         self.assertEqual(message["delivery_status"], "failed")
         self.assertEqual((note["safety"], note["content"]), ("helpline_note", "note 14416"))
+
+    def test_the_helplines_after_a_failed_reply_get_one_more_try_and_are_kept(self) -> None:
+        self._connect()
+        for takes_at, undelivered in ((2, False), (99, True)):
+            with self.subTest(takes_at=takes_at):
+                tries: list[str] = []
+
+                async def send(chat_id: str, bubble: str) -> bool:
+                    tries.append(bubble)
+                    # Kept from the start, also while the first text is still being sent.
+                    self.assertTrue(self._telegram_chat()["messages"][-1].get("undelivered"))
+                    return bubble != "note 14416" or tries.count(bubble) >= takes_at
+
+                with patch.object(telegram_routes, "send_telegram_message", send), patch(
+                    "api.main.run_agent_turn", AsyncMock(side_effect=UncheckedReplyError("note 14416"))
+                ):
+                    self._webhook("hi", update_id=takes_at + 1)
+                self.assertEqual(tries, [telegram_routes._REPLY_FAILED, "note 14416", "note 14416"])
+                self.assertEqual(self._telegram_chat()["messages"][-1].get("undelivered", False), undelivered)
+
+    def test_a_safety_bubble_counts_as_not_delivered_until_the_app_took_it(self) -> None:
+        self._connect()
+        # The server may stop while it tries; what the chat says then is what the next reply goes by.
+        seen: list[list[bool]] = []
+
+        def takes(bubble: str, tried: int) -> bool:
+            seen.append([m.get("undelivered", False) for m in self._telegram_chat()["messages"] if m.get("safety") and m["role"] == "assistant"])
+            return True
+
+        self._crisis(takes)
+        self.assertEqual(seen, [[True, True], [True, True]])
+        self.assertFalse(any(m.get("undelivered") for m in self._telegram_chat()["messages"]))
+        with patch.object(channel_replies, "mark_undelivered", side_effect=RuntimeError("database")):
+            self.assertEqual(len(self._crisis(lambda bubble, tried: True, update_id=3)), 2)
+
+    def _crisis(self, app_takes, text: str = "I want to kill myself", update_id: int = 2) -> list[str]:
+        """Bubbles the app took, when `app_takes(bubble, how often it was tried)` says so."""
+        tries: dict[str, int] = {}
+        taken: list[str] = []
+
+        async def send(chat_id: str, bubble: str) -> bool:
+            tries[bubble] = tries.get(bubble, 0) + 1
+            if app_takes(bubble, tries[bubble]):
+                taken.append(bubble)
+                return True
+            return False
+
+        reply = AsyncMock(return_value="<crisis:yes>I'm here with you. Are you safe right now?")
+        with patch.object(telegram_routes, "send_telegram_message", send), patch(
+            "agent.runtime.orchestrator.generate_agent_reply", reply
+        ):
+            self._webhook(text, update_id=update_id)
+        return taken
+
+    def test_a_safe_reply_goes_out_when_the_earlier_ones_cannot_be_read(self) -> None:
+        self._connect()
+        with patch.object(channel_replies, "take_undelivered", side_effect=RuntimeError("database")):
+            taken = self._crisis(lambda bubble, tried: True)
+        self.assertEqual(taken[0], "I'm here with you. Are you safe right now?")
+        self.assertIn("14416", taken[1])
+
+    def test_a_safe_reply_goes_out_when_a_step_after_saving_fails(self) -> None:
+        self._connect()
+        for step, update_id in (("_learn_after_reply", 2), ("_publish_new_messages", 3)):
+            with self.subTest(step):
+                real, saved = getattr(chat_service, step), []
+
+                def fail(*args, **kwargs):
+                    # Only once the reply is stored; the same publish also runs before it.
+                    if any(m.get("safety") for m in self._telegram_chat()["messages"][-1:]):
+                        saved.append(step)
+                        raise RuntimeError("database")
+                    return real(*args, **kwargs)
+
+                with patch.object(chat_service, step, fail):
+                    taken = self._crisis(lambda bubble, tried: True, update_id=update_id)
+                self.assertEqual(saved, [step])
+                self.assertIn("14416", taken[-1])
+                self.assertNotIn(telegram_routes._REPLY_FAILED, taken)
+
+    def test_a_safety_bubble_gets_one_more_try_and_an_ordinary_one_does_not(self) -> None:
+        self._connect()
+        taken = self._crisis(lambda bubble, tried: tried == 2)
+        self.assertEqual((len(taken), any(m.get("undelivered") for m in self._telegram_chat()["messages"])), (2, False))
+        with patch("agent.runtime.orchestrator.reads_as_crisis", AsyncMock(return_value=False)):
+            self.assertEqual(self._crisis(lambda bubble, tried: tried == 2, "good morning", update_id=3), [])
+
+    def test_a_safety_bubble_from_last_week_is_let_go(self) -> None:
+        self._connect()
+        self._crisis(lambda bubble, tried: False)
+        chat = self._telegram_chat()
+        week_ago = (utc_now() - timedelta(days=7)).isoformat()
+        save_conversation({**chat, "messages": [{**m, "created_at": week_ago} for m in chat["messages"]]}, USER_ID)
+        with patch("agent.runtime.orchestrator.reads_as_crisis", AsyncMock(return_value=False)):
+            self.assertEqual(len(self._crisis(lambda bubble, tried: True, "good morning", update_id=3)), 1)
+        self.assertFalse(any(m.get("undelivered") for m in self._telegram_chat()["messages"]))
+
+    def test_an_old_note_is_not_sent_beside_a_new_one(self) -> None:
+        self._connect()
+        with patch("agent.runtime.orchestrator.reads_as_crisis", AsyncMock(return_value=None)):
+            self._crisis(lambda bubble, tried: "14416" not in bubble, "good morning")
+            taken = self._crisis(lambda bubble, tried: True, "good evening", update_id=3)
+        self.assertEqual(["14416" in bubble for bubble in taken], [False, True])
+
+    def test_helplines_the_app_never_took_come_with_the_next_reply(self) -> None:
+        self._connect()
+        self.assertEqual(len(self._crisis(lambda bubble, tried: "14416" not in bubble)), 1)
+        lost = [m for m in self._telegram_chat()["messages"] if m.get("undelivered")]
+        self.assertEqual(["14416" in m["content"] for m in lost], [True])
+        with patch("agent.runtime.orchestrator.reads_as_crisis", AsyncMock(return_value=False)):
+            taken = self._crisis(lambda bubble, tried: True, "this job is killing me", update_id=3)
+        self.assertEqual(taken[0], lost[0]["content"])
+        self.assertEqual(len(taken), 2)
+        self.assertFalse(any(m.get("undelivered") for m in self._telegram_chat()["messages"]))
 
     def test_non_text_messages_get_a_short_note(self) -> None:
         self._connect()

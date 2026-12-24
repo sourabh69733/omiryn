@@ -12,10 +12,10 @@ import httpx
 
 from agent.observability.usage import CHAT_REPLY
 
-from agent.providers.shared.errors import AgentProviderError, AgentProviderTruncationError
+from agent.providers.shared.errors import AgentProviderError, AgentProviderTruncationError, ProviderResponseError
 from agent.providers.shared.messages import _compact_chat_reply, _provider_messages, flatten_tool_messages, has_tool_messages
 from agent.outputs.companion_response import textual_tool_arguments
-from .retry import post_with_retry
+from .retry import answer_body, first_choice, post_with_retry
 from .registry import (
     provider_api_key,
     provider_base_url,
@@ -92,8 +92,8 @@ async def _openai_compatible_chat(
             response.raise_for_status()
             latency_ms = _elapsed_ms(started_at)
             logger.info("agent.%s.response status_code=%s", provider, response.status_code)
-            data = response.json()
-            choice = data["choices"][0]
+            data = answer_body(response, provider, "choices")
+            choice = first_choice(data, provider)
             usage = data.get("usage") or {}
             raw_usage = {
                 **usage,
@@ -190,7 +190,9 @@ async def _openai_compatible_chat(
                 raise AgentProviderError(
                     f"{provider} returned HTTP {error.response.status_code}: {detail}"
                 ) from error
-            raise
+            # A proxy's page instead of the provider's JSON: the same outage, so the caller's next
+            # model gets its turn here too.
+            raise ProviderResponseError(f"{provider} returned HTTP {error.response.status_code}") from error
         except Exception as error:
             _record_usage_event(
                 conversation_id=conversation_id,
@@ -300,8 +302,8 @@ async def _groq_chat(
             response.raise_for_status()
             latency_ms = _elapsed_ms(started_at)
             logger.info("agent.groq.response status_code=%s", response.status_code)
-            data = response.json()
-            choice = data["choices"][0]
+            data = answer_body(response, "groq", "choices")
+            choice = first_choice(data, "groq")
             usage = data.get("usage") or {}
             raw_usage = {
                 **usage,
@@ -512,7 +514,7 @@ async def _ollama_chat(
             response = await client.post(f"{base_url}/api/chat", json=payload)
             response.raise_for_status()
             latency_ms = _elapsed_ms(started_at)
-            data = response.json()
+            data = answer_body(response, "ollama", "message")
             prompt_tokens = data.get("prompt_eval_count")
             completion_tokens = data.get("eval_count")
             _record_usage_event(

@@ -4,6 +4,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 
+from .conversations import lock_all_chats
 from .database import ENGINE
 from .schema import (
     agent_behavior_rules,
@@ -66,6 +67,7 @@ def delete_user_private_data(user_id: str, email: str | None = None) -> dict[str
         "profile_photo_file_names": [],
     }
     with ENGINE.begin() as connection:
+        lock_all_chats(connection, user_id)
         profile = connection.execute(
             select(user_profiles).where(user_profiles.c.user_id == user_id)
         ).mappings().first()
@@ -189,6 +191,7 @@ def clear_omi_data(user_id: str) -> dict[str, int]:
     """Delete all of Omi's chats and everything it learned; the account and profile stay."""
     deleted: dict[str, int] = {}
     with ENGINE.begin() as connection:
+        lock_all_chats(connection, user_id)
         for table in _OMI_TABLES:
             result = connection.execute(table.delete().where(table.c.user_id == user_id))
             deleted[table.name] = int(result.rowcount or 0)

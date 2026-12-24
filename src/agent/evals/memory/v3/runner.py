@@ -12,6 +12,7 @@ from agent.cognition.background.memory_run.coordination import interpret_backgro
 from agent.cognition.background.memory_run.prompt import background_cognition_prompt
 from agent.evals.behavior.core.events import EventSink, emit_event
 from agent.evals.memory.judge import MemoryEvidenceJudge, memory_evidence_judgment_payload
+from agent.memory_engine.memories.echo import without_companion_echoes
 from agent.memory_engine.memories.operations import (
     MemoryAddProposal,
     MemoryReinforceProposal,
@@ -146,7 +147,7 @@ async def run_memory_v3_scenario(
         thread_candidates=[],
         memory_version=3,
     )
-    analysis = cognition.memory
+    analysis = await without_companion_echoes(cognition.memory, batch) if cognition.memory.valid else cognition.memory
     operations = tuple(_operation_payload(operation) for operation in analysis.operations)
     passed, findings = grade_memory_v3_result(
         scenario=scenario,

@@ -17,7 +17,7 @@ from uuid import uuid4
 from agent.memory_engine.memories import retrieve_agent_memories_for_reply
 from agent.memory_engine.memories.ranking import (
     embedding_similarity,
-    searchable_memory_text,
+    memory_words_text,
     text_relevance,
 )
 from agent.memory_engine.memories.embeddings import (
@@ -271,7 +271,7 @@ def _relevance_scores(
         rows.append(
             {
                 "key": memory["key"],
-                "lexical": round(text_relevance(query, searchable_memory_text(memory)), 3),
+                "lexical": round(text_relevance(query, memory_words_text(memory)), 3),
                 "semantic": None if semantic is None else round(semantic, 3),
             }
         )

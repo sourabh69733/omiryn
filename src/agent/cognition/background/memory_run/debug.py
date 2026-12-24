@@ -59,7 +59,8 @@ def save_cognition_debug_once(
                 "state_version": state_version,
                 "live_writes": live_writes,
             },
-        }
+        },
+        only_with_chat=True,
     )
 
 

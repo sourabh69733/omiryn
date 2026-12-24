@@ -8,8 +8,9 @@ off-topic memories ("new laptop" matched a new job, then brought the sister's bi
 
 from __future__ import annotations
 
-import re
 from typing import Any
+
+from agent.shared.words import says_name, words
 
 from .ranking import bounded_score
 
@@ -36,8 +37,8 @@ def memory_names(memory: dict[str, Any]) -> set[str]:
 
 def names_in_text(text: str, names: set[str]) -> set[str]:
     """Which of these names the text says, as whole words."""
-    lowered = text.casefold()
-    return {name for name in names if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", lowered)}
+    said = words(text)
+    return {name for name in names if says_name(name, said)}
 
 
 def linked_memories(

@@ -105,6 +105,16 @@ class AgentJobStorageTest(unittest.TestCase):
         revived = _schedule(NOW + timedelta(minutes=5))
         self.assertEqual((revived["status"], revived["attempts"]), (JOB_PENDING, 0))
 
+    def test_a_job_asked_for_again_during_its_last_attempt_still_runs(self) -> None:
+        _schedule(NOW)
+        job = claim_due_agent_jobs(now=NOW, lease_seconds=60)[0]
+        _schedule(NOW + timedelta(minutes=2))
+
+        self.assertEqual(fail_agent_job(job, error="down", retry_at=None, now=NOW), JOB_PENDING)
+        stored = get_agent_job("k1")
+        self.assertEqual((stored["status"], stored["attempts"]), (JOB_PENDING, 0))
+        self.assertEqual(stored["run_after"], NOW + timedelta(minutes=2))
+
     def test_cancel_and_conversation_delete_remove_jobs(self) -> None:
         save_conversation({"id": CONVERSATION, "status": "active", "messages": []}, USER)
         _schedule(NOW, key="a")

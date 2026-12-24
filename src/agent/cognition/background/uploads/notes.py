@@ -139,7 +139,11 @@ def merge_input(gathered: Gathered, *, partner: str | None, dates: dict[str, str
         "chat_dates": dates,
         "current_user_card": card,
         "existing_memories": [
-            {"id": memory["id"], "statement": memory.get("statement") or str(memory.get("value"))}
+            {
+                "id": memory["id"],
+                "statement": memory.get("statement") or str(memory.get("value")),
+                **({"keep_off_card": True} if memory.get("keep_off_card") else {}),
+            }
             for memory in memories
             if memory.get("targetable") is not False
         ][:60],

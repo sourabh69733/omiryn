@@ -80,6 +80,9 @@ class MemoryBatch:
     new_end_message_index: int
     meaningful_user_message_count: int
     previous_handoff: MemoryHandoff = field(default_factory=MemoryHandoff)
+    # Messages read before, read again only to write the summary and topics anew: facts were
+    # already learned from them, and one that is gone now was forgotten on purpose.
+    summary_only: bool = False
 
     @property
     def new_messages(self) -> tuple[MemoryMessage, ...]:
@@ -106,6 +109,8 @@ class MemoryProcessingState:
     last_batch_key: str | None = None
     handoff: MemoryHandoff = field(default_factory=MemoryHandoff)
     version: int = 0
+    # The last message facts were learned from, when the chat is being read again (-1: not so).
+    facts_through: int = -1
     created_at: str | None = None
     updated_at: str | None = None
 

@@ -17,9 +17,12 @@ from .models import MemoryKind, MemorySensitivity, MemoryStatus, MemoryUse
 from .ranking import (
     aware_datetime,
     bounded_score,
+    common_words,
     embedding_similarity,
+    memory_words_text,
     recency_score,
-    searchable_memory_text,
+    shares_a_name,
+    shares_a_word,
     text_relevance,
 )
 
@@ -28,10 +31,12 @@ DEFAULT_REPLY_MEMORY_LIMIT = int(os.getenv("AGENT_REPLY_MEMORY_LIMIT", "8"))
 # "What do you know about me?" wants the whole picture, not only what matches its words.
 BROAD_RECALL_MEMORY_LIMIT = int(os.getenv("AGENT_BROAD_RECALL_MEMORY_LIMIT", "12"))
 # Quality metadata may rank candidates, but only query relevance admits content memories.
-_LEXICAL_RELEVANCE_FLOOR = 0.05
 # Calibrated on bge-m3 (retrieval case eval, 2026-09-20): related memories scored 0.48-0.63,
 # unrelated ones up to 0.44. The margin is thin, so re-check when the model or fixtures change.
 _SEMANTIC_RELEVANCE_FLOOR = 0.45
+# A word in common is a hint, not an answer: "part" is in many sentences. When the meaning is known it
+# only has to come close; a name in common is enough on its own.
+_SEMANTIC_FLOOR_WITH_A_WORD = 0.4
 # One total budget; the per-kind cap only stops a single kind from filling every slot.
 _KIND_LIMITS = {
     MemoryKind.SEMANTIC.value: 5,
@@ -84,6 +89,7 @@ def retrieve_agent_memories_for_reply(
         else []
     )
     embeddings_by_memory_id = {str(item["memory_id"]): item for item in embeddings}
+    common = common_words(memory_words_text(memory) for memory in eligible)
     ranked = sorted(
         (
             (
@@ -113,10 +119,7 @@ def retrieve_agent_memories_for_reply(
     kind_counts: dict[str, int] = defaultdict(int)
     for memory, lexical_relevance, semantic_relevance in ranked:
         kind = str(memory.get("kind") or "")
-        if not broad and not _meets_relevance_threshold(
-            lexical_relevance,
-            semantic_relevance,
-        ):
+        if not broad and not _is_relevant(memory, user_text, common, semantic_relevance):
             continue
         if kind_counts[kind] >= _KIND_LIMITS.get(kind, 0):
             continue
@@ -135,7 +138,7 @@ def memory_links_enabled() -> bool:
 
 def _reply_eligible(memory: dict[str, Any], now: datetime) -> bool:
     return (
-        _is_current(memory.get("valid_from"), memory.get("valid_until"), now)
+        not is_over(memory, now)
         and memory.get("status") == MemoryStatus.ACTIVE.value
         and MemoryUse.REPLY_CONTEXT.value in set(memory.get("allowed_uses") or [])
         and memory.get("sensitivity") != MemorySensitivity.HIGHLY_SENSITIVE.value
@@ -145,16 +148,14 @@ def _reply_eligible(memory: dict[str, Any], now: datetime) -> bool:
     )
 
 
-def _is_current(valid_from: Any, valid_until: Any, now: datetime) -> bool:
-    starts_at = aware_datetime(valid_from) if valid_from is not None else None
-    expires_at = aware_datetime(valid_until) if valid_until is not None else None
-    if valid_from is not None and starts_at is None:
+def is_over(memory: dict[str, Any], now: datetime) -> bool:
+    """Past its end date, or the date cannot be read. One that has not started yet is a plan the
+    user told, not a secret: it comes with its start date (see memory_time_note)."""
+    if (valid_until := memory.get("valid_until")) is None:
         return False
-    if valid_until is not None and expires_at is None:
-        return False
-    return (starts_at is None or starts_at <= now) and (
-        expires_at is None or now < expires_at
-    )
+    ends = aware_datetime(valid_until)
+    return ends is None or ends <= now
+
 
 def _reply_score(
     memory: dict[str, Any],
@@ -194,30 +195,24 @@ def _calculate_reply_relevance(
     - Semantic relevance: embedding similarity.
     """
     return (
-        text_relevance(user_text, searchable_memory_text(memory)),
+        text_relevance(user_text, memory_words_text(memory)),
         embedding_similarity(query_embedding, memory_embedding),
     )
 
 
-def _meets_relevance_threshold(
-    lexical_relevance: float,
-    semantic_relevance: float | None,
+def _is_relevant(
+    memory: dict[str, Any], user_text: str, common: set[str], semantic_relevance: float | None
 ) -> bool:
-    """
-    It checks whether either score is high enough to include that memory in the prompt.
-
-    Flow:
-
-    calculate relevance -> reject unrelated memory -> rank accepted memories
-
-    Without the gate, an unrelated memory could still be selected merely because it ranked highest among poor candidates.
-
-    The names are slightly repetitive. Clearer names would be:
-    """
-    return lexical_relevance >= _LEXICAL_RELEVANCE_FLOOR or (
-        semantic_relevance is not None
-        and semantic_relevance >= _SEMANTIC_RELEVANCE_FLOOR
-    )
+    """Whether the memory belongs in this reply at all; ranking only orders the ones that do."""
+    if semantic_relevance is not None and semantic_relevance >= _SEMANTIC_RELEVANCE_FLOOR:
+        return True
+    text = memory_words_text(memory)
+    if shares_a_name(user_text, text):
+        return True
+    if semantic_relevance is None:
+        return shares_a_word(user_text, text, common)
+    # The meaning tells a topic many memories share ("the exam") from an empty word ("with").
+    return semantic_relevance >= _SEMANTIC_FLOOR_WITH_A_WORD and shares_a_word(user_text, text, set())
 
 
 MIGHT_FIT_LIMIT = 3

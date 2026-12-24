@@ -77,6 +77,8 @@ class MemoryAnalysisV3:
     valid: bool
     errors: tuple[str, ...] = ()
     dropped: tuple[str, ...] = ()
+    # Memories left out because Omi said them or nobody could tell: the card must not say them either.
+    not_users: tuple[MemoryAddProposal, ...] = ()
 
 
 __all__ = ["MemoryAddProposal", "MemoryAnalysisV3"]

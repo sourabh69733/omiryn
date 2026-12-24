@@ -53,6 +53,11 @@ class ReplyScriptTest(unittest.TestCase):
     def test_the_two_scripts_never_join_into_one_word(self) -> None:
         self.assertEqual(normalize_assistant_script("Rahulने officeमें 10बजे"), "Rahul ne office mein 10 baje")
 
+    def test_a_link_still_opens_the_same_page(self) -> None:
+        for link in ("https://hi.wikipedia.org/wiki/दीपावली", "www.example.in/समाचार?पृष्ठ=२"):
+            with self.subTest(link=link):
+                self.assertEqual(normalize_assistant_script(f"यह देखो {link}। अच्छा है"), f"yeh dekho {link}. achha hai")
+
     def test_text_without_hindi_script_is_untouched(self) -> None:
         text = "Coffee pe chalte hain ?  ok"
         self.assertEqual(normalize_assistant_script(text), text)

@@ -1,37 +1,75 @@
-"""Stores the per-user card the companion reads on every reply."""
+"""Stores the per-user card the companion reads on every reply.
+
+A card is written after a model call that took seconds, from memories read before it. So a writer
+first reads a snapshot, and its write counts only if the card is still that one: a memory the user
+deleted meanwhile cannot come back through an old card.
+"""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from agent.shared.clock import utc_now
 
 from .database import ENGINE
 from .schema import agent_user_cards
 from .utils import _protect_text, _require_user_id, _unprotect_text
 
 
+@dataclass(frozen=True)
+class CardSnapshot:
+    """The card as it was read. `stored` and `updated_at` tell one write from the next."""
+
+    card: str
+    stored: str | None
+    updated_at: datetime | None
+
+
+def read_user_card(user_id: str) -> CardSnapshot:
+    """For a writer. Makes an empty row when there is none, so that a card written after the
+    user's data was cleared meanwhile is told from a first card."""
+    owner_id = _require_user_id(user_id, "agent user card")
+    with ENGINE.begin() as connection:
+        row = _row(connection, owner_id)
+        if row is None:
+            _write(connection, owner_id, {"card": "", "updated_at": utc_now()})
+            row = _row(connection, owner_id)
+    return CardSnapshot(card=_text(owner_id, row), stored=row["card"], updated_at=row["updated_at"])
+
+
 def get_user_card(user_id: str) -> str | None:
     owner_id = _require_user_id(user_id, "agent user card")
     with ENGINE.begin() as connection:
-        value = connection.execute(
-            select(agent_user_cards.c.card).where(agent_user_cards.c.user_id == owner_id)
-        ).scalar_one_or_none()
-    return _unprotect_text(owner_id, value) if value else None
+        return _text(owner_id, _row(connection, owner_id)) or None
 
 
-def set_user_card(user_id: str, card: str, *, rebuilt: bool = False) -> str:
-    """Save the card; `rebuilt` marks a full rewrite from all memories."""
+def _text(owner_id: str, row) -> str:
+    return _unprotect_text(owner_id, row["card"]) if row is not None and row["card"] else ""
+
+
+def set_user_card(user_id: str, card: str, *, rebuilt: bool = False, over: CardSnapshot | None = None) -> bool:
+    """Save the card; `rebuilt` marks a full rewrite from all memories. With `over`, only when the
+    stored card is still that one. False when it was not saved."""
     owner_id = _require_user_id(user_id, "agent user card")
-    protected = _protect_text(owner_id, card)
-    values = {"card": protected, "updated_at": func.now(), **({"rebuilt_at": func.now()} if rebuilt else {})}
+    now = utc_now()
+    values = {"card": _protect_text(owner_id, card), "updated_at": now, **({"rebuilt_at": now} if rebuilt else {})}
     with ENGINE.begin() as connection:
-        updated = connection.execute(
-            agent_user_cards.update().where(agent_user_cards.c.user_id == owner_id).values(**values)
-        )
-        if not updated.rowcount:
-            connection.execute(agent_user_cards.insert().values(user_id=owner_id, **values))
-    return card
+        row = _row(connection, owner_id, lock=True)
+        if over is not None and (row is None or (row["card"], row["updated_at"]) != (over.stored, over.updated_at)):
+            return False
+        _write(connection, owner_id, values)
+    return True
+
+
+def clear_user_card(connection, owner_id: str) -> None:
+    """Something the card may repeat was forgotten: empty it now, in the same transaction, and
+    leave it due for a rebuild. The row is written even when there was no card, so a card made from
+    what was known before is not saved afterwards."""
+    _write(connection, owner_id, {"card": "", "updated_at": utc_now(), "rebuilt_at": None})
 
 
 def card_rebuilt_at(user_id: str) -> datetime | None:
@@ -45,4 +83,21 @@ def card_rebuilt_at(user_id: str) -> datetime | None:
     return value
 
 
-__all__ = ["card_rebuilt_at", "get_user_card", "set_user_card"]
+def _row(connection, owner_id: str, *, lock: bool = False):
+    query = select(agent_user_cards).where(agent_user_cards.c.user_id == owner_id)
+    return connection.execute(query.with_for_update() if lock else query).mappings().first()
+
+
+def _write(connection, owner_id: str, values: dict) -> None:
+    update = agent_user_cards.update().where(agent_user_cards.c.user_id == owner_id).values(**values)
+    if connection.execute(update).rowcount:
+        return
+    try:
+        with connection.begin_nested():
+            connection.execute(agent_user_cards.insert().values(user_id=owner_id, **values))
+    except IntegrityError:
+        # Another first card was written at the same moment.
+        connection.execute(update)
+
+
+__all__ = ["CardSnapshot", "card_rebuilt_at", "clear_user_card", "get_user_card", "read_user_card", "set_user_card"]

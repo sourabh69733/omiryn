@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from agent.shared.clock import utc_now
+from agent.shared.forgotten import gone_places
 
 from .conversation_threads import _delete_threads_only_from
 from .database import ENGINE
 from .schema import (
     chat_chunk_embeddings,
+    upload_digests,
     user_profiles,
     agent_memory_embeddings,
     agent_memory_reviews,
@@ -30,8 +32,11 @@ from .schema import (
     memory_processing_states,
     memory_operation_applications,
     conversation_states,
+    data_point_extraction_debug,
+    memory_batch_failures,
     thread_operation_applications,
 )
+from .user_cards import clear_user_card
 from .utils import (
     _isoformat_utc,
     _owned_update_values,
@@ -224,6 +229,52 @@ def update_conversation(
     return _conversation_from_row(stored, messages)
 
 
+def lock_messages(connection, owner_id: str, conversation_id: str) -> list[dict[str, Any]] | None:
+    """The chat's messages as stored now, with its row locked until this transaction ends, so
+    nothing can change them between the check and the write. None when the chat is not there."""
+    row = connection.execute(
+        select(agent_conversations.c.messages_json)
+        .where(agent_conversations.c.id == conversation_id, agent_conversations.c.user_id == owner_id)
+        .with_for_update()
+    ).first()
+    return None if row is None else list(_unprotect_messages(owner_id, row[0]) or [])
+
+
+def lock_all_chats(connection, owner_id: str) -> None:
+    """Before everything of a user goes: whatever still saves from a chat locks the chat first, so
+    this waits for it, and what comes later finds no chat."""
+    connection.execute(
+        select(agent_conversations.c.id)
+        .where(agent_conversations.c.user_id == owner_id)
+        .order_by(agent_conversations.c.id)
+        .with_for_update()
+    ).all()
+
+
+def write_messages(connection, owner_id: str, conversation_id: str, messages: list[dict[str, Any]]) -> None:
+    """Save messages read with lock_messages in the same transaction. updated_at stays, so the
+    chat does not move in History."""
+    connection.execute(
+        agent_conversations.update()
+        .where(agent_conversations.c.id == conversation_id, agent_conversations.c.user_id == owner_id)
+        .values(messages_json=_protect_messages(owner_id, messages))
+    )
+
+
+def places_still_there(connection, owner_id: str, places: Iterable[tuple[str, int]]) -> bool:
+    """Whether every one of these messages is still in its chat, not deleted and not forgotten.
+    The chats stay locked until the transaction ends."""
+    by_chat: dict[str, set[int]] = {}
+    for conversation_id, index in places:
+        by_chat.setdefault(conversation_id, set()).add(index)
+    # Always in the same order, so two writers never wait for each other's chat.
+    for conversation_id in sorted(by_chat):
+        messages = lock_messages(connection, owner_id, conversation_id)
+        if messages is None or max(by_chat[conversation_id]) >= len(messages) or by_chat[conversation_id] & gone_places(messages):
+            return False
+    return True
+
+
 def set_conversation_archived(conversation_id: str, user_id: str, archived: bool) -> tuple[bool, str | None]:
     """(found, archived_at). Leaves updated_at alone, so archiving never moves a chat in History."""
     owner_id = _require_user_id(user_id, "conversation")
@@ -335,6 +386,16 @@ def forget_memory_evidence(
         ).all()
     ]
     if orphan_ids:
+        # Another chat may have replaced or repeated one of these; its log holds the old text.
+        connection.execute(
+            memory_operation_applications.delete().where(
+                memory_operation_applications.c.user_id == owner_id,
+                or_(
+                    memory_operation_applications.c.target_memory_id.in_(orphan_ids),
+                    memory_operation_applications.c.result_memory_id.in_(orphan_ids),
+                ),
+            )
+        )
         for table in (agent_memory_embeddings, agent_memory_reviews):
             connection.execute(
                 table.delete().where(table.c.user_id == owner_id, table.c.memory_id.in_(orphan_ids))
@@ -347,16 +408,24 @@ def forget_memory_evidence(
 
 def delete_conversation(conversation_id: str, user_id: str | None = None) -> bool:
     owner_id = _require_user_id(user_id, "conversation")
-    statement = select(agent_conversations.c.id).where(
-        agent_conversations.c.id == conversation_id,
-        agent_conversations.c.user_id == owner_id,
-    )
-
     with ENGINE.begin() as connection:
-        existing = connection.execute(statement).first()
-        if not existing:
+        # The chat first, like every other way to forget: a run under way saves before this or not
+        # at all, and two deletes never wait for each other's row.
+        if lock_messages(connection, owner_id, conversation_id) is None:
             return False
-
+        temporary = connection.execute(
+            select(agent_conversations.c.temporary).where(
+                agent_conversations.c.id == conversation_id, agent_conversations.c.user_id == owner_id
+            )
+        ).scalar_one()
+        if not temporary:
+            # The card may repeat what was said here, also when no memory was saved from it.
+            clear_user_card(connection, owner_id)
+        connection.execute(
+            upload_digests.delete().where(
+                upload_digests.c.conversation_id == conversation_id, upload_digests.c.user_id == owner_id
+            )
+        )
         connection.execute(
             agent_usage_events.delete().where(
                 agent_usage_events.c.conversation_id == conversation_id,
@@ -432,29 +501,28 @@ def delete_conversation(conversation_id: str, user_id: str | None = None) -> boo
         )
         # Topics that lived only in this chat go with it, so Omi never brings them up again.
         _delete_threads_only_from(connection, owner_id, {conversation_id})
-        for table in (thread_operation_applications, conversation_states):
+        for table in (thread_operation_applications, conversation_states, memory_batch_failures):
             connection.execute(
                 table.delete().where(
                     table.c.conversation_id == conversation_id, table.c.user_id == owner_id
                 )
             )
+        # Records of background runs hold the text they proposed.
+        connection.execute(
+            data_point_extraction_debug.delete().where(
+                data_point_extraction_debug.c.source_id == conversation_id,
+                data_point_extraction_debug.c.user_id == owner_id,
+            )
+        )
         connection.execute(
             agent_conversations.delete().where(
                 agent_conversations.c.id == conversation_id,
                 agent_conversations.c.user_id == owner_id,
             )
         )
-    # Like memories, vibe lines lose the proof that came from this chat (and go if none is left).
-    from .vibe_cards import drop_vibe_proof_from_conversation
+    from .forgetting import drop_proof
 
-    drop_vibe_proof_from_conversation(owner_id, conversation_id)
-    from .match_notes import drop_match_note_proof_from_conversation
-
-    drop_match_note_proof_from_conversation(owner_id, conversation_id)
-    # A card section Omi wrote from this chat loses that proof, and what is left without any goes.
-    from .share import drop_card_proof_from_conversation
-
-    drop_card_proof_from_conversation(owner_id, conversation_id)
+    drop_proof(owner_id, {conversation_id: None})
     return True
 
 

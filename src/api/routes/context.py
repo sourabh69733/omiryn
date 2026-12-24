@@ -16,6 +16,7 @@ from agent.memory_engine.data_points import normalize_data_point
 from agent.memory_engine.data_points.extraction.whatsapp_rules import extract_whatsapp_data_points
 from ingestion.whatsapp import build_whatsapp_structured_memory, build_whatsapp_style_summary
 from security.auth import CurrentUser, require_user
+from agent.cognition.background.idle import rebuild_after_forgetting
 from agent.cognition.background.uploads.hidden_chat import learn_from_notes_upload, learn_from_whatsapp_upload
 from storage.context_sources import get_context_source_metadata
 from storage.upload_digests import delete_upload_digest, get_upload_digest
@@ -162,6 +163,7 @@ def delete_conversation_context_source(
         raise HTTPException(status_code=404, detail="Context source not found.")
     delete_import_conversations(user.id, source_id)
     delete_upload_digest(source_id, user.id)
+    rebuild_after_forgetting(user.id)
     record_audit_event("upload.delete", actor_id=user.id, actor_role="user", target_user_id=user.id, target_id=source_id)
     return {"source_id": source_id, "status": "deleted"}
 
@@ -175,6 +177,7 @@ def delete_me_context_source(
         raise HTTPException(status_code=404, detail="Context source not found.")
     delete_import_conversations(user.id, source_id)
     delete_upload_digest(source_id, user.id)
+    rebuild_after_forgetting(user.id)
     record_audit_event("upload.delete", actor_id=user.id, actor_role="user", target_user_id=user.id, target_id=source_id)
     return {"source_id": source_id, "status": "deleted"}
 

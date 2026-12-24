@@ -30,7 +30,7 @@ This checklist tracks the privacy and security layer required before a real publ
 
 ## User Privacy Controls
 
-- [x] Delete single or selected messages; what Omi learned only from them goes too (memories, vibe proof, notes, ratings), and chat summaries rebuild.
+- [x] Delete single or selected messages; what Omi learned only from them goes too (memories, vibe proof, notes, ratings), and chat summaries rebuild. Since 2026-12-22 (branch `claude/review-fixes`) deleting or rejecting a memory does the same for the messages that proved it, the user card is emptied and rebuilt, and a background run already under way cannot save it again. The chat text itself stays when only the memory is deleted.
 - [x] Clear Omi: delete every chat and everything Omi learned, keeping the account and profile (typed confirmation).
 - [x] Temporary Chat: not in History, never learned from, deleted when the user leaves it or after 24 hours idle.
 - [x] Reply ratings from the message menu, one per message, with undo.

@@ -152,19 +152,24 @@ def fail_agent_job(
     retry_at: datetime | None,
     now: datetime,
 ) -> str:
-    """Record a failure and either schedule a retry or give up."""
-    status = JOB_PENDING if retry_at is not None else JOB_FAILED
-    values: dict[str, Any] = {
-        "status": status,
-        "locked_until": None,
-        "last_error": error[:500],
-        "updated_at": _utc(now),
-    }
-    if retry_at is not None:
-        values["run_after"] = _utc(retry_at)
+    """Record a failure and either schedule a retry or give up. A job that was asked for again
+    while it ran is not given up: that request gets its own attempts, at its own time."""
+    values: dict[str, Any] = {"locked_until": None, "last_error": error[:500], "updated_at": _utc(now)}
+    this_job = agent_jobs.c.id == job["id"]
     with ENGINE.begin() as connection:
-        connection.execute(agent_jobs.update().where(agent_jobs.c.id == job["id"]).values(**values))
-    return status
+        if retry_at is not None:
+            values.update(status=JOB_PENDING, run_after=_utc(retry_at))
+            connection.execute(agent_jobs.update().where(this_job).values(**values))
+            return JOB_PENDING
+        gave_up = connection.execute(
+            agent_jobs.update()
+            .where(this_job, agent_jobs.c.run_after == _utc(job["run_after"]))
+            .values(**values, status=JOB_FAILED)
+        )
+        if gave_up.rowcount == 1:
+            return JOB_FAILED
+        connection.execute(agent_jobs.update().where(this_job).values(**values, status=JOB_PENDING, attempts=0))
+    return JOB_PENDING
 
 
 def cancel_agent_jobs(user_id: str, conversation_id: str, kind: str | None = None) -> int:

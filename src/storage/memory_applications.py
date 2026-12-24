@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from security.encryption import decrypt_json, maybe_encrypt_json
 
+from .chat_lock import lock_own_chat
 from .database import ENGINE
 from .profile_facts import (
     _find_existing_profile_fact_row,
@@ -16,7 +17,7 @@ from .profile_facts import (
     _profile_fact_payload,
     _upsert_profile_fact_in_transaction,
 )
-from .schema import agent_conversations, memory_operation_applications, profile_facts
+from .schema import memory_operation_applications, profile_facts
 from .utils import _isoformat_utc, _require_user_id
 
 _APPLIED_OPERATIONS = {"add", "reinforce"}
@@ -37,7 +38,7 @@ def apply_memory_operation_batch(payload: dict[str, Any]) -> dict[str, Any]:
     _validate_operation_order(operations)
 
     with ENGINE.begin() as connection:
-        _require_owned_conversation(connection, conversation_id, user_id)
+        lock_own_chat(connection, conversation_id, user_id)
         existing_rows = _batch_rows(connection, user_id, conversation_id, batch_key)
         if existing_rows:
             _validate_idempotent_retry(existing_rows, operations)
@@ -269,17 +270,6 @@ def _application_from_row(row) -> dict[str, Any]:
         "after": decrypt_json(user_id, row["after_json"]),
         "created_at": _isoformat_utc(row["created_at"]),
     }
-
-
-def _require_owned_conversation(connection, conversation_id: str, user_id: str) -> None:
-    found = connection.execute(
-        select(agent_conversations.c.id).where(
-            agent_conversations.c.id == conversation_id,
-            agent_conversations.c.user_id == user_id,
-        )
-    ).first()
-    if not found:
-        raise ValueError("conversation was not found for this user")
 
 
 __all__ = [

@@ -72,7 +72,7 @@ class MessageDeletionTest(unittest.TestCase):
         app.dependency_overrides.clear()
 
     def _post(self, action: str, indexes: list[int]):
-        with patch("api.routes.conversations.request_flush_now") as flush:
+        with patch("api.routes.conversations.rebuild_after_forgetting") as flush:
             response = self.client.post(f"/api/agent/conversations/{CHAT}/messages/{action}", json={"message_indexes": indexes})
         return response, flush
 
@@ -95,7 +95,7 @@ class MessageDeletionTest(unittest.TestCase):
         self.assertEqual(get_vibe_card(USER_ID)["areas"], {})
         self.assertEqual(list_active_self_notes(USER_ID), [])
         self.assertEqual(list_open_questions(USER_ID), [])
-        flush.assert_called_once()
+        flush.assert_called_once_with(USER_ID, [CHAT])
 
     def test_the_model_never_sees_a_deleted_message(self) -> None:
         self._post("delete", [2])

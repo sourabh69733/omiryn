@@ -83,3 +83,17 @@ def test_extraction_prompt_dates_scheduled_events() -> None:
 
 def test_memory_note_is_empty_without_dates() -> None:
     assert _memory_time_note({"evidence": []}, ZoneInfo("UTC")) == ""
+
+
+def test_an_event_today_has_happened_only_once_its_time_has_passed() -> None:
+    zone = ZoneInfo("Asia/Kolkata")
+    interview = {"occurred_at": "2026-09-23T18:00:00+05:30", "evidence": []}
+
+    def note(memory: dict, hour: int) -> str:
+        return _memory_time_note(memory, zone, now=datetime(2026, 9, 23, hour, 0, tzinfo=zone))
+
+    assert note(interview, 9) == " (happens Wed 23 Sep 2026 (today) at 18:00)"
+    assert note(interview, 20) == " (happened Wed 23 Sep 2026 (today) at 18:00)"
+    # Noon is what the model writes when no time was said, so it proves nothing either way.
+    unknown = {"occurred_at": "2026-09-23T12:00:00+05:30", "evidence": []}
+    assert note(unknown, 9) == note(unknown, 20) == " (is on Wed 23 Sep 2026 (today), no time known)"

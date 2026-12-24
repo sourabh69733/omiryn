@@ -6,7 +6,7 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 
 from agent.feedback import normalize_message_feedback
-from agent.cognition.background.idle import request_flush_now
+from agent.cognition.background.idle import rebuild_after_forgetting, request_flush_now
 from agent.context_engine.policy.replies import is_one_emoji
 from agent.feedback.rating_memory import sync_rating_memories
 from agent.providers import AgentProviderError, agent_runtime_status, extract_profile
@@ -191,8 +191,8 @@ async def delete_agent_messages(
     )
     # Ratings on deleted replies went with them.
     _sync_rating_memories(_user_id(user))
-    # Rebuild the chat summary, session log and topics from what is left.
-    request_flush_now(conversation_id, _user_id(user))
+    # Rebuild the chat summary, session log and topics from what is left, and the emptied card.
+    rebuild_after_forgetting(_user_id(user), [conversation_id])
     return result
 
 
@@ -224,6 +224,8 @@ async def delete_agent_conversation(
     temporary = is_temporary_conversation(conversation_id, _user_id(user))
     if not storage_delete_conversation(conversation_id, _user_id(user)):
         raise HTTPException(status_code=404, detail="Agent conversation not found.")
+    if not temporary:
+        rebuild_after_forgetting(_user_id(user))
     record_audit_event(
         "chat.delete", actor_id=user.id, actor_role="user", target_user_id=user.id,
         target_id=conversation_id, detail={"temporary": temporary},

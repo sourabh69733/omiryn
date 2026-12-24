@@ -10,7 +10,7 @@ import httpx
 from agent.providers.shared.errors import AgentProviderError
 from agent.providers.shared.usage_events import _elapsed_ms, _record_usage_event
 
-from .retry import post_with_retry
+from .retry import answer_body, post_with_retry
 from .registry import (
     provider_api_key,
     provider_base_url,
@@ -59,7 +59,7 @@ async def provider_embeddings(
                 headers=headers,
             )
             response.raise_for_status()
-        data = response.json()
+        data = answer_body(response, normalized_provider, "data")
         vectors = _embedding_vectors(data, expected_count=len(clean_inputs))
         usage = data.get("usage") or {}
         _record_usage_event(

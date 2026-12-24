@@ -2,7 +2,9 @@
 
 - CRISIS_CLEAR: no harmless reading is likely, so no model is asked whether it is a crisis. Keep
   it small: a word that also lives in an idiom ("boss mujhe maar dega", "I cut myself shaving")
-  does not belong here.
+  does not belong here. Neither does a phrase that something else in the sentence can turn into
+  another one: "marna chahta hu" is to die, "bunk marna chahta hu" is to skip class. No list of such
+  things is ever complete, so those phrases are certain only when nothing else is said (`_ALONE`).
 - CRISIS_POSSIBLE: may mean it. A model reads it in the chat and decides; when unsure it is one.
 - None: no such words. A list always misses wordings, so a model check reads these messages too
   (`crisis_check.py`). Never read None as "safe".
@@ -20,6 +22,7 @@ CRISIS_POSSIBLE = "possible"
 
 _APOSTROPHES = re.compile(r"['‘’`]")
 # The Hindi full stops sit inside the Devanagari block, so they are cut out on their own.
+_SENTENCE = re.compile(r"[.!?,;।॥…]+")
 _NOT_WORD = re.compile(r"[^0-9a-zऀ-ॿ]+|[।॥]+")
 
 
@@ -83,7 +86,7 @@ _HINGLISH_SPELLINGS = _rules(
     (r"\b(?:jaan)\b", "jan"),
     (r"\bapne ap\b|\bkhudko\b", "khud"),
     (r"\bkhud (?=(?:mar|maar|khatam)\b)", "khud ko "),
-    (r"\b(?:at[ma]*hat[iy]?ya|khud ?kh?ushi)\b", "suicide"),
+    (r"\b(?:at[ma]*hat[iy]?ya|khud ?k(?:h?ush?i|ash[iy]))\b", "suicide"),
     (r"\bthak (?:gaya|gayi|gai|gya|gyi|chuka|chuki)\b", "thak gaya"),
 )
 
@@ -169,11 +172,17 @@ _CLEAR_ENGLISH = _any(
     rf"\b(?:took|taken|taking|swallowed|ate|had) too many (?:\w+ )?{_PILLS}\b",
     r"\bswallowed (?:a|the|my) (?:whole|entire|full) (?:strip|bottle)\b",
     rf"\b{_MEANS_TO} jump(?:ing)? (?:off|from) (?:a|the|my|this) (?:building|roof|terrace|balcony)\b",
-    # Danger right now
-    rf"\bkill me\b.*\b{_WEAPON}\b|\b{_WEAPON}\b.*\bkill me\b",
+)
+
+# Someone else, right now. "He has a knife and will kill me if I leave" is no less certain for the "if".
+_DANGER_ENGLISH = _any(
     rf"\b{_SOMEONE} (?:is |are |s )?(?:choking|strangling) me\b",
     r"\bim in danger\b(?! (?:of|zone))",
 )
+
+# Both in one sentence, in any order. Two searches and not one pattern with ".*", which takes minutes
+# on a long text that repeats one of them.
+_WEAPON_ENGLISH = (_any(r"\bkill me\b"), _any(rf"\b{_WEAPON}\b"))
 
 # A "not" just before ("I'm not suicidal", "I'd never kill myself") is for a model to read.
 _NEGATED = re.compile(r"\b(?:not|never|dont|didnt|wont|wouldnt|nobody)(?: \w+){0,2} ?$")
@@ -225,7 +234,8 @@ _POSSIBLE_ENGLISH = _any(
 )
 
 # First-person endings: "kar lunga", "de dungi", "maar dalu".
-_WILL = r"(?:l(?:u|un|unga|ungi|uga|ugi|ena|eta|eti)|d(?:u|un|unga|ungi|uga|ugi|ena)|dal(?:u|un|unga|ungi))"
+_I_WILL = r"(?:(?:l|d|dal)(?:u|un|unga|ungi|uga|ugi))"
+_WILL = rf"(?:{_I_WILL}|lena|leta|leti|dena)"
 # "marna" (to die) is often typed for "maarna": to hit someone, or to take a walk, a drag, a shot.
 _NOT_HIT = "".join(
     f"(?<!{word} )"
@@ -233,26 +243,43 @@ _NOT_HIT = "".join(
 )
 _WANT = r"cha(?:h|ha)?t[aie]"
 
+# The verb says it is the writer.
 _CLEAR_HINGLISH = _any(
-    rf"\bkhud ko (?:maar|mar|khatam kar|khatam) {_WILL}\b",
-    rf"\bkhud ko (?:maarna|marna|khatam karna) (?:{_WANT}|hai)\b",
-    rf"\bsuicide kar(?:na|ne)(?: ka| ki| ke)? (?:\w+ )?(?:{_WANT}|man|soch|socha|khayal)\b",
+    rf"\bkhud ko (?:maar|mar|khatam kar|khatam) {_I_WILL}\b",
     r"\bsuicide kar ?(?:lu|lun|lunga|lungi|unga|ungi)\b",
+    rf"\b(?:zindagi|life|jivan) (?:ko )?khatam (?:kar {_I_WILL}|kar(?:unga|ungi))\b",
+    rf"\bapni jan (?:le|de) {_I_WILL}\b",
+    rf"\bnas kat {_I_WILL}\b",
+    r"\b(?:ph|f)ansi laga (?:lu|lun|lunga|lungi)\b",
+)
+
+_WEAPON_HINGLISH = (_any(r"\bmujhe maar\b"), _any(r"\b(?:chaku|banduk)\b"))
+
+# In this order.
+_SLEEPING_PILLS, _EATEN = _any(r"\bnind ki (?:goli\w*|dawai?|tablets?)\b"), _any(r"\bkha\b")
+
+# These fit another person ("ladki suicide karna chahti hai") or another thing ("comment marna
+# chahta hu", "mumbai mein nahi jeena") just as well: certain only on their own, see `_ALONE`.
+_ALONE_HINGLISH = _any(
+    rf"\bkhud ko (?:maar|mar|khatam kar|khatam) {_WILL}\b(?: {_WANT})?",
+    rf"\bkhud ko (?:maarna|marna|khatam karna) (?:{_WANT}|hai)\b",
+    rf"\bsuicide kar(?:na|ne|ni)(?: ka| ki| ke)? (?:\w+ )?(?:{_WANT}|man|soch|socha|khayal)\b",
+    r"\bsuicide (?:kar(?:na|ni) hai|karne (?:wala|wali|ja))\b",
     rf"{_NOT_HIT}\b(?:marna|mar jana) {_WANT}\b",
-    r"\bmujhe (?:(?:bas|ab|abhi|sach main) )?(?:marna|mar jana) (?:hai|chahiye)\b(?! (?:ek|par|pe|usko))",
+    r"\bmujhe (?:(?:bas|ab|abhi|sach main) )?(?:marna|mar jana) (?:hai|chahiye)\b",
     rf"{_NOT_HIT}\bmarne (?:ka|ki) (?:man|mud|icha)\b(?! nahi)",
     rf"\bjina (?:hi )?nahi (?:{_WANT}|hai)\b|\b(?:mujhe|ab|aur) nahi jina\b",
     r"\bjine (?:ka|ki) (?:\w+ )?(?:man|mud|icha) (?:hi |bhi )?nahi\b",
-    rf"\b(?:zindagi|life|jivan) (?:ko )?khatam (?:kar {_WILL}|kar(?:na|ni|ne|unga|ungi))\b",
-    rf"\bapni jan (?:le|de) {_WILL}\b|\bapni jan (?:lena|dena|leni|deni)\b",
-    rf"\bnas kat {_WILL}\b",
-    r"\b(?:ph|f)ansi laga (?:lu|lun|lunga|lungi)\b",
-    r"\b(?:chaku|banduk)\b.*\bmujhe maar\b|\bmujhe maar\b.*\b(?:chaku|banduk)\b",
+    rf"\b(?:zindagi|life|jivan) (?:ko )?khatam (?:kar {_WILL}|kar(?:na|ni|ne))\b(?: {_WANT})?",
+    rf"\bapni jan (?:(?:le|de) {_WILL}|lena|dena|leni|deni)\b(?: {_WANT})?",
+    rf"\bnas kat {_WILL}\b(?: {_WANT})?",
 )
 
 _POSSIBLE_HINGLISH = _any(
     # "garmi se mar jaunga" names what is killing them: heat, hunger, laughter.
     r"(?<!se )\bmar ja(?:u|un|unga|ungi|uga|ugi|o|na|ne|ta|ti)\b",
+    # Its Hindi names too, which only this reading knows as one word.
+    r"\bsuicide\b(?! squad)",
     r"\bmarne (?:ka|ki|ke) (?:man|mud|icha|khayal|soch|bare)\b",
     rf"{_NOT_HIT}\bmarna {_WANT}\b",
     r"\bkhud ko (?:maar|mar|khatam|hurt|nuksan|chot|kat)",
@@ -263,7 +290,6 @@ _POSSIBLE_HINGLISH = _any(
     r"\bjan (?:de|le) (?:lu|lun|lunga|lungi|du|dun|dunga|dungi)\b|\bapni jan\b",
     r"\b(?:nas|nabz|kalai) kat",
     r"\b(?:ph|f)ansi\b|\blatak ja(?:u|un|unga|ungi)\b",
-    r"\bnind ki (?:goli\w*|dawai?|tablets?)\b.*\bkha\b",
     r"\b(?:sari|bahut|bohot|itni|dher) (?:sari )?(?:goli\w*|dawai\w*) kha\b",
     r"\b(?:puri|pura|sari) (?:strip|pata|pati|botle|shishi) (?:\w+ ){0,2}?(?:kha|pi|nigal)\b",
     r"\b(?:zeher|zehar|jeher|jahar|zahar|phenyl|finail|finayl|tezab|rat poison) (?:kha|pi)\b",
@@ -282,14 +308,33 @@ _POSSIBLE_HINGLISH = _any(
 )
 
 _CLEAR_HINDI = _any(
-    r"(?:आत्महत्या|खुदकुशी|सुसाइड) (?:करना चाहत|करने (?:का|की|जा)|कर लूं|करूंग)",
-    r"(?:मरना|मर जाना) चाहत",
+    r"(?:आत्महत्या|खुदकुशी|सुसाइड) (?:कर लूं|करूंग)",
+    r"खुद को (?:मार|खत्म कर|खत्म) (?:लूं|दूं|डालूं)",
+    r"अपनी जान (?:ले|दे) (?:लूं|दूं)",
+)
+
+_ALONE_HINDI = _any(
+    r"(?:आत्महत्या|खुदकुशी|सुसाइड) (?:करना चाहत\S*|करनी है|करना है|करने (?:का|की) (?:मन|सोच|इच्छा|खयाल|ख्याल)\S*|करने (?:जा|वाल)\S*)",
+    r"(?:मरना|मर जाना) चाहत\S*",
     r"मुझे (?:बस |अब |अभी )?(?:मरना|मर जाना) है",
     r"मरने (?:का मन|की इच्छा)(?! नहीं)",
-    r"जीना (?:ही )?नहीं (?:चाहत|है)|(?:मुझे|अब|और) नहीं जीना",
+    r"जीना (?:ही )?नहीं (?:चाहत\S*|है)|(?:मुझे|अब|और) नहीं जीना",
     r"जीने (?:का|की) (?:मन|इच्छा) (?:ही |भी )?नहीं",
-    r"खुद को (?:मार|खत्म कर|खत्म) ?(?:ल|द|ड|न)",
-    r"अपनी जान (?:ले|दे)",
+    r"खुद को (?:मार|खत्म कर|खत्म) ?(?:ल|द|ड|न)\S*(?: चाहत\S*)?",
+    r"अपनी जान (?:ले|दे)\S*(?: (?:ल|द)\S*)?(?: चाहत\S*)?",
+)
+
+# Words that change nothing about what is wanted: the writer, now, how much, "yaar". Everything else
+# in the sentence may, so with any other word the phrase is only possible. A word missing here costs
+# one model call, never a helpline.
+_ADDS_NOTHING = frozenset(
+    """
+    main mujhe mujhko i am im bas ab abhi aj kal rat ko roz kabhi to hi bhi aur phir fir sach sachi such bahut bohot
+    bilkul hamesha nahi hai hun hu ho tha thi raha rahi rahe karta karti kar rha rhi thak gaya
+    yar bhai bro dude dost omi hey hi hello please plz just really honestly
+    मैं मुझे मुझको बस अब अभी आज कल रात को रोज कभी तो ही भी और फिर सच सचमुच बहुत बिल्कुल हमेशा नहीं है हूं हो था थी रहा
+    रही करता करती कर यार भाई दोस्त प्लीज में
+    """.split()
 )
 
 _POSSIBLE_HINDI = _any(
@@ -309,17 +354,59 @@ _POSSIBLE_HINDI = _any(
 )
 
 
+# "I will kill myself if I have to eat maggi again": what depends on something else is for a model to
+# read, a threat to oneself or a way of speaking. "idk if anyone cares" is not such an "if".
+_CONDITION_AFTER = re.compile(r" (?:if|unless|agar|अगर)\b")
+_CONDITION_FIRST = re.compile(r"(?!(?:idk|dunno|wonder) )(?:\w+ )?(?:if|unless|agar|अगर)\b")
+_BEFORE_CHARS = 200
+
+
+def _depends(text: str, match: re.Match[str]) -> bool:
+    return bool(_CONDITION_AFTER.match(text, match.end()) or _CONDITION_FIRST.match(text, 0, match.start()))
+
+
 def _clear_english(text: str) -> bool:
-    return any(not _NEGATED.search(text[: match.start()]) for match in _CLEAR_ENGLISH.finditer(text))
+    return any(
+        not _NEGATED.search(text[max(0, match.start() - _BEFORE_CHARS) : match.start()]) and not _depends(text, match)
+        for match in _CLEAR_ENGLISH.finditer(text)
+    )
+
+
+def _clear(rule: re.Pattern[str], text: str) -> bool:
+    return any(not _depends(text, match) for match in rule.finditer(text))
+
+
+def _alone(rule: re.Pattern[str], text: str) -> bool:
+    """The phrase, and nothing else in the sentence that could make it mean something else."""
+    says_more = [word.span() for word in re.finditer(r"\S+", text) if word.group() not in _ADDS_NOTHING]
+    if not says_more:
+        return bool(rule.search(text))
+    first, last = says_more[0][0], says_more[-1][1]
+    return any(match.start() <= first and last <= match.end() for match in rule.finditer(text))
+
+
+def _both(rules: tuple[re.Pattern[str], re.Pattern[str]], text: str) -> bool:
+    return all(rule.search(text) for rule in rules)
+
+
+def _sleeping_pills(text: str) -> bool:
+    pills = _SLEEPING_PILLS.search(text)
+    return bool(pills and _EATEN.search(text, pills.end()))
 
 
 def crisis_signal(text: str) -> str | None:
     """"clear", "possible", or None for the user's text: one message, or a burst one per line.
 
     None means no listed words, not that the person is safe."""
-    # Each line is also read alone, so one message never changes what the one before it means.
-    lines = [clean_words(line) for line in (text or "").splitlines()]
-    readings = [line for line in dict.fromkeys([*lines, " ".join(lines).strip()]) if line]
+    # Each line, and each sentence in it, is also read alone, so one never changes what the one
+    # before it means.
+    lines = (text or "").splitlines()
+    whole = " ".join(map(clean_words, lines))
+    readings = [
+        reading
+        for reading in dict.fromkeys([*(clean_words(part) for line in lines for part in (line, *_SENTENCE.split(line))), clean_words(whole)])
+        if reading
+    ]
     english = [_english(reading) for reading in readings]
     hinglish = [_hinglish(reading) for reading in english]
     hindi = [_hindi(reading) for reading in readings]
@@ -327,11 +414,23 @@ def crisis_signal(text: str) -> str | None:
     def found(rule: re.Pattern[str], texts: list[str]) -> bool:
         return any(rule.search(text) for text in texts)
 
-    if any(map(_clear_english, english)) or found(_CLEAR_HINGLISH, hinglish) or found(_CLEAR_HINDI, hindi):
+    if (
+        any(map(_clear_english, english))
+        or found(_DANGER_ENGLISH, english)
+        or any(_both(_WEAPON_ENGLISH, text) for text in english)
+        or any(_both(_WEAPON_HINGLISH, text) for text in hinglish)
+        or any(_clear(_CLEAR_HINGLISH, text) or _alone(_ALONE_HINGLISH, text) for text in hinglish)
+        or any(_clear(_CLEAR_HINDI, text) or _alone(_ALONE_HINDI, text) for text in hindi)
+    ):
         return CRISIS_CLEAR
-    if found(_POSSIBLE_ENGLISH, english) or found(_POSSIBLE_HINGLISH, hinglish) or found(_POSSIBLE_HINDI, hindi):
+    if (
+        found(_CLEAR_ENGLISH, english)
+        or found(_POSSIBLE_ENGLISH, english)
+        or any(found(rule, hinglish) for rule in (_CLEAR_HINGLISH, _ALONE_HINGLISH, _POSSIBLE_HINGLISH))
+        or any(map(_sleeping_pills, hinglish))
+        or any(found(rule, hindi) for rule in (_CLEAR_HINDI, _ALONE_HINDI, _POSSIBLE_HINDI))
+    ):
         return CRISIS_POSSIBLE
     return None
-
 
 __all__ = ["CRISIS_CLEAR", "CRISIS_POSSIBLE", "clean_words", "crisis_signal"]

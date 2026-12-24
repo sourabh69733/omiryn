@@ -11,6 +11,7 @@ from sqlalchemy import select
 from agent.shared.memory_models import MemoryStatus
 
 from .database import ENGINE
+from .forgetting import drop_proof, forget_memory_source
 from .memories import get_agent_memory
 from .schema import agent_memories, agent_memory_reviews
 from .utils import _isoformat_utc, _require_user_id
@@ -24,7 +25,9 @@ def review_agent_memory(
     reasons: list[str] | None = None,
     comment: str | None = None,
 ) -> dict[str, Any] | None:
-    """Record owner feedback and update the reviewed memory in one transaction."""
+    """Record owner feedback and update the reviewed memory in one transaction. "Not true" also
+    forgets what was made from the messages behind it; the memory itself stays in the list of
+    rejected ones."""
     owner_id = _require_user_id(user_id, "agent memory review")
     normalized_rating = str(rating).strip().lower()
     if normalized_rating not in {"agree", "disagree"}:
@@ -36,6 +39,7 @@ def review_agent_memory(
             normalized_reasons.append(normalized_reason)
     normalized_comment = str(comment or "").strip()[:1000] or None
 
+    forgotten: dict[str, set[int]] = {}
     with ENGINE.begin() as connection:
         memory = (
             connection.execute(
@@ -61,6 +65,9 @@ def review_agent_memory(
                 "updated_at": now,
             }
         elif normalized_rating == "disagree":
+            if memory["status"] != MemoryStatus.RETRACTED.value:
+                # Said again of one already rejected, there is nothing left to forget.
+                forgotten = forget_memory_source(connection, owner_id, memory_id)
             update_values = {
                 "status": MemoryStatus.RETRACTED.value,
                 "updated_at": now,
@@ -106,6 +113,7 @@ def review_agent_memory(
             ).all()
         )
 
+    drop_proof(owner_id, forgotten)
     updated_memory = get_agent_memory(memory_id, owner_id)
     if updated_memory is None:
         return None

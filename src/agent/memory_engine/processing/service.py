@@ -83,6 +83,7 @@ def _state_from_row(row: dict[str, Any]) -> MemoryProcessingState:
         last_batch_key=row.get("last_batch_key"),
         handoff=handoff,
         version=int(row.get("version") or 0),
+        facts_through=int(row.get("facts_through", -1)),
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),
     )

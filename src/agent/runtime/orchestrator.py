@@ -9,10 +9,12 @@ from typing import Any
 
 from agent.config import agent_pipeline_config
 from agent.context_engine.policy import direct_turn_reply
+from agent.context_engine.policy.turn_policy import DirectTurnReply
 from agent.context_engine.policy.asked_questions import asked_questions
 from agent.context_engine.policy.freshness import recent_assistant_replies
 from agent.context_engine.policy.replies import keep_open_marker
 from agent.context_engine.policy.requests import how_to_talk_requests
+from agent.context_engine.contracts.models import ModelContextPackage
 from agent.context_engine.engine import build_model_context_package
 from agent.memory_engine.engine import capture_profile_facts_from_user_message
 from agent.memory_engine.memories.embeddings import embed_memory_query, memory_query_text
@@ -43,6 +45,9 @@ from storage import (
 # A long burst is recalled for by its end, like a long message.
 _BURST_RECALL_MESSAGES = 6
 _BURST_RECALL_CHARS = 1500
+# Once nobody could read a message for a crisis (8 s), the longest its helplines wait for the reply.
+# As long as a safe reply may take; together 20 s, not the 50 a dead provider needs to give up.
+UNCHECKED_REPLY_SECONDS = 12.0
 
 
 @dataclass(frozen=True)
@@ -121,7 +126,8 @@ async def run_agent_turn(
     # helplines before memory, persona, how-to-talk rules or any other step can shape the reply.
     # Words that leave no doubt are answered at once. A model reads every other message while the
     # normal reply is written, since a list never holds every wording; its yes drops that reply.
-    earlier, unanswered = _unanswered(messages, user_text, unanswered_count)
+    earlier, waiting = _unanswered(messages, user_message, unanswered_count)
+    unanswered = "\n".join(str(message.get("content") or "") for message in waiting)
     crisis_words = crisis_signal(unanswered)
     crisis_check = (
         None
@@ -131,6 +137,7 @@ async def run_agent_turn(
                 unanswered,
                 earlier,
                 conversation_id=conversation_id,
+                quoted=[message["reply_to"] for message in waiting if message.get("reply_to")],
                 # For "possible" words the reply model is already asked, with the safe reply.
                 stand_in=crisis_words is None,
                 reply_model=model,
@@ -139,10 +146,12 @@ async def run_agent_turn(
     )
 
     def needs_note(in_crisis: bool | None) -> bool:
-        """Traces a check with no answer; True when nobody read the message and no note is near."""
+        """Traces a check with no answer; True when no note is near. The reply model's own no to
+        "possible" words is not enough alone: words that may well be a crisis then end with no
+        helpline on one model's word."""
         if in_crisis is not None:
             return False
-        note = crisis_words is None and not helplines_in_reach
+        note = not helplines_in_reach
         trace.step(1, "crisis_check", "failed", {"level": crisis_words, "helpline_note": note})
         return note
 
@@ -189,28 +198,58 @@ async def run_agent_turn(
                 crisis_check.cancel()
             return safe_turn
 
-    direct_reply = direct_turn_reply(user_text, without_helpline_notes(updated_messages))
-    if direct_reply:
-        user_message["quality"] = direct_reply.quality
-    capture_profile_facts_from_user_message(conversation_id, user_id, user_text, len(updated_messages) - 1, quality_valid)
-    trace.step(1, "memory_write", "ok" if user_id and quality_valid else "skipped", {
-        "user_scoped": bool(user_id),
-        "quality_valid": quality_valid,
-        "source_kind": "agent_chat",
-    })
+    # The normal reply is written while the check reads. Nothing in it, slow or broken, may hold back
+    # or lose the check's yes, so all of it is one task on the side.
+    writing = asyncio.create_task(
+        _normal_reply(
+            trace,
+            messages=messages,
+            updated_messages=without_helpline_notes(updated_messages),
+            user_message=user_message,
+            unanswered_count=unanswered_count,
+            quality_valid=quality_valid,
+            user_id=user_id,
+            user_profile=user_profile,
+            conversation_id=conversation_id,
+            model=model,
+            agent_mode=agent_mode,
+            agent_tone=agent_tone,
+            agent_name=agent_name,
+            style_source_id=style_source_id,
+        )
+    )
+    add_note = False
+    try:
+        if crisis_check:
+            in_crisis = await crisis_check
+            if in_crisis:
+                await _drop(writing)
+                return await crisis_turn(CRISIS_BY_MODEL)
+            add_note = needs_note(in_crisis)
+        # With nobody to read the message, the helplines come with the reply or, when the models are
+        # that slow, without it: the message then keeps its Retry.
+        normal = await (asyncio.wait_for(writing, UNCHECKED_REPLY_SECONDS) if add_note else writing)
+    except asyncio.CancelledError:
+        writing.cancel()
+        if crisis_check:
+            crisis_check.cancel()
+        raise
+    except Exception as error:
+        trace.step(4, "model_call", "failed", {"error_type": type(error).__name__})
+        finish_agent_trace(trace.id, status="failed", summary={"error_type": type(error).__name__})
+        if add_note:
+            raise UncheckedReplyError(helpline_note(user_text)) from error
+        raise
 
-    # 2. A reply that needs no model (a policy answer).
-    if direct_reply:
-        in_crisis = await crisis_check if crisis_check else False
-        if in_crisis:
-            return await crisis_turn(CRISIS_BY_MODEL)
-        updated_messages.append({"role": "assistant", "content": direct_reply.reply})
-        if needs_note(in_crisis):
-            updated_messages.append(helpline_note_message(helpline_note(user_text, direct_reply.reply)))
+    # 2. A reply that needed no model (a policy answer).
+    if isinstance(normal, DirectTurnReply):
+        updated_messages.append({"role": "assistant", "content": normal.reply})
+        if add_note:
+            updated_messages.append(helpline_note_message(helpline_note(user_text, normal.reply)))
         trace.step(2, "turn_policy", "direct_reply", {
-            "reason": direct_reply.reason,
-            "confidence": direct_reply.confidence,
-            "reply_chars": len(direct_reply.reply),
+            "reason": normal.reason,
+            "confidence": normal.confidence,
+            "reply_chars": len(normal.reply),
             "skipped_model_call": True,
             "skipped_context_pack": True,
         })
@@ -220,104 +259,17 @@ async def run_agent_turn(
             summary={
                 "ending_message_count": len(updated_messages),
                 "quality_valid": quality_valid,
-                "reply_chars": len(direct_reply.reply),
+                "reply_chars": len(normal.reply),
                 "reply_part_count": 1,
                 "direct_reply": True,
-                "turn_policy_reason": direct_reply.reason,
+                "turn_policy_reason": normal.reason,
             },
         )
         return AgentTurnResult(messages=updated_messages, quality_valid=quality_valid, trace_id=trace.id)
 
-    # 3. Context: what the model reads besides the chat.
-    # What to recall for: in a burst the last message alone ("it was awesome") says too little.
-    read_together = _read_together(messages, user_text, unanswered_count)
-    context_arguments = {
-        "conversation_id": conversation_id,
-        "user_text": read_together,
-        "user_id": user_id,
-        "user_profile": user_profile,
-        "model": model,
-        "agent_tone": agent_tone,
-        "agent_name": agent_name,
-        "style_source_id": style_source_id,
-        "user_message_index": len(updated_messages) - 1,
-        "assistant_message_index": len(updated_messages),
-    }
-    if agent_pipeline_config().memory_contract_version == 3:
-        context_arguments["memory_query_embedding"] = await embed_memory_query(
-            memory_query_text(read_together, messages), conversation_id=conversation_id
-        )
-    context_package = build_model_context_package(**context_arguments)
-    trace.step(2, "retrieval", "ok", {
-        "source_count": len(context_package.context_sources),
-        "source_types": _source_type_counts(context_package.context_sources),
-        "has_user_profile": bool(context_package.user_profile),
-        "query_intent": list(context_package.query_intent.labels) if context_package.query_intent else [],
-    })
+    context_package, written = normal
     context_snapshot = context_package.snapshot or {}
     context_summary = context_snapshot.get("summary") or {}
-    # Older messages the background summary already covers stay out of the chat history.
-    reply_messages = reply_window(
-        without_helpline_notes(updated_messages),
-        summarized_through(context_package.context_sources),
-        (context_package.user_profile or {}).get("timezone"),
-    )
-    reply_messages = reply_messages + turn_notes(
-        context_package.question_limit,
-        context_package.query_intent.labels if context_package.query_intent else (),
-        unanswered_count,
-    )
-    trace.step(3, "context_pack", "ok", {
-        "included_source_count": context_summary.get("included_source_count"),
-        "rough_context_tokens": context_summary.get("rough_context_tokens"),
-    })
-
-    # 4. The reply steps: draft, checks, finish.
-    job = ReplyJob(
-        reply_messages=reply_messages,
-        generation_arguments={
-            "conversation_id": conversation_id,
-            "model": model,
-            "agent_mode": agent_mode,
-            "agent_tone": agent_tone,
-            "agent_name": agent_name,
-            "context_sources": context_package.context_sources,
-            "user_profile": context_package.user_profile,
-            "system_prompt": context_package.system_prompt,
-        },
-        # Looked up at call time, so the client can be swapped in one place.
-        generate=lambda *args, **kwargs: generate_agent_reply(*args, **kwargs),
-        question_limit=context_package.question_limit,
-        voice=context_package.agent_voice,
-        user_id=user_id,
-        conversation_id=conversation_id,
-        user_text=user_text,
-        history=messages,
-        previous_replies=recent_assistant_replies(messages),
-        requests=how_to_talk_requests(context_package.context_sources),
-        # With the current message included, the latest question shows what the user just said to it.
-        asked=asked_questions(without_helpline_notes(updated_messages)),
-    )
-    place = str((context_package.user_profile or {}).get("location") or "") or None
-    writing = asyncio.create_task(_write_reply(job, place))
-    add_note = False
-    try:
-        if crisis_check:
-            in_crisis = await crisis_check
-            if in_crisis:
-                await _drop(writing)
-                return await crisis_turn(CRISIS_BY_MODEL)
-            add_note = needs_note(in_crisis)
-        written = await writing
-    except asyncio.CancelledError:
-        writing.cancel()
-        raise
-    except Exception as error:
-        trace.step(4, "model_call", "failed", {"error_type": type(error).__name__})
-        finish_agent_trace(trace.id, status="failed", summary={"error_type": type(error).__name__})
-        if add_note:
-            raise UncheckedReplyError(helpline_note(user_text)) from error
-        raise
     finished, draft = written.finished, written.draft
     trace.step(4, "model_call", "ok", {
         "reply_chars": len(finished.text),
@@ -379,6 +331,112 @@ class _Written:
     lookup: dict[str, Any] | None
 
 
+async def _normal_reply(
+    trace: _TurnTrace,
+    *,
+    messages: list[dict[str, Any]],
+    updated_messages: list[dict[str, Any]],
+    user_message: dict[str, Any],
+    unanswered_count: int,
+    quality_valid: bool,
+    user_id: str | None,
+    user_profile: dict[str, Any] | None,
+    conversation_id: str,
+    model: str | None,
+    agent_mode: str,
+    agent_tone: str,
+    agent_name: str | None,
+    style_source_id: str | None,
+) -> DirectTurnReply | tuple[ModelContextPackage, _Written]:
+    """The reply to a message that is no crisis: a policy answer, or the context and what the model
+    wrote from it. `updated_messages` is the chat with the user's message, as models read it. Saves
+    nothing in the chat, so it can be dropped at any point."""
+    user_text = str(user_message["content"])
+    direct_reply = direct_turn_reply(user_text, updated_messages)
+    if direct_reply:
+        user_message["quality"] = direct_reply.quality
+    capture_profile_facts_from_user_message(conversation_id, user_id, user_text, len(updated_messages) - 1, quality_valid)
+    trace.step(1, "memory_write", "ok" if user_id and quality_valid else "skipped", {
+        "user_scoped": bool(user_id),
+        "quality_valid": quality_valid,
+        "source_kind": "agent_chat",
+    })
+    if direct_reply:
+        return direct_reply
+
+    # 3. Context: what the model reads besides the chat.
+    # What to recall for: in a burst the last message alone ("it was awesome") says too little.
+    read_together = _read_together(messages, user_text, unanswered_count)
+    context_arguments = {
+        "conversation_id": conversation_id,
+        "user_text": read_together,
+        "user_id": user_id,
+        "user_profile": user_profile,
+        "model": model,
+        "agent_tone": agent_tone,
+        "agent_name": agent_name,
+        "style_source_id": style_source_id,
+        "user_message_index": len(updated_messages) - 1,
+        "assistant_message_index": len(updated_messages),
+    }
+    if agent_pipeline_config().memory_contract_version == 3:
+        context_arguments["memory_query_embedding"] = await embed_memory_query(
+            memory_query_text(read_together, messages), conversation_id=conversation_id
+        )
+    context_package = build_model_context_package(**context_arguments)
+    trace.step(2, "retrieval", "ok", {
+        "source_count": len(context_package.context_sources),
+        "source_types": _source_type_counts(context_package.context_sources),
+        "has_user_profile": bool(context_package.user_profile),
+        "query_intent": list(context_package.query_intent.labels) if context_package.query_intent else [],
+    })
+    context_summary = (context_package.snapshot or {}).get("summary") or {}
+    # Older messages the background summary already covers stay out of the chat history.
+    reply_messages = reply_window(
+        updated_messages,
+        summarized_through(context_package.context_sources),
+        (context_package.user_profile or {}).get("timezone"),
+    )
+    reply_messages = reply_messages + turn_notes(
+        context_package.question_limit,
+        context_package.query_intent.labels if context_package.query_intent else (),
+        unanswered_count,
+    )
+    trace.step(3, "context_pack", "ok", {
+        "included_source_count": context_summary.get("included_source_count"),
+        "rough_context_tokens": context_summary.get("rough_context_tokens"),
+    })
+
+    # 4. The reply steps: draft, checks, finish.
+    job = ReplyJob(
+        reply_messages=reply_messages,
+        generation_arguments={
+            "conversation_id": conversation_id,
+            "model": model,
+            "agent_mode": agent_mode,
+            "agent_tone": agent_tone,
+            "agent_name": agent_name,
+            "context_sources": context_package.context_sources,
+            "user_profile": context_package.user_profile,
+            "system_prompt": context_package.system_prompt,
+        },
+        # Looked up at call time, so the client can be swapped in one place.
+        generate=lambda *args, **kwargs: generate_agent_reply(*args, **kwargs),
+        question_limit=context_package.question_limit,
+        voice=context_package.agent_voice,
+        user_id=user_id,
+        conversation_id=conversation_id,
+        user_text=user_text,
+        history=messages,
+        previous_replies=recent_assistant_replies(messages),
+        requests=how_to_talk_requests(context_package.context_sources),
+        # With the current message included, the latest question shows what the user just said to it.
+        asked=asked_questions(updated_messages),
+    )
+    place = str((context_package.user_profile or {}).get("location") or "") or None
+    return context_package, await _write_reply(job, place)
+
+
 async def _write_reply(job: ReplyJob, place: str | None) -> _Written:
     # What the user pointed at and facts from the web come first, so any reply model answers
     # from the same page and the same looked-up facts.
@@ -396,7 +454,7 @@ async def _write_reply(job: ReplyJob, place: str | None) -> _Written:
     return _Written(finish_reply(reply, job.user_text), draft, checks, links, lookup)
 
 
-async def _drop(writing: asyncio.Task[_Written]) -> None:
+async def _drop(writing: asyncio.Task[Any]) -> None:
     """Stop a normal reply nobody will see; how it ended does not matter."""
     writing.cancel()
     await asyncio.gather(writing, return_exceptions=True)
@@ -423,19 +481,19 @@ class _TurnTrace:
 
 
 def _unanswered(
-    messages: list[dict[str, Any]], user_text: str, unanswered_count: int
-) -> tuple[list[dict[str, Any]], str]:
-    """(the chat before it, every message waiting for this reply as one text, one per line).
+    messages: list[dict[str, Any]], user_message: dict[str, Any], unanswered_count: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(the chat before them, every message waiting for this reply, oldest first).
 
     Unlike `_read_together` nothing is cut: a crisis in the first of many messages still counts."""
-    waiting = [user_text]
+    waiting = [user_message]
     split = len(messages)
     while split > 0 and len(waiting) < unanswered_count:
         split -= 1
         message = messages[split]
         if message.get("role") == "user" and not message.get("deleted"):
-            waiting.insert(0, str(message.get("content") or ""))
-    return messages[:split], "\n".join(waiting)
+            waiting.insert(0, message)
+    return messages[:split], waiting
 
 
 def _read_together(messages: list[dict[str, Any]], user_text: str, unanswered_count: int) -> str:

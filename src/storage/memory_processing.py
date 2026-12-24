@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -11,14 +11,21 @@ from sqlalchemy.exc import IntegrityError
 
 from security.encryption import decrypt_json, maybe_encrypt_json
 
+from .chat_lock import lock_own_chat
 from .database import ENGINE
 from .schema import (
     memory_batch_failures,
-    agent_conversations,
     memory_processing_leases,
     memory_processing_states,
 )
 from .utils import _isoformat_utc
+
+
+# Kept inside the handoff JSON: the last message facts were learned from, when a chat is being read
+# again for its summary only.
+FACTS_THROUGH = "facts_through"
+USER_LEASE_PREFIX = "user:"
+_OUTAGE_KEY = "outage:"
 
 
 class MemoryProcessingStateConflictError(RuntimeError):
@@ -44,7 +51,7 @@ def claim_memory_processing_batch(
     expires_at = now + timedelta(seconds=lease_seconds)
     try:
         with ENGINE.begin() as connection:
-            _require_owned_conversation(connection, conversation_id, user_id)
+            lock_own_chat(connection, conversation_id, user_id)
             connection.execute(
                 memory_processing_leases.insert().values(
                     batch_key=batch_key,
@@ -67,7 +74,7 @@ def claim_memory_processing_batch(
         pass
 
     with ENGINE.begin() as connection:
-        _require_owned_conversation(connection, conversation_id, user_id)
+        lock_own_chat(connection, conversation_id, user_id)
         current = connection.execute(
             select(memory_processing_leases).where(
                 memory_processing_leases.c.batch_key == batch_key,
@@ -153,7 +160,7 @@ def release_user_background_lease(user_id: str, owner_token: str) -> bool:
 
 
 def _user_lease_key(user_id: str) -> str:
-    return f"user:{user_id}"
+    return f"{USER_LEASE_PREFIX}{user_id}"
 
 
 def release_memory_processing_batch(
@@ -222,10 +229,13 @@ def save_memory_processing_state(
     user_id = str(payload["user_id"])
     processed_index = int(payload["processed_through_message_index"])
     batch_key = str(payload.get("last_batch_key") or "").strip() or None
-    handoff = payload.get("handoff") or {}
+    handoff = dict(payload.get("handoff") or {})
+    facts_through = int(payload.get(FACTS_THROUGH, -1))
+    if facts_through >= 0:
+        handoff[FACTS_THROUGH] = facts_through
 
     with ENGINE.begin() as connection:
-        _require_owned_conversation(connection, conversation_id, user_id)
+        lock_own_chat(connection, conversation_id, user_id)
         current = connection.execute(
             select(memory_processing_states).where(
                 memory_processing_states.c.conversation_id == conversation_id,
@@ -286,6 +296,54 @@ def save_memory_processing_state(
     return _state_from_row(row)
 
 
+def restart_memory_processing(connection, conversation_id: str, owner_id: str) -> None:
+    """Something in this chat was forgotten: read it again for its summary, without learning facts
+    a second time from messages already read (a memory the user deleted would come back).
+
+    The row stays, with a new version, so a run that started before cannot save its cursor or
+    summary over this.
+    """
+    where = (
+        memory_processing_states.c.conversation_id == conversation_id,
+        memory_processing_states.c.user_id == owner_id,
+    )
+    stored = select(memory_processing_states).where(*where).with_for_update()
+    current = connection.execute(stored).mappings().first()
+    if current is None:
+        try:
+            with connection.begin_nested():
+                connection.execute(
+                    memory_processing_states.insert().values(
+                        conversation_id=conversation_id,
+                        user_id=owner_id,
+                        processed_through_message_index=-1,
+                        handoff_json=maybe_encrypt_json(owner_id, {}),
+                        version=1,
+                    )
+                )
+            return
+        except IntegrityError:
+            # The chat's first run saved its row at the same moment.
+            current = connection.execute(stored).mappings().one()
+    facts_through = max(int(current["processed_through_message_index"]), _facts_through(owner_id, current["handoff_json"]))
+    connection.execute(
+        memory_processing_states.update()
+        .where(*where)
+        .values(
+            processed_through_message_index=-1,
+            last_batch_key=None,
+            handoff_json=maybe_encrypt_json(owner_id, {FACTS_THROUGH: facts_through}),
+            version=int(current["version"]) + 1,
+            updated_at=func.now(),
+        )
+    )
+
+
+def _facts_through(owner_id: str, handoff_json: Any) -> int:
+    value = (decrypt_json(owner_id, handoff_json) or {}).get(FACTS_THROUGH)
+    return int(value) if isinstance(value, int) else -1
+
+
 def reset_memory_processing_state(conversation_id: str, user_id: str) -> None:
     """Forget how far background cognition got in one chat, so it is processed again.
 
@@ -293,7 +351,7 @@ def reset_memory_processing_state(conversation_id: str, user_id: str) -> None:
     vibe lines and threads stay; the rerun reinforces what it finds again instead of copying it.
     """
     with ENGINE.begin() as connection:
-        _require_owned_conversation(connection, conversation_id, user_id)
+        lock_own_chat(connection, conversation_id, user_id)
         for table in (memory_processing_states, memory_processing_leases):
             connection.execute(
                 table.delete().where(
@@ -309,8 +367,12 @@ def record_memory_batch_failure(
     user_id: str,
     error: str,
 ) -> int:
-    """Count one content failure for this batch; returns how many it has had."""
+    """Count one content failure for this batch; returns how many it has had, 0 when the chat is gone."""
     with ENGINE.begin() as connection:
+        try:
+            lock_own_chat(connection, conversation_id, user_id)
+        except ValueError:
+            return 0
         current = connection.execute(
             select(memory_batch_failures.c.attempts).where(
                 memory_batch_failures.c.batch_key == batch_key,
@@ -334,15 +396,46 @@ def record_memory_batch_failure(
     return attempts
 
 
-def _require_owned_conversation(connection, conversation_id: str, user_id: str) -> None:
-    found = connection.execute(
-        select(agent_conversations.c.id).where(
-            agent_conversations.c.id == conversation_id,
-            agent_conversations.c.user_id == user_id,
+def record_check_outage(conversation_id: str, user_id: str, day: date) -> int:
+    """Note that this chat's memories could not be checked today; on how many days that was so since
+    a check last answered, 0 when the chat is gone. Counts no try: the rows have no attempts."""
+    waits = _check_outages(conversation_id, user_id)
+    with ENGINE.begin() as connection:
+        try:
+            lock_own_chat(connection, conversation_id, user_id)
+        except ValueError:
+            return 0
+        key = f"{_OUTAGE_KEY}{conversation_id}:{day.isoformat()}"
+        known = set(connection.execute(select(memory_batch_failures.c.batch_key).where(*waits)).scalars())
+        if key not in known:
+            connection.execute(
+                memory_batch_failures.insert().values(batch_key=key, conversation_id=conversation_id, user_id=user_id, attempts=0)
+            )
+    return len(known | {key})
+
+
+def clear_check_outages(conversation_id: str, user_id: str) -> None:
+    """A check answered: the next outage is a new one."""
+    with ENGINE.begin() as connection:
+        connection.execute(memory_batch_failures.delete().where(*_check_outages(conversation_id, user_id)))
+
+
+def _check_outages(conversation_id: str, user_id: str) -> tuple[Any, ...]:
+    failures = memory_batch_failures.c
+    return failures.conversation_id == conversation_id, failures.user_id == user_id, failures.batch_key.startswith(_OUTAGE_KEY)
+
+
+def memory_batch_attempts(batch_key: str, user_id: str) -> int:
+    """How many content failures this batch has had."""
+    with ENGINE.begin() as connection:
+        return int(
+            connection.execute(
+                select(memory_batch_failures.c.attempts).where(
+                    memory_batch_failures.c.batch_key == batch_key, memory_batch_failures.c.user_id == user_id
+                )
+            ).scalar()
+            or 0
         )
-    ).first()
-    if not found:
-        raise ValueError("conversation was not found for this user")
 
 
 def _state_from_row(row: Any) -> dict[str, Any]:
@@ -352,6 +445,7 @@ def _state_from_row(row: Any) -> dict[str, Any]:
         "processed_through_message_index": row["processed_through_message_index"],
         "last_batch_key": row["last_batch_key"],
         "handoff": decrypt_json(row["user_id"], row["handoff_json"]) or {},
+        FACTS_THROUGH: _facts_through(row["user_id"], row["handoff_json"]),
         "version": row["version"],
         "created_at": _isoformat_utc(row["created_at"]),
         "updated_at": _isoformat_utc(row["updated_at"]),

@@ -24,6 +24,7 @@ from .config import (
 from agent.providers.companion.prompts import _context_sources_text, _truncate_for_context
 from agent.providers.companion.quality import _normalized_user_text
 from agent.safety.unchecked import is_helpline_note
+from agent.shared.forgotten import is_forgotten
 from agent.shared.timeline import current_session_start, day_notes
 from agent.shared.tokens import estimate_tokens
 
@@ -35,7 +36,7 @@ def _messages_for_profile_extraction(messages: list[dict[str, str]]) -> list[dic
     return [
         message
         for message in messages
-        if message.get("quality") != "low_information" and not is_helpline_note(message)
+        if message.get("quality") != "low_information" and not is_helpline_note(message) and not is_forgotten(message)
     ]
 
 def _user_messages_for_memory_extraction(messages: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -87,13 +88,16 @@ def summarized_through(context_sources: list[dict[str, Any]] | None) -> int | No
     return None
 
 
-def _reply_quote_note(message: dict[str, Any]) -> str:
+def reply_quote_note(message: dict[str, Any]) -> str:
     """Which earlier message the user is replying to, so the model knows what "this" means."""
     reply_to = message.get("reply_to")
     if message.get("role") != "user" or not isinstance(reply_to, dict):
         return ""
     if reply_to.get("deleted") or not reply_to.get("text"):
         return "[Replying to a message they later deleted]"
+    if is_helpline_note(reply_to):
+        # The app's note, not something Omi said: models read none of its text.
+        return "[Replying to the app's note with helpline numbers]"
     whose = "your message" if reply_to.get("role") == "assistant" else "their own earlier message"
     return f'[Replying to {whose}: "{reply_to["text"]}"]'
 
@@ -122,7 +126,7 @@ def _provider_messages(messages: list[dict[str, str]]) -> list[dict[str, str]]:
         if role not in {"assistant", "user", "system"} or content is None or message.get("deleted"):
             continue
         text = str(content)
-        quote = _reply_quote_note(message)
+        quote = reply_quote_note(message)
         if quote:
             text = f"{quote} {text}"
         if note:

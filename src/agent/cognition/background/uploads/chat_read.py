@@ -20,6 +20,7 @@ upload's digest (encrypted) and goes when the upload is deleted.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import statistics
@@ -28,8 +29,11 @@ from datetime import datetime, timedelta, tzinfo
 from typing import Any
 
 from agent.matching.style import _EMOJI, _LAUGH
+from agent.shared.forgotten import without_forgotten
 from agent.shared.clock import utc_now_iso
 from agent.shared.timeline import message_time, session_gap
+
+logger = logging.getLogger(__name__)
 
 # 2: jokes come from phrases the two repeat and lines that got a laugh; a sharper roast.
 READ_VERSION = 2
@@ -479,7 +483,8 @@ async def make_stored_read(user_id: str, source_id: str, *, kept: dict[str, Any]
         # A notes upload or a friend's style import: no chat of theirs to read.
         return {"state": "no_chat"}
     conversation_id = str(conversation["id"])
-    messages = list(conversation.get("messages") or [])
+    stored = list(conversation.get("messages") or [])
+    messages = without_forgotten(stored)
     zone = user_zone(get_user_timezone(user_id))
     if kept is not None and _is_read_of(kept, messages, zone):
         set_upload_digest_part(source_id, user_id, conversation_id, kept.get("them"), CHAT_READ_KEY, kept)
@@ -492,7 +497,11 @@ async def make_stored_read(user_id: str, source_id: str, *, kept: dict[str, Any]
         set_upload_digest_part(source_id, user_id, conversation_id, None, CHAT_READ_KEY, None)
         raise
     # A chat with no read keeps the reason, with the version, so it is not tried again on every visit.
-    set_upload_digest_part(source_id, user_id, conversation_id, read.get("them"), CHAT_READ_KEY, read if read["state"] == "ready" else {**read, "version": READ_VERSION})
+    value = read if read["state"] == "ready" else {**read, "version": READ_VERSION}
+    if not set_upload_digest_part(source_id, user_id, conversation_id, read.get("them"), CHAT_READ_KEY, value, read_from=stored):
+        # Something in the chat was deleted while the model read it; this read may repeat it.
+        logger.info("agent.chat_read.chat_changed conversation_id=%s", conversation_id)
+        return {"state": "no_chat"}
     return read
 
 

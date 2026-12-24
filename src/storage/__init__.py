@@ -23,6 +23,7 @@ from .vibe_cards import *
 from .self_notes import *
 from .open_questions import *
 from .message_deletion import *
+from .forgetting import *
 from .agent_jobs import *
 from .context_sources import *
 from .upload_digests import *

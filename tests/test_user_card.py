@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 from agent.cognition.background.memory_run.prompt_v3 import BACKGROUND_COGNITION_V3_SYSTEM_PROMPT
 from agent.cognition.background.memory_run.service import run_background_cognition
 from agent.context_engine.assembly.sources import build_reply_context_sources
-from agent.memory_engine.memories.user_card import MAX_USER_CARD_CHARS, validate_user_card, without_replaced_lines
+from agent.memory_engine.memories.user_card import MAX_USER_CARD_CHARS, validate_user_card, without_kept_off_lines, without_replaced_lines
 from storage import create_agent_memory, get_user_card, reset_db, save_conversation, set_user_card
 from storage.user_deletion import delete_user_private_data
 
@@ -72,6 +72,83 @@ class ReplacedLinesTest(unittest.TestCase):
     def test_retracted_fact_goes(self) -> None:
         old = {"statement": "Lives in Jaipur.", "value": "Jaipur"}
         self.assertEqual(without_replaced_lines("Lives in Jaipur\nWorks as a designer", [(old, None)]), "Works as a designer")
+
+    def test_a_line_of_one_word_goes_with_the_memory_that_said_it(self) -> None:
+        old = {"statement": "Is vegetarian.", "value": "vegetarian"}
+        card = "Vegetarian\nDesigner"
+        self.assertEqual(without_replaced_lines(card, [(old, None)]), "Designer")
+        self.assertEqual(without_replaced_lines(card, [(old, "Eats meat now.")]), "Designer")
+        self.assertEqual(without_replaced_lines(card, [(old, "Has been vegetarian since 2020.")]), card)
+
+
+def _fact(text: str, status: str = "active") -> dict:
+    return {"statement": text, "value": text, "status": status, "allowed_uses": ["reply_context"]}
+
+
+class KeptOffLinesTest(unittest.TestCase):
+    def _kept(self, line: str, rejected: str, *true: str) -> bool:
+        return without_kept_off_lines(line, [_fact(rejected, "retracted"), *map(_fact, true)]) == line
+
+    def test_what_only_the_rejected_memory_says_goes(self) -> None:
+        senior = "Works as a senior product designer at Google in Bangalore since 2019."
+        for line, rejected, *true in (
+            ("Works as a designer at Google.", senior, "Works as a designer at Meta."),
+            ("Designer at Google, loves cricket.", senior, "Works as a designer at Meta.", "Loves cricket."),
+            ("Works as a designer.", "Works as a senior product designer in a small studio since 2019.", "Works as a teacher."),
+            ("Lives in Pune with parents.", "Lives in Pune with parents and a younger brother near Kothrud.", "Lives in Mumbai with parents."),
+            ("Lives in Pune.", "Lives in Pune.", "Sister lives in Pune.", "Lives in Mumbai."),
+            ("Works at HP.", "Works at HP.", "Works at LG."),
+            ("Works at HP in Pune.", "Works at HP.", "Lives in Pune."),
+            ("Works at Google from home in Pune.", "Works at Google.", "Works from home in Pune."),
+            ("Lives in the UK with parents.", "Lives in the UK.", "Lives with parents."),
+            ("Lives in Pune with girlfriend Riya.", "Has a girlfriend called Riya.", "Lives in Pune."),
+            ("Has diabetes and takes long walks daily.", "Has diabetes.", "Takes long walks daily."),
+            ("Works as a designer, lives in Pune.", "Works at Google as a designer.", "Lives in Pune."),
+            ("Has a girlfriend, works at Infosys.", "Has a girlfriend named Riya.", "Works at Infosys."),
+            ("Takes medicine for anxiety, lives in Pune.", "Takes medicine for anxiety from Dr Mehta.", "Lives in Pune."),
+            ("Lives in Pune, sister works as a doctor.", "Sister works as a doctor in Nagpur.", "Lives in Pune."),
+            ("Lives in Pune, sister works as a doctor.", "Sister lives in Nagpur, works as a doctor.", "Lives in Pune."),
+            ("Lives in Pune with a girlfriend.", "Lives with a girlfriend in Delhi.", "Lives in Pune."),
+            (
+                "Works as a product manager at LG and has a cat named Riya.",
+                "Works as a product manager at LG since 2019.",
+                "Has a cat named Riya and a younger brother.",
+                "Works as a nurse at LG in a small studio.",
+            ),
+            ("Lives in the UK.", "Lives in the UK.", "Lives in the US."),
+            ("Is 29.", "Is 29.", "Is 31."),
+            ("जयपुर में रहता है", "जयपुर में रहता है", "पुणे में रहता है"),
+        ):
+            with self.subTest(line=line, true=true):
+                self.assertFalse(self._kept(line, rejected, *true))
+
+    def test_the_true_line_like_it_stays(self) -> None:
+        senior = "Works as a senior product designer at Google in Bangalore since 2019."
+        for line, rejected, *true in (
+            ("Works as a designer at Meta.", senior, "Works as a designer at Meta."),
+            ("Works as a designer at Meta.", "Works as a designer at Google.", "Employed by Meta as a designer."),
+            ("Lives in Mumbai with parents.", "Lives in Pune with parents.", "Stays in Mumbai with parents."),
+            ("Works at LG.", "Works at HP.", "Works at LG."),
+            ("Engineer in the US.", "Engineer in the UK.", "Is an engineer, lives in US."),
+            ("Is 31.", "Is 29.", "Is 31."),
+            ("Preparing for the UPSC exam.", "Preparing for the CAT exam.", "Is a UPSC aspirant, second attempt."),
+            ("Has a new job.", "Wants to move to New York.", "Started a job last week."),
+            ("Lives in the city with a flatmate.", "Is reading The Hobbit.", "Shares a flat in town."),
+            ("Likes the colour red.", "Works at Red Hat.", "Favourite shade is scarlet."),
+            ("Preparing for the bank exam.", "Works at State Bank of India.", "Studies for a banking job."),
+            ("Studies at the University of Pune.", "Studied at Delhi University.", "Is a student in Pune."),
+            ("Goes to Pune in May.", "Lives in Pune.", "Trip to Pune in May."),
+            ("पुणे में रहता है", "जयपुर में रहता है", "पुणे में रहता है"),
+            ("Has a cat.", "Has a dog, Bruno.", "Has a cat."),
+            ("Works in a bank.", "Works in a cafe in Pune.", "Is a banker."),
+        ):
+            with self.subTest(line=line, true=true):
+                self.assertTrue(self._kept(line, rejected, *true))
+
+    def test_a_replaced_memory_with_more_detail_takes_its_line_too(self) -> None:
+        old = _fact("Works as a senior product designer at Google in Bangalore since 2019.")
+        card = "Works as a designer at Google\nWorks as a designer at Meta"
+        self.assertEqual(without_replaced_lines(card, [(old, "Works as a designer at Meta.")]), "Works as a designer at Meta")
 
 
 class UserCardFlowTest(unittest.IsolatedAsyncioTestCase):

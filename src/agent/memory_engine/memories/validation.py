@@ -63,7 +63,7 @@ def validate_memory_analysis_v3(
     if not isinstance(raw, dict):
         return _invalid("memory analysis must be an object", batch.previous_handoff)
     raw_operations = raw.get("operations")
-    if raw_operations is None:
+    if raw_operations is None and raw.get("decision") == "no_change":
         raw_operations = []
     if not isinstance(raw_operations, list):
         return _invalid("operations must be an array", batch.previous_handoff)

@@ -19,6 +19,141 @@ Rule: <a one-line rule, or "none needed">
 
 ## Entries
 
+### A corrected fact lost its card line to the rejected one
+
+```text
+2026-12-23 | found in: review
+What broke: a filter that keeps rejected memories off the card dropped "designer at Meta" because it looks like the rejected "designer at Google" (src/agent/cognition/background/memory_run/apply.py)
+Fix: tests/test_forgetting_meanwhile.py::ForgottenMeanwhileTest::test_a_corrected_fact_keeps_its_card_line
+Rule: before dropping text for looking like something wrong, check that it does not fit something true as well
+```
+
+### An app that was slow to answer got the same bubble four times
+
+```text
+2026-12-23 | found in: review
+What broke: the new resend for Telegram and WhatsApp treated "no answer in time" as "not taken", so a bubble the app already had went out again and again (src/api/routes/channel_replies.py)
+Fix: tests/test_channel_sending.py
+Rule: a send is repeated only when it surely did not arrive; "no answer" is not "no"
+```
+
+### A step added before the safe reply could stop it
+
+```text
+2026-12-23 | found in: review
+What broke: before sending a safe reply the code first read older undelivered bubbles from the database; an error there lost the helplines (src/api/routes/channel_replies.py)
+Fix: tests/test_telegram_channel.py::TelegramChannelTest::test_a_safe_reply_goes_out_when_the_earlier_ones_cannot_be_read
+Rule: nothing extra on the way to a safe reply may raise; that holds for steps between saving a reply and sending it too
+```
+
+### The crisis word rule took seconds on a long repeated text
+
+```text
+2026-12-23 | found in: review
+What broke: every match read the whole text again, and two patterns used ".*" between words, so the time grew with the square of the length, on the event loop (src/agent/safety/crisis_words.py)
+Fix: tests/test_crisis_replies.py::WordRuleShapeTest::test_the_rule_stays_quick_on_a_long_repeated_text
+Rule: two words in one sentence are two searches, not one pattern with ".*"
+```
+
+### A deleted memory lived on in what was made from it
+
+```text
+2026-12-22 | found in: review
+What broke: each delete path (message, memory, rejection, chat, upload) cleaned its own list of places, and all of them left some: the user card, the chat summary, notes, stored copies. Deleting a message also re-read the chat and learned deleted things again
+Fix: tests/test_forgetting.py; src/storage/forgetting.py is the one place that forgets
+Rule: something new made from messages or memories is added to storage/forgetting.py in the same change
+```
+
+### A background run saved what it had read before the user deleted it
+
+```text
+2026-12-22 | found in: review
+What broke: memory runs, upload reads and the card rebuild read, waited on a model for seconds, then wrote without looking again
+Fix: tests/test_forgetting.py, tests/test_forgetting_meanwhile.py (match notes, digests, vectors and a first card had the same hole); memories are saved in one transaction with a check of the chat, the card only over the card that was read
+Rule: after a model call, check that what was read is still true in the same transaction as the write
+```
+
+### True facts were dropped to keep Omi's inventions out
+
+```text
+2026-12-22 | found in: review
+What broke: word overlap decided that a memory was Omi's echo (a Hinglish fact Omi said back in English was dropped), one reused label dropped the new fact, and one bad operation dropped the whole batch
+Fix: tests/test_true_facts_kept.py
+Rule: code may ask whether a fact is doubtful; dropping one needs an answer about its meaning
+```
+
+### Certain crisis words were everyday Hinglish
+
+```text
+2026-12-22 | found in: review
+What broke: "kal college bunk marna chahta hu" got helplines with no model able to say no, and "khudkushi" was not known (src/agent/safety/crisis_words.py)
+Fix: tests/test_crisis_replies.py; the before and after counts are in docs/crisis-replies.md
+Rule: a word rule nobody can overrule is tried on everyday sentences too, not only on crises and known idioms
+```
+
+### The crisis check waited for the slow part of the turn, and read half the message
+
+```text
+2026-12-22 | found in: review
+What broke: memory and chat search ran before the check, a crash there lost its yes, long messages were cut and quotes never shown to it
+Fix: tests/test_crisis_outage.py, tests/test_crisis_replies.py
+Rule: a safety check starts first, depends on nothing else in the turn, and gets everything the person sent
+```
+
+### A helpline bubble Telegram refused was lost without a word
+
+```text
+2026-12-22 | found in: review
+What broke: the channel code logged a failed send and went on, while the chat showed the helplines as sent (src/api/routes/channel_replies.py)
+Fix: tests/test_telegram_channel.py
+Rule: a message that must arrive is retried, and kept as not delivered until it is
+```
+
+### Python's \w cut Hindi words in pieces
+
+```text
+2026-12-22 | found in: review
+What broke: \w leaves out Hindi vowel signs, so names matched inside other names and a Hindi chat search had no words, found the newest lines instead and told the model to answer from them
+Fix: tests/test_words_in_any_script.py
+Rule: match what users write with agent.shared.words, never \w or \b; a search with nothing to search for returns nothing
+```
+
+### One shared small word counted as relevant
+
+```text
+2026-12-22 | found in: review
+What broke: "what is the time in tokyo?" brought 9 of 12 unrelated memories, since "is", "in" and our own label "profile" counted as words in common, and they took the places of the right one
+Fix: tests/test_memory_v3_retrieval.py
+Rule: labels and purposes are ours; match only on what the memory says
+```
+
+### A reply landed above a message that was already read
+
+```text
+2026-12-22 | found in: review
+What broke: replies are saved after the message they answer, so a message sent meanwhile moves down, and proof that pointed at its place pointed at Omi's reply
+Fix: tests/test_reading_while_omi_writes.py
+Rule: anything that keeps a message's place reads only settled messages (agent.shared.waiting)
+```
+
+### Two dates were a day or half a day off
+
+```text
+2026-12-22 | found in: review
+What broke: an interview at 18:00 was "happened" at 09:00, because only days were compared, and the card rebuild sent UTC dates
+Fix: tests/test_memory_time.py, tests/test_memory_echo_and_card_rebuild.py
+Rule: a date for the model is the user's day; for today, compare the time too
+```
+
+### The contact form put an email in the address
+
+```text
+2026-12-22 | found in: review
+What broke: one localStorage call without a guard stopped landing.js in strict browsers, and the plain form then sent as GET
+Fix: apps/web/src/lib/landingApi.test.ts
+Rule: a form with personal data has method="post" in the HTML, whatever the script does
+```
+
 ### Editing one sentence of a section took the proof off the others
 
 ```text
@@ -125,4 +260,31 @@ Rule: none needed (the lint stage catches an undefined name)
 What broke: two tests passed a fixed "now" but the saved memory took the real date as its start, so a weekly habit was "not begun yet" (tests/test_memory_dates.py)
 Fix: the two tests now set valid_from; none in code, the code was right
 Rule: a test with a fixed "now" must also fix every date the code reads from the saved row
+```
+
+### An outage was read as "no" and dropped true facts
+
+```text
+2026-12-23 | found in: review
+What broke: a provider in trouble answered 200 with an HTML page or empty content; the source check read that as "none of these facts are the user's" and dropped them for good
+Fix: tests/test_check_outage.py::CheckOutageTest::test_an_outage_of_any_shape_costs_no_fact_and_no_try
+Rule: a check that got no answer raises; it never returns an empty result, because the caller reads empty as "no"
+```
+
+### A row saved without the chat lock outlived the delete
+
+```text
+2026-12-23 | found in: review, on real Postgres
+What broke: reading state and a debug row were saved after everything was cleared, and a topic update and a clear waited for each other until Postgres stopped the clear. SQLite shows neither
+Fix: tests/test_chat_locked_first.py::ChatLockedFirstTest::test_the_first_statement_locks_the_chat
+Rule: a write that belongs to a chat calls `lock_own_chat` before anything else in its transaction
+```
+
+### A long rejected fact kept its line on the user card
+
+```text
+2026-12-23 | found in: review
+What broke: the card filter compared whole texts, so "Works as a designer at Google" looked closer to the true "Works as a designer at Meta" than to the long rejected one, and short names (HP, UK) were not compared at all
+Fix: tests/test_user_card.py::KeptOffLinesTest::test_what_only_the_rejected_memory_says_goes
+Rule: to tell two facts apart, look at the words that differ, not at how much they share; and test the filter on lines that mix a false fact with a true one
 ```
