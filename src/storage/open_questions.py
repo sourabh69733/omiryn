@@ -12,6 +12,7 @@ from agent.shared.clock import utc_now
 
 from .database import ENGINE
 from .schema import agent_open_questions
+from .user_cards import hold_user_card
 from .utils import _isoformat_utc, _protect_text, _require_user_id, _unprotect_text
 
 OPEN = "open"
@@ -58,8 +59,12 @@ def add_open_questions(user_id: str, conversation_id: str, questions: list[dict[
 def resolve_open_questions(user_id: str, resolutions: list[tuple[str, str]]) -> int:
     """Close questions: answered (the user settled it) or dropped (no longer matters)."""
     owner_id = _require_user_id(user_id, "agent open question")
+    if not resolutions:
+        return 0
     changed = 0
     with ENGINE.begin() as connection:
+        # Several rows, maybe of several chats.
+        hold_user_card(connection, owner_id)
         for question_id, status in resolutions:
             result = connection.execute(
                 agent_open_questions.update()

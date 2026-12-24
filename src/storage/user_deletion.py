@@ -58,6 +58,7 @@ from .schema import (
     upload_digests,
     chat_chunk_embeddings,
 )
+from .user_cards import hold_user_card
 
 
 def delete_user_private_data(user_id: str, email: str | None = None) -> dict[str, Any]:
@@ -68,6 +69,7 @@ def delete_user_private_data(user_id: str, email: str | None = None) -> dict[str
     }
     with ENGINE.begin() as connection:
         lock_all_chats(connection, user_id)
+        hold_user_card(connection, user_id)
         profile = connection.execute(
             select(user_profiles).where(user_profiles.c.user_id == user_id)
         ).mappings().first()
@@ -192,6 +194,7 @@ def clear_omi_data(user_id: str) -> dict[str, int]:
     deleted: dict[str, int] = {}
     with ENGINE.begin() as connection:
         lock_all_chats(connection, user_id)
+        hold_user_card(connection, user_id)
         for table in _OMI_TABLES:
             result = connection.execute(table.delete().where(table.c.user_id == user_id))
             deleted[table.name] = int(result.rowcount or 0)

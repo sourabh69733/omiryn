@@ -417,6 +417,10 @@ def record_check_outage(conversation_id: str, user_id: str, day: date) -> int:
 def clear_check_outages(conversation_id: str, user_id: str) -> None:
     """A check answered: the next outage is a new one."""
     with ENGINE.begin() as connection:
+        try:
+            lock_own_chat(connection, conversation_id, user_id)
+        except ValueError:
+            return
         connection.execute(memory_batch_failures.delete().where(*_check_outages(conversation_id, user_id)))
 
 
