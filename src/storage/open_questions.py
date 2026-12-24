@@ -10,7 +10,9 @@ from sqlalchemy import select
 
 from agent.shared.clock import utc_now
 
+from .chat_lock import lock_own_chat
 from .database import ENGINE
+from .memories import ChatChangedError
 from .schema import agent_open_questions
 from .utils import _isoformat_utc, _protect_text, _require_user_id, _unprotect_text
 
@@ -19,13 +21,18 @@ QUESTION_LIFETIME = timedelta(days=14)
 
 
 def add_open_questions(user_id: str, conversation_id: str, questions: list[dict[str, Any]]) -> int:
-    """Insert questions whose IDs are new; a replayed batch adds nothing twice."""
+    """Insert questions whose IDs are new; a replayed batch adds nothing twice. ChatChangedError
+    when the chat is gone."""
     owner_id = _require_user_id(user_id, "agent open question")
     if not questions:
         return 0
     now = utc_now()
     added = 0
     with ENGINE.begin() as connection:
+        try:
+            lock_own_chat(connection, conversation_id, owner_id)
+        except ValueError as error:
+            raise ChatChangedError("the chat was deleted while it was being read") from error
         existing = set(
             connection.execute(
                 select(agent_open_questions.c.id).where(

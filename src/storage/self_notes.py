@@ -8,7 +8,9 @@ from sqlalchemy import select
 
 from agent.shared.clock import utc_now
 
+from .chat_lock import lock_own_chat
 from .database import ENGINE
+from .memories import ChatChangedError
 from .schema import agent_self_notes
 from .utils import _isoformat_utc, _protect_text, _require_user_id, _unprotect_text
 
@@ -16,13 +18,18 @@ ACTIVE = "active"
 
 
 def add_self_notes(user_id: str, conversation_id: str, notes: list[dict[str, Any]]) -> int:
-    """Insert notes whose IDs are new; a replayed batch adds nothing twice."""
+    """Insert notes whose IDs are new; a replayed batch adds nothing twice. ChatChangedError
+    when the chat is gone."""
     owner_id = _require_user_id(user_id, "agent self note")
     if not notes:
         return 0
     now = utc_now()
     added = 0
     with ENGINE.begin() as connection:
+        try:
+            lock_own_chat(connection, conversation_id, owner_id)
+        except ValueError as error:
+            raise ChatChangedError("the chat was deleted while it was being read") from error
         existing = set(
             connection.execute(
                 select(agent_self_notes.c.id).where(
