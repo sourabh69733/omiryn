@@ -288,3 +288,12 @@ What broke: the card filter compared whole texts, so "Works as a designer at Goo
 Fix: tests/test_user_card.py::KeptOffLinesTest::test_what_only_the_rejected_memory_says_goes
 Rule: to tell two facts apart, look at the words that differ, not at how much they share; and test the filter on lines that mix a false fact with a true one
 ```
+
+### The page promised an undo that did nothing
+
+```text
+2026-12-24 | found in: review
+What broke: "Feels right" on a rejected memory answered 200 and left it rejected, so the page closed as if it had worked; a test even asserted it
+Fix: tests/test_memory_restore.py::MemoryRestoreTest::test_feels_right_brings_back_what_the_user_rejected
+Rule: when a request changes nothing it was asked for, answer with an error that says why; and store the state a review found, or nobody can tell later what it did
+```
