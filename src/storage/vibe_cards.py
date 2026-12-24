@@ -113,6 +113,8 @@ def _write(
         updates,
         replace_evidence=replace_evidence,
     )
+    if version is None and not areas and not rejected:
+        return unchanged  # no card, and nothing to put on one
     milestone = vibe_progress(areas).milestone
     reached_at = (
         current["milestone_reached_at"]
