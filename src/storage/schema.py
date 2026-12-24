@@ -807,8 +807,8 @@ live_presence = Table(
 )
 
 # Realtime events every instance appends, so the instance holding a user's socket can push an
-# event another instance produced. Rows are read once by each other instance and purged within
-# the hour. On Postgres an insert also sends NOTIFY, so readers wake at once instead of polling.
+# event another instance produced. No chat text: a row about a message says only where it is. Rows
+# are read once by each other instance and purged after an hour. On Postgres an insert also sends NOTIFY, so readers wake at once instead of polling.
 realtime_events = Table(
     "realtime_events",
     metadata,
