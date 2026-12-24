@@ -19,6 +19,7 @@ from .schema import (
     whatsapp_people,
     whatsapp_style_profiles,
 )
+from .user_cards import hold_account
 from .utils import (
     _conversation_user_id,
     _isoformat_utc,
@@ -287,6 +288,8 @@ def delete_context_source(source_id: str, conversation_id: str, user_id: str | N
     )
 
     with ENGINE.begin() as connection:
+        # What was learned from an upload is saved with this held (chat_lock.hold_source).
+        hold_account(connection, owner_id)
         _delete_whatsapp_imports_for_context_sources(connection, [source_id], owner_id)
         result = connection.execute(statement)
     return result.rowcount > 0
@@ -294,6 +297,7 @@ def delete_context_source(source_id: str, conversation_id: str, user_id: str | N
 
 def delete_user_context_source(source_id: str, user_id: str) -> bool:
     with ENGINE.begin() as connection:
+        hold_account(connection, user_id)
         rows = connection.execute(
             select(conversation_context_sources).where(
                 conversation_context_sources.c.user_id == user_id
