@@ -6,7 +6,7 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
-- Message text in the live-events table (`realtime_events`): stored without encryption, and a clear, an account delete or deleting a message leaves it. The cleanup runs at startup and then once a day, so it can stay for about a day, not an hour as noted before (read in the code, not tested). Fix started on 2026-12-25 (your yes) in local_f59a6f7c, on a new branch from `main`.
+- Message text in the live-events table (`realtime_events`): it was stored without encryption for up to about a day, and no delete removed it. Fixed in local_f59a6f7c on branch `claude/realtime-no-text` at 26421d22: rows only say where a message is. Checked by the manager on 2026-12-25: full gate passes on `main` plus the fix (2,306 tests); in my own races with two servers on Postgres the old code left text in 1,920 of 2,400 rows, the fixed code in none of 3,600; a deleted message was pushed at most 0.7 ms after the delete (old code: up to 526 ms). Ready to merge, waits on your yes. Known and left: chat ids and positions stay for about an hour; during a deploy, rows from the old server still hold text for a few minutes.
 - "Clear Omi" now also deletes draft profiles from the old `/extract` route: built in local_f59a6f7c on branch `claude/clear-drafts` at 92301d93 (your yes there, 2026-12-25). Checked by the manager on 2026-12-25: full gate passes on `main` plus the fix (2,292 tests); in my own Postgres races the old code kept the drafts after every clear, the fixed code none in 311 races, with no deadlock. Merged into local `main` on 2026-12-25 (your yes, a595ede7), the same code the gate passed on. Not pushed, not deployed. Known and left: people who cleared before the deploy keep old drafts until they clear again.
 - "Clear Omi" gap (a model call already running at a clear could still save some things from the cleared chats): fixed in local_f59a6f7c on branch `claude/clear-late-saves` at 07e0cf75. Checked by the manager on 2026-12-25: full gate passes on `main` plus the fix (2,289 tests); in my own Postgres races the old code left rows behind 90 times in 139 races, the fixed code none in 550, with no deadlock; a chat started right after a clear works as normal. Merged into local `main` on 2026-12-25 (your yes, 47ee2202), the same code the gate passed on. Pushed on 2026-12-25, not deployed. Known and left: match pairs saved before a clear stay, and one judged but never proposed can be used for up to a week.
 - Rows left after an account is deleted (a background job that ends late could still save one): fixed in local_f59a6f7c on branch `claude/busy-hawking-6d76fa` at 7fac8101. Checked by the manager on 2026-12-24: full gate passes on `main` plus the fix (2,268 tests); in my own Postgres races with late saves the old code left 41 rows in 100 races, the fixed code none in 362, with no deadlock. Merged into local `main` on 2026-12-24 (your yes, 573e16dc), the same code the gate passed on. Pushed on 2026-12-25, not deployed.
@@ -26,6 +26,8 @@ its own doc, linked from the item.
 - Working branch is `main` since 2026-12-24 (you switched the shared folder); it holds everything from `feature/ask-my-ai`.
 
 ## Next
+- With two servers running, a live event is now and then skipped (5 of 480 chats with the old code, 3 of 720 with the new, in my races). A missed message shows with the next one or when the chat is opened again. Older than the fix above.
+- Flaky test: `test_a_message_after_the_last_restart_still_gets_a_reply` (`tests/test_message_bursts.py`) needs messages 0.1 s apart, so it can fail the gate on a busy Mac. Make it not depend on timing.
 - Draft profiles are stored without encryption, deleting only the chat they came from leaves them, and deleting a draft only marks it deleted. Remove the old `/extract` and draft routes (no app calls them) and clean up the saved rows.
 - Crisis check, worth a second run: on the same 142 made-up messages Gemma (the reply model) gave 1 false alarm and the small check model 12, with no crisis missed by either. Gemma as the main check costs about $0.05 more per 1,000 messages. One run each, so not proven yet.
 - Deploy: the live API runs `52593c5b` from 2026-12-06 (an earlier note here said 3 November, which was wrong); the websites are older. Steps: [deploy-checklist.md](deploy-checklist.md).
@@ -63,7 +65,7 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
-- local_f59a6f7c: live-events text fix, working; its account delete, "Clear Omi" and draft profile fixes are merged.
+- local_f59a6f7c: live-events text fix, done and checked, waits on the merge; its account delete, "Clear Omi" and draft profile fixes are merged.
 - local_41fd9f43: deadlock fix, "Bring it back" and the review fixes, idle; done and merged.
 - local_d3979f54: research on the creator link idea, idle; done and checked.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
