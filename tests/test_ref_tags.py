@@ -15,7 +15,7 @@ from api.ref_tag import clean_ref_tag, with_clean_ref
 from api.routes.profile import _safe_app_event_metadata
 from api.routes.public import _reset_public_rate_limits
 from security.auth import CurrentUser
-from storage import reset_db, save_agent_usage_event
+from storage import reset_db, save_agent_usage_event, save_setup_basics
 from storage.database import ENGINE
 from storage.schema import app_events, public_events
 
@@ -122,6 +122,7 @@ class GrowthByRefTest(unittest.TestCase):
                 ],
             )
         for user, days_ago in (("asha", 20), ("meera", 15)):
+            save_setup_basics(user, user.title())
             save_agent_usage_event({
                 "user_id": user, "request_kind": "chat_reply", "provider": "p", "model": "m", "success": True,
                 "created_at": utc_now() - timedelta(days=days_ago),

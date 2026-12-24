@@ -189,6 +189,7 @@ class VibeApiTest(unittest.TestCase):
         self.assertEqual(areas["humor"]["evidence"], [])
 
     def test_user_can_remove_a_wrong_line(self) -> None:
+        save_conversation({"id": CONVERSATION_ID, "status": "active", "messages": MESSAGES}, USER_ID)
         update_vibe_card(USER_ID, {"humor": line("Wrong.", 0), "values": line("Right.", 0)})
 
         body = self.client.delete("/api/me/vibe/humor").json()

@@ -21,7 +21,7 @@ from agent.memory_engine.memories.vibe import (
     validate_vibe_updates,
     vibe_progress,
 )
-from storage import get_vibe_card, reset_db, save_conversation, update_vibe_card
+from storage import get_vibe_card, reset_db, save_conversation, save_setup_basics, update_vibe_card
 
 NOW = datetime(2026, 10, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -190,6 +190,7 @@ class MatchingUnderstandingTest(unittest.TestCase):
 class VibeCardStorageTest(unittest.TestCase):
     def setUp(self) -> None:
         reset_db()
+        save_setup_basics("vibe-user", "Asha")
 
     def test_milestone_time_moves_only_when_the_milestone_changes(self) -> None:
         first = update_vibe_card("vibe-user", lines("humor", "values"), now=NOW)
