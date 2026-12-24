@@ -274,10 +274,36 @@ class NoTextTest(unittest.IsolatedAsyncioTestCase):
         _, fanout_b, socket_b = await _instance("b")
         await _publish(hub_a, self.conversation, 2)
         await hub_a.publish(conversation_event("agent.typing", CHAT, payload={"active": False}))
-        with patch("storage.get_conversation", side_effect=RuntimeError(SECRET)), self.assertLogs("realtime.fanout", "WARNING") as logs:
+        with patch("storage.get_conversation", side_effect=RuntimeError(SECRET)) as load, self.assertLogs("realtime.fanout", "WARNING") as logs:
             self.assertEqual(await fanout_b.drain(), 2)
         self.assertEqual([event["type"] for event in socket_b.received], ["realtime.connected", "agent.typing"])
         self.assertNotIn(SECRET, "".join(logs.output))
+        self.assertEqual(load.call_count, 2)
+
+    async def test_a_load_that_fails_once_is_tried_again(self) -> None:
+        hub_a, _, _ = await _instance("a")
+        _, fanout_b, socket_b = await _instance("b")
+        await _publish(hub_a, self.conversation, 2)
+        with patch("storage.get_conversation", side_effect=[RuntimeError("gone away"), get_conversation(CHAT, USER_ID)]):
+            await fanout_b.drain()
+        self.assertEqual([(event["type"], event["sequence"]) for event in socket_b.received], [("message.created", 2)])
+
+    async def test_a_slow_socket_does_not_hold_up_the_others(self) -> None:
+        """Else a push could begin long after the message was loaded, and deleted."""
+        class Stuck(_Socket):
+            async def send_json(self, payload: dict) -> None:
+                self.received.append(payload)
+                await taken.wait()
+
+        taken, hub, sockets = asyncio.Event(), InMemoryRealtimeHub("a"), [Stuck(), Stuck()]
+        for socket in sockets:
+            await hub.subscribe(await hub.register(socket, USER_ID), "conversation", CHAT)
+        push = asyncio.create_task(hub.publish_local(conversation_event("agent.typing", CHAT)))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        begun = [len(socket.received) for socket in sockets]
+        taken.set()
+        self.assertEqual((begun, await push), ([1, 1], 2))
 
     async def test_rows_go_after_an_hour_and_text_of_old_instances_after_a_minute(self) -> None:
         def add(event: dict, minutes: float) -> int:

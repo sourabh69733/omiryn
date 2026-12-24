@@ -21,7 +21,8 @@ NOTIFY_CHANNEL = "omiryn_realtime"
 
 ROW_LIFETIME = timedelta(hours=1)
 # Rows of these types come only from instances from before 2026-12-25 and hold text or an emoji.
-# Every instance has read them by then: the slowest reader polls every 15 seconds.
+# A reader polls every 15 seconds at the latest; one held up for longer than this loses them, and
+# the app fetches the message at the next gap or when the chat is opened.
 _TYPES_WITH_TEXT = ("message.created", "message.user_reaction")
 _TEXT_LIFETIME = timedelta(minutes=1)
 

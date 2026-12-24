@@ -110,15 +110,13 @@ class RealtimeFanout:
         build = _ABOUT_A_MESSAGE.get(str(event.payload.get("load") or event.type))
         if build is None:
             return event
-        from storage import get_conversation
-
         index = event.payload.get("message_index")
         for user_id in await self._hub.users_in(event.scope, event.scope_id):
             try:
-                conversation = await asyncio.to_thread(get_conversation, event.scope_id, user_id)
+                conversation = await _load(event.scope_id, user_id)
             except Exception as error:
                 logger.warning("realtime.fanout.load_failed error_type=%s", type(error).__name__)
-                return _stored(event)  # the app fetches it
+                return _stored(event)  # the app fetches what it does not have yet
             messages = conversation["messages"] if conversation else []
             if isinstance(index, int) and 0 <= index < len(messages) and not messages[index].get("deleted"):
                 return replace(build(event.scope_id, index, messages[index]), event_id=event.event_id, occurred_at=event.occurred_at)
@@ -181,6 +179,16 @@ def _postgres_dsn() -> str | None:
     if not url.startswith("postgresql"):
         return None
     return "postgresql://" + url.split("://", 1)[1]
+
+
+async def _load(conversation_id: str, user_id: str) -> dict[str, Any] | None:
+    """The chat as stored now; tried twice, since the app can only repair part of a failed load."""
+    from storage import get_conversation
+
+    try:
+        return await asyncio.to_thread(get_conversation, conversation_id, user_id)
+    except Exception:
+        return await asyncio.to_thread(get_conversation, conversation_id, user_id)
 
 
 def _stored(event: RealtimeEvent) -> RealtimeEvent:
