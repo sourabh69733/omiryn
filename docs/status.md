@@ -36,7 +36,6 @@ its own doc, linked from the item.
 
 ## Need you
 - Review fixes: OK to merge `claude/review-fixes` into `feature/ask-my-ai` and `main`?
-- Should "Bring it back" on a rejected memory really restore it? The page promises it, the backend doesn't do it.
 - Creator bio plan (`docs/creator-bio-plan.md`): OK to start step 0, the spec? Your calls in it: lives inside Omiryn at `/c/<handle>` or under its own name; creators may show work rates and one business contact; a visitor's name and contact are kept with an ask (new privacy wording); 10 to 15 creators for the test; which goes first, this or the 30-day test. Also: may the plan and research notes be committed, given the repo is public?
 - Outreach drafts in `docs/growth/reach-queue.md` (local only): about 12 post drafts still say Omi follows up or checks in on plans and finds places nearby. Have them reworded too, before any post goes out?
 - Privacy and Terms: the worker changed their wording (places, introductions, Telegram and WhatsApp "may not be available to you yet") and dated both December 19, 2026. Legal text, so read it.
