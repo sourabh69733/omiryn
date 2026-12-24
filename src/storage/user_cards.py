@@ -65,10 +65,29 @@ def set_user_card(user_id: str, card: str, *, rebuilt: bool = False, over: CardS
     return True
 
 
+def hold_user_card(connection, owner_id: str) -> None:
+    """Hold everything Omi knows about this user until the transaction ends, card unchanged.
+
+    Rows that several chats can reach (memories, their log, questions, notes, topics) are touched
+    only under this, taken right after the chats and before anything else. Two transactions that
+    take them in their own order can wait for each other, and Postgres then ends one. The row is
+    made when there is none: one that is missing holds nobody back.
+    """
+    while _row(connection, owner_id, lock=True) is None:
+        try:
+            with connection.begin_nested():
+                connection.execute(agent_user_cards.insert().values(user_id=owner_id, card="", updated_at=utc_now()))
+            return
+        except IntegrityError:
+            # Another first row was written at the same moment: lock that one.
+            continue
+
+
 def clear_user_card(connection, owner_id: str) -> None:
     """Something the card may repeat was forgotten: empty it now, in the same transaction, and
     leave it due for a rebuild. The row is written even when there was no card, so a card made from
-    what was known before is not saved afterwards."""
+    what was known before is not saved afterwards. Holds the user's rows, like hold_user_card."""
+    hold_user_card(connection, owner_id)
     _write(connection, owner_id, {"card": "", "updated_at": utc_now(), "rebuilt_at": None})
 
 
@@ -107,4 +126,4 @@ def _write(connection, owner_id: str, values: dict) -> None:
         connection.execute(update)
 
 
-__all__ = ["CardSnapshot", "card_rebuilt_at", "clear_user_card", "get_user_card", "mark_card_due", "read_user_card", "set_user_card"]
+__all__ = ["CardSnapshot", "card_rebuilt_at", "clear_user_card", "get_user_card", "hold_user_card", "mark_card_due", "read_user_card", "set_user_card"]

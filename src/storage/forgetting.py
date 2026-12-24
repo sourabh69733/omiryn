@@ -40,7 +40,7 @@ from .schema import (
     thread_operation_applications,
 )
 from .upload_digests import clear_digest_reading
-from .user_cards import clear_user_card
+from .user_cards import clear_user_card, hold_user_card
 from .utils import _require_user_id
 
 logger = logging.getLogger(__name__)
@@ -76,10 +76,12 @@ def forget_memory_source(connection, owner_id: str, memory_id: str) -> Forgotten
     """Forget where a memory came from; its own row is the caller's. Follow with drop_proof after
     the transaction."""
     proof = memory_proof(connection, owner_id, memory_id)
+    # All chats, always in the same order, then the card, then the rest, like every forget: two
+    # requests never wait for each other.
+    locked = {conversation_id: lock_messages(connection, owner_id, conversation_id) for conversation_id in sorted(proof)}
+    clear_user_card(connection, owner_id)
     chats: Forgotten = {}
-    # Always in the same order, so two requests never wait for each other's chat.
-    for conversation_id in sorted(proof):
-        messages = lock_messages(connection, owner_id, conversation_id)
+    for conversation_id, messages in locked.items():
         if messages is None:
             continue
         chats[conversation_id] = mark_forgotten(messages, proof[conversation_id])
@@ -91,7 +93,6 @@ def forget_memory_source(connection, owner_id: str, memory_id: str) -> Forgotten
             agent_open_questions.c.about_memory_ids.contains(memory_id, autoescape=True),
         )
     )
-    clear_user_card(connection, owner_id)
     return chats
 
 
@@ -183,6 +184,7 @@ def sweep_forgotten(user_id: str, conversation_id: str) -> None:
     owner_id = _require_user_id(user_id, "conversation")
     with ENGINE.begin() as connection:
         messages = lock_messages(connection, owner_id, conversation_id)
+        hold_user_card(connection, owner_id)
         indexes = None if messages is None else gone_places(messages)
         if indexes is None or indexes:
             # A rejected memory keeps its proof (the user can look at it), so only deleted messages
