@@ -25,6 +25,8 @@ _RESTORED = f"agree:{MemoryStatus.RETRACTED.value}"
 # A run stamps a memory just before it is saved, so one stamped a moment before the rejection may
 # have been saved after it.
 _STILL_SAVING = timedelta(seconds=10)
+# What agent/feedback/rating_memory.py saves its memories as.
+RATING_EXTRACTOR = "reply_ratings"
 
 
 def why_not_restorable(connection, memory: Any, proof_left: bool, now: datetime) -> str | None:
@@ -44,7 +46,8 @@ def why_not_restorable(connection, memory: Any, proof_left: bool, now: datetime)
         # every reply.
         if not same_label and not (_is_how_to_talk(other) and _is_how_to_talk(memory)):
             continue
-        if _aware(other["created_at"]) > rejected_at - _STILL_SAVING or _restored_since(connection, other, rejected_at):
+        came_since = _aware(other["created_at"]) > rejected_at - _STILL_SAVING or _restored_since(connection, other, rejected_at)
+        if came_since and not _stood_together(connection, memory, other):
             if same_label:
                 return "Omi has since learned something else about this, so it can't be brought back. If that is wrong, mark it as not true first."
             return "Omi has since learned something else about how to talk to you, and the two might not fit together. Tell Omi in chat how you want it."
@@ -95,12 +98,26 @@ def _restored_since(connection, memory: Any, moment: datetime) -> bool:
     return any(review["rating"] == _RESTORED and _aware(review["created_at"]) > moment for review in _reviews(connection, memory))
 
 
+def _stood_together(connection, memory: Any, other: Any) -> bool:
+    """Whether both were in use at one time: each was there before the other was first rejected."""
+    return all(
+        first_rejected is None or _aware(later["created_at"]) <= first_rejected - _STILL_SAVING
+        for later, first_rejected in ((other, _first_rejected(connection, memory)), (memory, _first_rejected(connection, other)))
+    )
+
+
+def _first_rejected(connection, memory: Any) -> datetime | None:
+    times = [_aware(review["created_at"]) for review in _reviews(connection, memory) if review["rating"].startswith("disagree")]
+    return min(times, default=None)
+
+
 def _has_ended(memory: Any, now: datetime) -> bool:
     return memory["valid_until"] is not None and _aware(memory["valid_until"]) <= now
 
 
 def _is_how_to_talk(memory: Any) -> bool:
-    return memory["kind"] == MemoryKind.PROCEDURAL.value
+    """A request of the user's. One made from ratings says what they did, not what they want."""
+    return memory["kind"] == MemoryKind.PROCEDURAL.value and memory["extractor"] != RATING_EXTRACTOR
 
 
 def _label(memory: Any) -> str:

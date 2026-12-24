@@ -14,6 +14,7 @@ from typing import Any
 from agent.shared.forgotten import without_forgotten
 from agent.shared.clock import utc_now
 from agent.shared.timeline import parse_time
+from storage.memory_restore import RATING_EXTRACTOR
 from storage import (
     create_agent_memory,
     delete_agent_memory,
@@ -25,7 +26,7 @@ from storage import (
 # Same reason on this many replies within the window makes it lasting.
 RATINGS_FOR_MEMORY = 2
 WINDOW_DAYS = 30
-EXTRACTOR = "reply_ratings"
+EXTRACTOR = RATING_EXTRACTOR
 _KEY_PREFIX = "reply_rating:"
 # What each reason in the Bad reply menu says about the reply.
 _REASON_WORDS = {

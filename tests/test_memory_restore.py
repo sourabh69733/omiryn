@@ -40,6 +40,7 @@ from storage import (
 )
 from storage.database import ENGINE
 from storage.memories import apply_agent_memory_operation_batch
+from storage.memory_chat_changes import note_changed_in_chat
 from storage.memory_processing import claim_user_background_lease, release_user_background_lease
 from storage.schema import agent_memories, agent_memory_reviews, memory_operation_applications
 from storage.user_cards import card_rebuilt_at, read_user_card
@@ -237,6 +238,33 @@ class MemoryRestoreTest(unittest.IsolatedAsyncioTestCase):
             connection.execute(agent_memory_reviews.delete().where(agent_memory_reviews.c.rating == "changed_in_chat"))
         self._stays("chat")
 
+    def test_the_link_leaves_its_note_when_the_newer_memory_goes(self) -> None:
+        for way in ("memory", "chat"):
+            with self.subTest(way):
+                reset_db()
+                _chat(TURNS)
+                _chat(TURNS, "other-chat")
+                home = _memory("home.city", HOME, chat="other-chat")
+                _in_chat("supersede", home)
+                with ENGINE.begin() as connection:
+                    connection.execute(memory_operation_applications.delete())
+                if way == "chat":
+                    delete_conversation(CHAT, USER)
+                else:
+                    forget_memory(next(memory["id"] for memory in list_agent_memories(USER) if memory["id"] != home), USER)
+                self.assertEqual(self._tap("disagree", home).json()["feedback"]["review_count"], 1)
+                _as_before_this_change()
+                self._stays("chat", home)
+
+    def test_the_note_is_kept_once_and_only_for_the_users_own_memory(self) -> None:
+        _chat(TURNS, "their-chat", OTHER)
+        theirs = _memory("home.city", HOME, chat="their-chat", user=OTHER)
+        with ENGINE.begin() as connection:
+            for _ in range(2):
+                note_changed_in_chat(connection, USER, {self.home, theirs, "gone"})
+            rows = connection.execute(agent_memory_reviews.select()).mappings().all()
+        self.assertEqual([(row["user_id"], row["memory_id"], row["comment"]) for row in rows], [(USER, self.home, None)])
+
     def test_one_rejected_after_the_first_look_is_not_brought_back_without_the_lease(self) -> None:
         from storage import memory_reviews
 
@@ -270,6 +298,8 @@ class MemoryRestoreTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual((response.status_code, self._status(home)), (409 if operation == "retract" else 200, after))
                     else:
                         self.assertEqual(self._status(home), "retracted")
+                        # It was in use when the user tapped, so its messages are forgotten too.
+                        self.assertTrue(get_conversation(CHAT, USER)["messages"][0].get("forgotten_at"))
                         self._stays("chat", home)
                     self.assertNotIn(HOME, [memory["statement"] for memory in list_agent_memories(USER) if memory["status"] == "active"])
 
@@ -325,14 +355,17 @@ class MemoryRestoreTest(unittest.IsolatedAsyncioTestCase):
         self._stays("something else", newer)
 
     def test_never_beside_one_that_came_back_since(self) -> None:
+        """Pune was rejected before Mumbai was learned, so the two were never in use together."""
+        self._tap("disagree")
         newer = _memory("home.city", "Lives in Mumbai", 2)
+        now = utc_now()
         with ENGINE.begin() as connection:
-            connection.execute(agent_memories.update().values(created_at=utc_now() - timedelta(hours=1)))
-        with patch("storage.memory_restore._STILL_SAVING", timedelta(0)):
-            self._tap("disagree", newer)
-            self._tap("disagree")
-            self.assertEqual(self._tap("agree").json()["status"], "active")
-            self._stays("something else", newer)
+            connection.execute(agent_memory_reviews.update().values(created_at=now - timedelta(hours=2)))
+            for memory, hours in ((self.home, 3), (newer, 1)):
+                connection.execute(agent_memories.update().where(agent_memories.c.id == memory).values(created_at=now - timedelta(hours=hours)))
+        self._tap("disagree", newer)
+        self.assertEqual(self._tap("agree").json()["status"], "active")
+        self._stays("something else", newer)
 
     def test_the_same_fact_learned_again_is_not_doubled(self) -> None:
         self._tap("disagree")
@@ -367,6 +400,23 @@ class MemoryRestoreTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self._tap("agree").json()["status"], "active")
         self._tap("disagree", english)
         self.assertEqual(self._tap("agree", hindi).json()["status"], "active")
+
+    def test_two_that_stood_side_by_side_can_both_come_back(self) -> None:
+        for labels in (("how_to_talk.short", "how_to_talk.sam"), ("friend.close", "friend.close")):
+            with self.subTest(labels):
+                reset_db()
+                _chat(TURNS)
+                pair = [_memory(label, name, kind="procedural") for label, name in zip(labels, ("Keep it short", "Call me Sam"))]
+                with ENGINE.begin() as connection:
+                    connection.execute(agent_memories.update().values(created_at=utc_now() - timedelta(hours=1)))
+                for rating, status in (("disagree", "retracted"), ("agree", "active"), ("disagree", "retracted"), ("agree", "active")):
+                    self.assertEqual([self._tap(rating, memory).json().get("status") for memory in pair], [status] * 2)
+
+    def test_a_rating_memory_is_no_newer_request(self) -> None:
+        sam = _memory("how_to_talk.sam", "Call me Sam", kind="procedural")
+        self._tap("disagree", sam)
+        _memory("reply_rating:too_much", "Rated replies down for being too long", 2, kind="procedural", extractor="reply_ratings")
+        self.assertEqual(self._tap("agree", sam).json()["status"], "active")
 
     def test_a_rating_memory_needs_its_ratings(self) -> None:
         replies = [{"role": "assistant", "content": "A long reply."} if at in (1, 3) else turn for at, turn in enumerate(TURNS)]

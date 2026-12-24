@@ -68,9 +68,11 @@ def review_agent_memory(
         if lease is None:
             raise MemoryNotRestorableError(_BUSY)
     try:
-        for _ in range(_TRIES):
+        for attempt in range(_TRIES):
             try:
-                return _review(owner_id, memory_id, normalized_rating, normalized_reasons, normalized_comment, may_restore=lease is not None)
+                return _review(
+                    owner_id, memory_id, normalized_rating, normalized_reasons, normalized_comment, may_restore=lease is not None, was_in_use=attempt > 0
+                )
             except _ChangedMeanwhileError:
                 # A run on another chat replaced or retracted it: review what it is now.
                 continue
@@ -80,7 +82,7 @@ def review_agent_memory(
             release_user_background_lease(owner_id, lease)
 
 
-def _review(owner_id: str, memory_id: str, rating: str, reasons: list[str], comment: str | None, *, may_restore: bool) -> dict[str, Any] | None:
+def _review(owner_id: str, memory_id: str, rating: str, reasons: list[str], comment: str | None, *, may_restore: bool, was_in_use: bool) -> dict[str, Any] | None:
     forgotten: dict[str, set[int]] = {}
     with ENGINE.begin() as connection:
         # The chats before the memory, like every forget: two reviews of it, or a review and a
@@ -110,8 +112,9 @@ def _review(owner_id: str, memory_id: str, rating: str, reasons: list[str], comm
                 "updated_at": now,
             }
         elif rating == "disagree":
-            if found != MemoryStatus.RETRACTED.value:
-                # Said again of one already rejected, there is nothing left to forget.
+            if found != MemoryStatus.RETRACTED.value or was_in_use:
+                # Said again of one already rejected, there is nothing left to forget; one that chat
+                # retracted while the user tapped still has it all.
                 forgotten = forget_memory_source(connection, owner_id, memory_id)
             update_values = {
                 "status": MemoryStatus.RETRACTED.value,
