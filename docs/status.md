@@ -1,14 +1,15 @@
 # Status
 
-Updated: 2026-12-24
+Updated: 2026-12-25
 
 Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
-- Rows left after an account is deleted (a background job that ends late could still save one): fixed in local_f59a6f7c on branch `claude/busy-hawking-6d76fa` at 7fac8101. Checked by the manager on 2026-12-24: full gate passes on `main` plus the fix (2,268 tests); in my own Postgres races with late saves the old code left 41 rows in 100 races, the fixed code none in 362, with no deadlock. Merged into local `main` on 2026-12-24 (your yes, 573e16dc), the same code the gate passed on. Not deployed. Still open: after "Clear Omi", a model call already running can save some things from the cleared chats.
-- Database deadlock on Postgres when a message or memory is deleted while another change runs (the delete fails): fixed in local_41fd9f43 on branch `claude/forget-lock-order` at 9049e6f8. Checked by the manager on 2026-12-24: full gate passes on `main` plus the fix; in my own races on Postgres 16 the old code deadlocked in 22 of 352, the fixed code in 0 of 708, and nothing deleted was left behind. Merged into local `main` on 2026-12-24 (your yes, 06f9f66b), the same code the gate passed on. Not pushed, not deployed.
-- "Bring it back" on a rejected memory now really restores it, or says why it can't. Built in local_41fd9f43, checked by the manager (full gate passes, 2,223 tests; restore tried through the real API), merged into local `main` on 2026-12-24 (your yes, ce589f63), the same code the gate passed on. Not pushed, not deployed. Not tested: real models, the final page wording in a browser. Known and left: it refuses when Omi has since learned another fact under the same label, even if both are true.
+- "Clear Omi" gap (a model call already running at a clear can still save some things from the cleared chats): fix started on 2026-12-25 (your yes) in local_f59a6f7c, on a new branch from `main`. Not merged without your yes.
+- Rows left after an account is deleted (a background job that ends late could still save one): fixed in local_f59a6f7c on branch `claude/busy-hawking-6d76fa` at 7fac8101. Checked by the manager on 2026-12-24: full gate passes on `main` plus the fix (2,268 tests); in my own Postgres races with late saves the old code left 41 rows in 100 races, the fixed code none in 362, with no deadlock. Merged into local `main` on 2026-12-24 (your yes, 573e16dc), the same code the gate passed on. Pushed on 2026-12-25, not deployed.
+- Database deadlock on Postgres when a message or memory is deleted while another change runs (the delete fails): fixed in local_41fd9f43 on branch `claude/forget-lock-order` at 9049e6f8. Checked by the manager on 2026-12-24: full gate passes on `main` plus the fix; in my own races on Postgres 16 the old code deadlocked in 22 of 352, the fixed code in 0 of 708, and nothing deleted was left behind. Merged into local `main` on 2026-12-24 (your yes, 06f9f66b), the same code the gate passed on. Pushed on 2026-12-24, not deployed.
+- "Bring it back" on a rejected memory now really restores it, or says why it can't. Built in local_41fd9f43, checked by the manager (full gate passes, 2,223 tests; restore tried through the real API), merged into local `main` on 2026-12-24 (your yes, ce589f63), the same code the gate passed on. Pushed on 2026-12-24, not deployed. Not tested: real models, the final page wording in a browser. Known and left: it refuses when Omi has since learned another fact under the same label, even if both are true.
 - Merged on 2026-12-22 (your yes): `feature/ask-my-ai` into local `main` as `b9eeb696`, the same code the full gate passed on (2,060 tests). Not pushed, not deployed.
 - Review and testing, 2026-12-22: share links, memory, replies and crisis read by three reviewers; top findings re-run by the manager, two of them in the running app. 44 findings: 4 serious (all memory), the rest medium or low. Nothing private reaches a link visitor. Not tested: real models, Postgres, the live server.
 - Fixes from that review (your yes, 2026-12-22), done in local_41fd9f43 on branch `claude/review-fixes` at db2069db. Checked by the manager on 2026-12-24: full gate passes on a copy of this branch plus the fixes (2,186 tests), the review's probes come out right except the known repeat below, no crisis test message lost its flag, a provider outage no longer loses facts, and 24 of 24 of my own card cases are right. Merged on 2026-12-24 (your yes) into `feature/ask-my-ai` (b6742503) and local `main` (fd70feb7), the same code the gate passed on. Pushed on 2026-12-24 (not by this manager), not deployed. Not tested: real models, real Telegram and WhatsApp; Postgres only for the locking. Known and left: a crash between two saves can repeat a memory; the card filter compares words, so a rejected fact in quite different words can stay. The 13 share link findings wait; needed before that feature is switched on.
@@ -41,7 +42,7 @@ its own doc, linked from the item.
 - Outreach drafts in `docs/growth/reach-queue.md` (local only): about 12 post drafts still say Omi follows up or checks in on plans and finds places nearby. Have them reworded too, before any post goes out?
 - Privacy and Terms: the worker changed their wording (places, introductions, Telegram and WhatsApp "may not be available to you yet") and dated both December 19, 2026. Legal text, so read it.
 - Safety page: it still has a Consent section about "deeper connection" and meeting in person. Keep it, or reword it?
-- The GitHub repo is public. Should it be private? Everything pushed to `main` and `feature/ask-my-ai` since `52593c5b` was scanned on 2026-12-24, full history: no keys, passwords, outreach names, phone numbers, home folder paths or real chats found. Your Gmail is in it, and was public before. These planning notes are public too. The push came from the Sync button in VSCodium, which sends whatever is committed.
+- The GitHub repo is public. Should it be private? Everything pushed to `main` and `feature/ask-my-ai` since `52593c5b`, up to the push of 2026-12-25 00:07 (`8e44cd41`), was scanned: no keys, passwords, outreach names, phone numbers, home folder paths or real chats found. Your Gmail is in it, and was public before. These planning notes are public too. The first push came from the Sync button in VSCodium, which sends whatever is committed; the two after it were not made by this manager either.
 - Read the real crisis replies before real users see them (`.claude/worktrees/crisis-replies-fix/reports/evals/2026-12-17/194034__crisis.md`, local only).
 - Old growth worktree: may its two unfinished edits be undone? The finished work is merged.
 - Go-ahead to deploy to the old `omiryn` project (it is the live one), after the landing fixes are merged and the branch is in `main`.
@@ -59,7 +60,7 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
-- local_f59a6f7c: no rows left after an account is deleted, idle; done and merged.
+- local_f59a6f7c: closing the "Clear Omi" gap, working; its account delete fix is merged.
 - local_41fd9f43: deadlock fix, "Bring it back" and the review fixes, idle; done and merged.
 - local_d3979f54: research on the creator link idea, idle; done and checked.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
