@@ -35,7 +35,7 @@ from .schema import (
     agent_memory_reviews,
     memory_operation_applications,
 )
-from .user_cards import clear_user_card
+from .user_cards import clear_user_card, hold_user_card
 from .utils import _isoformat_utc, _protect_text, _require_user_id, _unprotect_text
 
 
@@ -282,6 +282,8 @@ def apply_agent_memory_operation_batch(
             _validate_idempotent_retry(existing, operations)
             return _batch_result(connection, existing, idempotent=True)
 
+        # It changes several memories, also of other chats.
+        hold_user_card(connection, user_id)
         targeted: set[str] = set()
         for operation in operations:
             target_id = _optional_text(operation.get("target_memory_id"))
