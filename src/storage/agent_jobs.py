@@ -13,6 +13,7 @@ from uuid import uuid4
 from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
+from .chat_lock import hold_chat_or_account
 from .database import ENGINE
 from .schema import agent_jobs
 from .utils import _require_user_id
@@ -34,8 +35,11 @@ def schedule_agent_job(
     run_after: datetime,
     now: datetime,
     payload: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Create the job, or move its run_after if one with this key already exists.
+    for_user: bool = True,
+) -> dict[str, Any] | None:
+    """Create the job, or move its run_after if one with this key already exists. None, and nothing
+    saved, when the account is gone. `for_user=False`: the job is the app's own and `user_id` only
+    a label.
 
     `payload` holds the small facts the job needs (ids, a day number), never message text.
 
@@ -45,6 +49,8 @@ def schedule_agent_job(
     owner_id = _require_user_id(user_id, "agent job")
     run_after_utc, now_utc = _utc(run_after), _utc(now)
     with ENGINE.begin() as connection:
+        if for_user and not hold_chat_or_account(connection, conversation_id, owner_id):
+            return None
         existing = connection.execute(
             select(agent_jobs).where(agent_jobs.c.dedupe_key == dedupe_key)
         ).mappings().first()

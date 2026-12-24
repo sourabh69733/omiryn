@@ -317,7 +317,7 @@ class LockOrderTest(unittest.TestCase):
                 with ENGINE.begin() as connection:
                     left = [
                         table.name for table in schema.metadata.sorted_tables
-                        if "user_id" in table.c and table.name != "agent_jobs" and connection.execute(select(table.c.user_id).where(table.c.user_id == USER)).first()
+                        if "user_id" in table.c and connection.execute(select(table.c.user_id).where(table.c.user_id == USER)).first()
                     ]
                 self.assertEqual(left, [])
 
