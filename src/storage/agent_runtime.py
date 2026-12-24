@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 
 from security.encryption import decrypt_json, maybe_encrypt_json
 
+from .chat_lock import hold_chat_or_account
 from .database import ENGINE
 from .schema import (
     agent_context_snapshots,
@@ -91,6 +92,7 @@ def _agent_message_feedback_from_row(row: Any) -> dict[str, Any]:
 
 
 def save_agent_usage_event(event: dict[str, Any]) -> None:
+    """Saves nothing when the account is gone."""
     user_id = _require_user_id(
         event.get("user_id") or _conversation_user_id(event.get("conversation_id")),
         "agent usage event",
@@ -136,10 +138,13 @@ def save_agent_usage_event(event: dict[str, Any]) -> None:
     if event.get("created_at") is not None:
         payload["created_at"] = event["created_at"]
     with ENGINE.begin() as connection:
+        if not hold_chat_or_account(connection, payload["conversation_id"], user_id):
+            return
         connection.execute(agent_usage_events.insert().values(**payload))
 
 
-def save_agent_trace(trace: dict[str, Any]) -> dict[str, Any]:
+def save_agent_trace(trace: dict[str, Any]) -> dict[str, Any] | None:
+    """None, and nothing saved, when the account is gone."""
     user_id = _require_user_id(
         trace.get("user_id") or _conversation_user_id(trace.get("conversation_id")),
         "agent trace",
@@ -156,6 +161,8 @@ def save_agent_trace(trace: dict[str, Any]) -> dict[str, Any]:
         "summary_json": maybe_encrypt_json(user_id, trace.get("summary") or {}),
     }
     with ENGINE.begin() as connection:
+        if not hold_chat_or_account(connection, payload["conversation_id"], user_id):
+            return None
         connection.execute(agent_traces.insert().values(**payload))
         row = connection.execute(
             select(agent_traces).where(agent_traces.c.id == payload["id"])
@@ -196,7 +203,8 @@ def finish_agent_trace(
     return _agent_trace_from_row(row) if row else None
 
 
-def save_agent_trace_step(step: dict[str, Any]) -> dict[str, Any]:
+def save_agent_trace_step(step: dict[str, Any]) -> dict[str, Any] | None:
+    """None, and nothing saved, when the account is gone."""
     user_id = _require_user_id(
         step.get("user_id") or _conversation_user_id(step.get("conversation_id")),
         "agent trace step",
@@ -212,6 +220,8 @@ def save_agent_trace_step(step: dict[str, Any]) -> dict[str, Any]:
         "metadata_json": maybe_encrypt_json(user_id, step.get("metadata") or {}),
     }
     with ENGINE.begin() as connection:
+        if not hold_chat_or_account(connection, payload["conversation_id"], user_id):
+            return None
         connection.execute(agent_trace_steps.insert().values(**payload))
         row = connection.execute(
             select(agent_trace_steps).where(agent_trace_steps.c.id == payload["id"])
@@ -415,7 +425,8 @@ def _agent_trace_step_from_row(row: Any) -> dict[str, Any]:
     }
 
 
-def save_agent_context_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+def save_agent_context_snapshot(snapshot: dict[str, Any]) -> dict[str, Any] | None:
+    """None, and nothing saved, when the account is gone."""
     user_id = _require_user_id(
         snapshot.get("user_id") or _conversation_user_id(snapshot.get("conversation_id")),
         "agent context snapshot",
@@ -429,6 +440,8 @@ def save_agent_context_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
         "context_json": maybe_encrypt_json(user_id, _snapshot_memory_pointers(snapshot.get("context"))),
     }
     with ENGINE.begin() as connection:
+        if not hold_chat_or_account(connection, payload["conversation_id"], user_id):
+            return None
         connection.execute(agent_context_snapshots.insert().values(**payload))
         row = connection.execute(
             select(agent_context_snapshots).where(agent_context_snapshots.c.id == payload["id"])
