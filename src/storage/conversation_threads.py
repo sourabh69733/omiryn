@@ -180,7 +180,7 @@ def prune_threads_from_missing_chats(user_id: str) -> int:
         gone = referenced - existing
         if not gone:
             return 0
-        hold_user_card(connection, owner_id)
+        hold_user_card(connection, owner_id, create=False)
         return _delete_threads_only_from(connection, owner_id, gone)
 
 

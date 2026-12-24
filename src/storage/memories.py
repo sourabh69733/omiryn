@@ -185,8 +185,11 @@ def update_agent_memory_allowed_uses(
             agent_memories.update().where(*owned).values(allowed_uses_json=normalized, updated_at=func.now())
         )
         row = connection.execute(select(agent_memories).where(*owned)).mappings().first()
-        # None when it was deleted while this waited for the card.
-        return _memory_from_row(connection, row) if row else None
+        if row is None:
+            # Deleted while this waited for the card, maybe with the account: keep no new card row.
+            connection.rollback()
+            return None
+        return _memory_from_row(connection, row)
 
 
 def delete_agent_memory(memory_id: str, user_id: str) -> bool:
@@ -194,7 +197,14 @@ def delete_agent_memory(memory_id: str, user_id: str) -> bool:
     one forgetting it, use forgetting.forget_memory: what was made from it has to go too."""
     owner_id = _require_user_id(user_id, "agent memory")
     with ENGINE.begin() as connection:
-        return _delete_memory_rows(connection, memory_id, owner_id)
+        if connection.execute(select(agent_memories.c.id).where(agent_memories.c.id == memory_id, agent_memories.c.user_id == owner_id)).first() is None:
+            return False
+        hold_user_card(connection, owner_id)
+        deleted = _delete_memory_rows(connection, memory_id, owner_id)
+        if not deleted:
+            # Deleted while this waited for the card, maybe with the account: keep no new card row.
+            connection.rollback()
+        return deleted
 
 
 def _delete_memory_rows(connection, memory_id: str, owner_id: str) -> bool:

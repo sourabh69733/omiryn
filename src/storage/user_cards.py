@@ -65,15 +65,16 @@ def set_user_card(user_id: str, card: str, *, rebuilt: bool = False, over: CardS
     return True
 
 
-def hold_user_card(connection, owner_id: str) -> None:
+def hold_user_card(connection, owner_id: str, *, create: bool = True) -> None:
     """Hold everything Omi knows about this user until the transaction ends, card unchanged.
 
     Rows that several chats can reach (memories, their log, questions, notes, topics) are touched
     only under this, taken right after the chats and before anything else. Two transactions that
     take them in their own order can wait for each other, and Postgres then ends one. The row is
-    made when there is none: one that is missing holds nobody back.
+    made when there is none, because one that is missing holds nobody back. `create=False` is for a
+    caller that may run for a deleted account: no row of that user comes back.
     """
-    while _row(connection, owner_id, lock=True) is None:
+    while _row(connection, owner_id, lock=True) is None and create:
         try:
             with connection.begin_nested():
                 connection.execute(agent_user_cards.insert().values(user_id=owner_id, card="", updated_at=utc_now()))
