@@ -79,6 +79,7 @@ from storage import (
     save_agent_usage_event,
     save_feedback_submission,
     save_public_event,
+    save_setup_basics,
     save_public_lead,
     save_user_profile,
     save_whatsapp_import_bundle,
@@ -712,6 +713,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertNotIn("location=India", prompt)
 
     def test_agent_user_context_uses_detected_city_before_country_default(self) -> None:
+        save_setup_basics("user-a", "Asha")
         user = CurrentUser(id="user-a", email="a@example.com", display_name="Sourabh")
         upsert_profile_fact(
             {
@@ -797,6 +799,8 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(len(data["style_sources"]), 1)
 
     def test_profile_facts_are_grouped_and_scoped_to_user(self) -> None:
+        save_setup_basics("user-a", "Asha")
+        save_setup_basics("user-b", "Asha")
         async def user_a() -> CurrentUser:
             return CurrentUser(id="user-a", email="a@example.com")
 
@@ -839,6 +843,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertNotIn("values", data["groups"])
 
     def test_user_can_delete_own_profile_fact(self) -> None:
+        save_setup_basics("user-a", "Asha")
         async def signed_in_user() -> CurrentUser:
             return CurrentUser(id="user-a", email="a@example.com")
 
@@ -866,6 +871,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(list_data_point_feedback(user_id="user-a"), [])
 
     def test_user_cannot_delete_another_users_profile_fact(self) -> None:
+        save_setup_basics("user-b", "Asha")
         async def user_a() -> CurrentUser:
             return CurrentUser(id="user-a", email="a@example.com")
 
@@ -1202,6 +1208,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertIsNotNone(get_agent_memory(memory["id"], "another-user"))
 
     def test_user_can_correct_own_profile_fact(self) -> None:
+        save_setup_basics("user-a", "Asha")
         async def signed_in_user() -> CurrentUser:
             return CurrentUser(id="user-a", email="a@example.com")
 
@@ -1238,6 +1245,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(feedback[0]["reason"], "user_corrected")
 
     def test_user_cannot_correct_another_users_profile_fact(self) -> None:
+        save_setup_basics("user-b", "Asha")
         async def user_a() -> CurrentUser:
             return CurrentUser(id="user-a", email="a@example.com")
 
@@ -1264,6 +1272,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         )
 
     def test_user_can_limit_profile_fact_usage_without_changing_confidence(self) -> None:
+        save_setup_basics("test-user", "Asha")
         fact = upsert_profile_fact(
             {
                 "user_id": "test-user",
@@ -1296,6 +1305,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(list_data_point_feedback(user_id="test-user"), [])
 
     def test_data_point_feedback_is_saved_and_returned_with_raw_points(self) -> None:
+        save_setup_basics("user-a", "Asha")
         async def signed_in_user() -> CurrentUser:
             return CurrentUser(id="user-a", email="a@example.com")
 
@@ -1375,6 +1385,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(profile_response.json()["data_point_feedback_summary"]["agree"], 1)
 
     def test_data_point_feedback_is_scoped_to_current_user(self) -> None:
+        save_setup_basics("user-a", "Asha")
         async def user_b() -> CurrentUser:
             return CurrentUser(id="user-b", email="b@example.com")
 
@@ -1399,6 +1410,8 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(list_data_point_feedback(), [])
 
     def test_data_point_extraction_debug_stores_review_decisions(self) -> None:
+        save_setup_basics("user-a", "Asha")
+        save_setup_basics("user-b", "Asha")
         saved = save_data_point_extraction_debug(
             {
                 "user_id": "user-a",
@@ -1449,6 +1462,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(approved_rows, [])
 
     def test_profile_fact_upsert_merges_evidence_and_confidence(self) -> None:
+        save_setup_basics("user-a", "Asha")
         upsert_profile_fact(
             {
                 "user_id": "user-a",
@@ -1486,6 +1500,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(len(facts[0]["evidence"]), 2)
 
     def test_profile_fact_duplicates_are_deduped_and_evidence_text_is_normalized(self) -> None:
+        save_setup_basics("user-a", "Asha")
         upsert_profile_fact(
             {
                 "user_id": "user-a",
@@ -1525,6 +1540,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertIn("I am using dating apps right now.", evidence_texts)
 
     def test_profile_fact_label_case_dedupes_across_model_categories_at_write_time(self) -> None:
+        save_setup_basics("user-a", "Asha")
         first = upsert_profile_fact(
             {
                 "user_id": "user-a",
@@ -1568,6 +1584,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(len(facts[0]["evidence"]), 1)
 
     def test_duplicate_profile_fact_merges_unique_structured_value_items(self) -> None:
+        save_setup_basics("user-a", "Asha")
         first = upsert_profile_fact(
             {
                 "user_id": "user-a",
@@ -1596,6 +1613,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         )
 
     def test_profile_fact_aliases_merge_at_write_time(self) -> None:
+        save_setup_basics("user-a", "Asha")
         first = upsert_profile_fact(
             {
                 "user_id": "user-a",
@@ -1629,6 +1647,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(len(facts[0]["evidence"]), 2)
 
     def test_rejected_profile_fact_alias_stays_rejected_on_duplicate_upsert(self) -> None:
+        save_setup_basics("user-a", "Asha")
         fact = upsert_profile_fact(
             {
                 "user_id": "user-a",
@@ -1670,6 +1689,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertLessEqual(duplicate["confidence"], 0.2)
 
     def test_raw_profile_data_points_are_env_gated(self) -> None:
+        save_setup_basics("user-a", "Asha")
         upsert_profile_fact(
             {
                 "user_id": "user-a",
@@ -1885,6 +1905,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         )
 
     def test_data_point_extraction_does_not_reprocess_processed_window(self) -> None:
+        save_setup_basics("user-a", "Asha")
         save_data_point_extraction_debug(
             {
                 "user_id": "user-a",
@@ -2434,6 +2455,8 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(limits["groq_tpm"], 6000)
 
     def test_main_usage_dashboard_is_user_scoped(self) -> None:
+        save_setup_basics("user-a", "Asha")
+        save_setup_basics("user-b", "Asha")
         async def signed_in_user() -> CurrentUser:
             return CurrentUser(id="user-b", email="b@example.com")
 
@@ -2684,6 +2707,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertTrue(detail["conversations"][0]["latest_agent_trace"])
 
     def test_usage_event_does_not_store_message_text_from_provider_error(self) -> None:
+        save_setup_basics("user-a", "Asha")
         _record_usage_event(
             conversation_id=None,
             request_kind="chat_reply",
@@ -2709,6 +2733,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertNotIn("secret user message", "\n".join(captured.output))
 
     def test_admin_usage_dashboard_response_matches_usage_contract(self) -> None:
+        save_setup_basics("user-a", "Asha")
         save_agent_usage_event(
             {
                 "user_id": "user-a",

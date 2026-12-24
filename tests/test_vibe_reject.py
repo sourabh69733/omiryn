@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from agent.memory_engine.memories.vibe import proof_after_rejection, rejected_texts
-from storage import get_vibe_card, reset_db, update_vibe_card
+from storage import get_vibe_card, reset_db, save_setup_basics, update_vibe_card
 
 
 def proof(index: int, sent_at: datetime | None) -> dict:
@@ -50,6 +50,7 @@ class ProofAfterRejectionTest(unittest.TestCase):
 class RejectStorageTest(unittest.TestCase):
     def setUp(self) -> None:
         reset_db()
+        save_setup_basics("reject-user", "Asha")
         update_vibe_card("reject-user", {"humor": {"text": "Dark jokes.", "evidence": [proof(1, OLD)]}})
 
     def test_reject_removes_the_line_and_remembers_it(self) -> None:
