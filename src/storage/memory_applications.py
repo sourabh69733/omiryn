@@ -18,6 +18,7 @@ from .profile_facts import (
     _upsert_profile_fact_in_transaction,
 )
 from .schema import memory_operation_applications, profile_facts
+from .user_cards import hold_user_card
 from .utils import _isoformat_utc, _require_user_id
 
 _APPLIED_OPERATIONS = {"add", "reinforce"}
@@ -39,6 +40,8 @@ def apply_memory_operation_batch(payload: dict[str, Any]) -> dict[str, Any]:
 
     with ENGINE.begin() as connection:
         lock_own_chat(connection, conversation_id, user_id)
+        # A fact can come from another chat or an upload.
+        hold_user_card(connection, user_id)
         existing_rows = _batch_rows(connection, user_id, conversation_id, batch_key)
         if existing_rows:
             _validate_idempotent_retry(existing_rows, operations)
