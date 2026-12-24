@@ -297,3 +297,12 @@ What broke: "Feels right" on a rejected memory answered 200 and left it rejected
 Fix: tests/test_memory_restore.py::MemoryRestoreTest::test_feels_right_brings_back_what_the_user_rejected
 Rule: when a request changes nothing it was asked for, answer with an error that says why; and store the state a review found, or nobody can tell later what it did
 ```
+
+### A review saved the status it had read, not the one that was there
+
+```text
+2026-12-24 | found in: review
+What broke: "Feels right" on an active memory wrote status=active back, so a run on another chat that replaced the memory in between was undone and both facts were active
+Fix: tests/test_memory_restore.py::MemoryRestoreTest::test_chat_changing_it_during_a_review_wins
+Rule: a lock on one chat does not cover a memory; write a status only where the row still has the one you read, and start over when it does not
+```
