@@ -216,6 +216,8 @@ _OMI_TABLES = (
     agent_self_notes,
     agent_open_questions,
     agent_jobs,
+    # Written by a model from a chat; no column tells those from one that was sent in.
+    draft_profiles,
     # The card is made from what Omi learned, and links answer from the card.
     share_questions,
     share_links,
