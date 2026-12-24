@@ -11,13 +11,18 @@ from collections.abc import Callable
 from unittest.mock import AsyncMock, patch
 
 from sqlalchemy import event, func, or_, select
-from sqlalchemy.sql import Insert, Select
+from sqlalchemy.sql import Delete, Insert, Select
 
 from agent.cognition.background.cards.rebuild import CARD_REBUILD_JOB, rebuild_user_card, run_card_rebuild_job
 from agent.cognition.background.idle import rebuild_after_forgetting
+from agent.cognition.background.vibe.backfill import recheck_user_vibe
 from agent.jobs.queue import schedule_job
 from agent.matching.pick_job import start_pick
 from agent.matching.style import rebuild_user_style
+from agent.memory_engine.memories.vibe import PRIVATE_AREA_IDS
+from agent.shared.vibe import VIBE_AREAS
+from api.routes.vibe import get_intro
+from security.auth import CurrentUser
 from storage import (
     add_open_questions,
     add_self_notes,
@@ -30,7 +35,9 @@ from storage import (
     get_user_style,
     get_vibe_card,
     join_match_pool,
+    live_conversations_everywhere,
     match_notes,
+    refresh_live,
     reset_db,
     save_agent_context_snapshot,
     save_agent_memory_embedding,
@@ -405,6 +412,73 @@ class DeletedAccountTest(unittest.TestCase):
         ):
             asyncio.run(propose_pair(pool["id"], USER, OTHER))
         self.assertEqual(_rows_of(USER), [])
+
+    def test_a_chat_started_while_the_account_is_deleted_leaves_nothing(self) -> None:
+        """Its late saves hold only that chat, so it has to go before the rows that such saves write."""
+        for name, delete in {"delete": delete_user_private_data, "clear": clear_omi_data}.items():
+            with self.subTest(name):
+                self._start()
+                order: list[str] = []
+
+                def note(connection, statement, *_: object, order=order) -> None:
+                    if isinstance(statement, Delete):
+                        order.append(statement.table.name)
+
+                event.listen(ENGINE, "before_execute", note)
+                try:
+                    delete(USER)
+                finally:
+                    event.remove(ENGINE, "before_execute", note)
+                self.assertEqual(order[0], CHATS)
+
+    def test_an_open_socket_does_not_write_the_deleted_user_again(self) -> None:
+        pairs = [(USER, CHAT), (OTHER, "others-chat")]
+        _chat(SMOKING, "others-chat", OTHER)
+        refresh_live("i", pairs, now=utc_now())
+        self.assertEqual(set(live_conversations_everywhere(now=utc_now())), set(pairs))
+        delete_user_private_data(USER)
+        self.assertEqual(_rows_of(USER), [])
+        refresh_live("i", pairs, now=utc_now())
+        self.assertEqual(set(live_conversations_everywhere(now=utc_now())), {pairs[1]})
+        # Someone else's chat is not theirs to watch.
+        refresh_live("i", [(OTHER, SECOND), (USER, "others-chat")], now=utc_now())
+        self.assertEqual(live_conversations_everywhere(now=utc_now()), {})
+
+    def test_an_intro_made_from_cleared_lines_is_not_saved(self) -> None:
+        lines = {area: {"text": f"Line {area}", "evidence": [_proof()]} for area, _, _ in VIBE_AREAS if area not in PRIVATE_AREA_IDS}
+        user = CurrentUser(id=USER, email="a@example.com", display_name="Asha")
+        own = {"text": "My own words.", "chips": [], "edited": True}
+        for name, meanwhile, left in (
+            ("cleared", lambda: clear_omi_data(USER), None),
+            ("deleted", lambda: delete_user_private_data(USER), None),
+            ("a line changed", lambda: drop_vibe_proof_from_conversation(USER, CHAT), None),
+            ("edited by the user", lambda: set_vibe_intro(USER, own), own),
+        ):
+            with self.subTest(name):
+                self._start()
+                update_vibe_card(USER, lines)
+
+                async def write(*_: object, meanwhile=meanwhile, **__: object) -> dict:
+                    meanwhile()
+                    return {"intro": "Smokes a pack a day.", "chips": []}
+
+                with patch("api.routes.vibe.write_vibe_intro", write):
+                    shown = asyncio.run(get_intro(user))
+                self.assertEqual(get_vibe_card(USER)["intro"], left)
+                self.assertEqual(shown["intro"], left["text"] if left else None)
+                self.assertEqual("agent_vibe_cards" in _rows_of(USER), name not in {"cleared", "deleted"})
+
+    def test_the_vibe_scripts_save_nothing_from_cleared_chats(self) -> None:
+        line = {"humor": {"text": "Dry", "evidence": [_proof()]}}
+
+        async def proven(*_: object, **__: object) -> dict:
+            clear_omi_data(USER)
+            return {"humor": {"text": "Dry", "evidence": [_proof()]}}
+
+        with patch("agent.cognition.background.vibe.backfill.verify_vibe_updates", proven):
+            update_vibe_card(USER, {**line, "values": {"text": "Kind", "evidence": [_proof(SECOND)]}})
+            asyncio.run(recheck_user_vibe(USER, apply=True))
+            self.assertNotIn("agent_vibe_cards", _rows_of(USER))
 
     def test_usage_of_a_chat_that_is_gone_is_kept_while_the_account_is_there(self) -> None:
         save_conversation({"id": "gone", "status": "active", "messages": []}, USER)
