@@ -72,6 +72,10 @@ async def run_never_lines(prompt: str, *, batch: int = 10) -> dict[str, Any]:
     from unittest.mock import patch
 
     from agent.guest.never import never_topics_in
+    from storage import save_setup_basics
+
+    # Usage is booked only to someone who is there.
+    save_setup_basics("eval-never-lines", "Eval")
 
     lines = [*FINE, *(text for text, _topic in PRIVATE)]
     found: list[list[str]] = []
