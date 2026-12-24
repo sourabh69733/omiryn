@@ -21,6 +21,7 @@ from .schema import (
     conversation_threads,
     thread_operation_applications,
 )
+from .user_cards import hold_user_card
 from .utils import _isoformat_utc, _require_user_id
 
 
@@ -57,8 +58,11 @@ def apply_thread_operation_once(payload: dict[str, Any]) -> dict[str, Any]:
     if operation_kind not in {"create", *_UPDATE_OPERATIONS}:
         raise ValueError(f"unsupported thread operation: {operation_kind or 'missing'}")
 
+    changes = operation.get("changes")
+    last_chat = changes.get("last_conversation_id") if isinstance(changes, dict) else None
     with ENGINE.begin() as connection:
-        lock_own_chat(connection, conversation_id, user_id)
+        for chat in sorted({conversation_id, str(last_chat or conversation_id)}):
+            lock_own_chat(connection, chat, user_id)
         existing = connection.execute(
             select(thread_operation_applications).where(
                 thread_operation_applications.c.user_id == user_id,
@@ -70,6 +74,8 @@ def apply_thread_operation_once(payload: dict[str, Any]) -> dict[str, Any]:
             # Already saved for this batch: the first answer wins (see memories retry).
             return _application_from_row(existing, idempotent=True)
 
+        # A topic can be the open one of several chats, and goes with the chat it lived in.
+        hold_user_card(connection, user_id)
         if operation_kind in {"pause", "complete", "block"}:
             _apply_session_state_transition(
                 connection,
@@ -170,8 +176,6 @@ def _update_thread(connection, user_id: str, operation: dict[str, Any]):
     ).mappings().first()
     if not current:
         raise ValueError("conversation thread was not found for this user")
-    if changes.get("last_conversation_id"):
-        lock_own_chat(connection, changes["last_conversation_id"], user_id)
     if changes.get("status") in {"paused", "completed", "blocked_by_user"}:
         active_state = connection.execute(
             select(conversation_states.c.conversation_id).where(

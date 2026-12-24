@@ -39,6 +39,7 @@ from storage import (
     update_agent_memory_allowed_uses,
 )
 from storage.database import ENGINE
+from storage.forgetting import LockedProof
 from storage.memories import apply_agent_memory_operation_batch
 from storage.memory_chat_changes import note_changed_in_chat
 from storage.memory_processing import claim_user_background_lease, release_user_background_lease
@@ -334,7 +335,7 @@ class MemoryRestoreTest(unittest.IsolatedAsyncioTestCase):
         self._tap("disagree")
         messages = get_conversation(CHAT, USER)["messages"]
         for left in ([{**messages[0], "deleted": True, "content": ""}, *messages[1:]], []):
-            with self.subTest(left=len(left)), patch("storage.memory_reviews.lock_messages", return_value=left):
+            with self.subTest(left=len(left)), patch("storage.memory_reviews.lock_proof", return_value=LockedProof({CHAT: {0}}, {CHAT: left})):
                 self._stays("deleted")
 
     def test_one_of_two_messages_is_proof_enough(self) -> None:
@@ -492,9 +493,9 @@ class MemoryRestoreTest(unittest.IsolatedAsyncioTestCase):
         order: list[str] = []
         from storage import memory_reviews
 
-        lock, read = memory_reviews.lock_messages, memory_reviews.memory_row
+        lock, read = memory_reviews.lock_proof, memory_reviews.memory_row
         with (
-            patch.object(memory_reviews, "lock_messages", side_effect=lambda *args: (order.append("lock"), lock(*args))[1]),
+            patch.object(memory_reviews, "lock_proof", side_effect=lambda *args: (order.append("lock"), lock(*args))[1]),
             patch.object(memory_reviews, "memory_row", side_effect=lambda *args: (order.append("read"), read(*args))[1]),
         ):
             review_agent_memory(self.home, USER, "disagree")

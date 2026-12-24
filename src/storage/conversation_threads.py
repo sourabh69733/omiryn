@@ -14,6 +14,7 @@ from .schema import (
     conversation_threads,
     thread_operation_applications,
 )
+from .user_cards import hold_user_card
 from .utils import _isoformat_utc, _protect_text, _require_user_id, _unprotect_text
 
 
@@ -176,7 +177,11 @@ def prune_threads_from_missing_chats(user_id: str) -> int:
             ).all()
             for conversation_id in row
         }
-        return _delete_threads_only_from(connection, owner_id, referenced - existing)
+        gone = referenced - existing
+        if not gone:
+            return 0
+        hold_user_card(connection, owner_id, create=False)
+        return _delete_threads_only_from(connection, owner_id, gone)
 
 
 def _only_from(user_id: str, conversation_ids: set[str]):
