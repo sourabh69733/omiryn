@@ -92,8 +92,9 @@ def _agent_message_feedback_from_row(row: Any) -> dict[str, Any]:
 
 
 def save_agent_usage_event(event: dict[str, Any]) -> None:
-    """Saves nothing when the account is gone. The row of a chat that is gone is kept: the money was
-    spent, and it holds counts and fixed words, so never put text of a chat or an answer in it."""
+    """Saves nothing when the account is gone. The row of a chat that is gone is kept when the caller
+    names the user (else the user is found through the chat): the money was spent, and it holds
+    counts and fixed words, so never put text of a chat or an answer in it."""
     user_id = _require_user_id(
         event.get("user_id") or _conversation_user_id(event.get("conversation_id")),
         "agent usage event",
