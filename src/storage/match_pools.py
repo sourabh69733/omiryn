@@ -15,6 +15,7 @@ from security.encryption import decrypt_json, maybe_encrypt_json
 
 from .database import ENGINE
 from .schema import match_pairs, match_pick_runs, match_pool_members, match_pools
+from .user_cards import hold_account
 from .utils import _isoformat_utc, _require_user_id
 
 # candidate: judged by the pick, not picked. proposed: picked, waiting for the operator. asked: both
@@ -111,19 +112,23 @@ def match_pool_members_of(pool_id: str) -> list[dict[str, Any]]:
     return [{"user_id": row["user_id"], "joined_at": _isoformat_utc(row["joined_at"])} for row in rows]
 
 
-def save_match_pair(pool_id: str, user_a: str, user_b: str, check: dict[str, Any], *, created_by: str | None = None, status: str = "proposed") -> dict[str, Any]:
+def save_match_pair(pool_id: str, user_a: str, user_b: str, check: dict[str, Any], *, created_by: str | None = None, status: str = "proposed") -> dict[str, Any] | None:
+    """None, and nothing saved, when one of the two deleted their account meanwhile."""
     if status not in PAIR_STATUSES:
         raise ValueError(f"unknown pair status: {status}")
     pair_id = str(uuid4())
     now = utc_now()
     with ENGINE.begin() as connection:
+        # Always in the same order, so two pairs never wait for each other.
+        if not all(hold_account(connection, user_id) for user_id in sorted({user_a, user_b})):
+            return None
         connection.execute(
             match_pairs.insert().values(
                 id=pair_id, pool_id=pool_id, user_a=user_a, user_b=user_b, status=status,
                 check_json=maybe_encrypt_json(user_a, check), created_by=created_by, created_at=now, updated_at=now,
             )
         )
-    return get_match_pair(pair_id)  # type: ignore[return-value]
+    return get_match_pair(pair_id)
 
 
 def get_match_pair(pair_id: str) -> dict[str, Any] | None:
