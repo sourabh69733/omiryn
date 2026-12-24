@@ -74,7 +74,7 @@ class LockOrderTest(unittest.TestCase):
         reset_db()
         _chat(SMOKING)
         _chat(SMOKING, SECOND)
-        self.both = _memory("smoking", "Smokes", evidence=[*_evidence(SECOND), *_evidence(CHAT)])
+        self.both = _memory("smoking", "Smokes", evidence=[*_evidence(CHAT), *_evidence(SECOND)])
         self.here = _memory("dog", "Has a dog", 2)
         self.there = _memory("cat", "Has a cat", chat=SECOND)
         _batch(CHAT, "log", [self.there])
@@ -169,20 +169,25 @@ class LockOrderTest(unittest.TestCase):
                     event.remove(ENGINE, "before_execute", note)
                 self.assertNotIn(CHATS, locked[locked.index(CARD):], locked)
 
-    def test_a_topic_locks_both_chats_in_order(self) -> None:
+    def test_two_chats_are_always_locked_in_the_same_order(self) -> None:
         found: list[str] = []
 
         def note(connection, statement, multiparams, params, *_: object) -> None:
             if isinstance(statement, Select) and statement._for_update_arg is not None and statement.get_final_froms()[0].name == CHATS:
                 found.append(next(value for value in statement.compile().params.values() if value in {CHAT, SECOND}))
 
-        for chat, other in ((CHAT, SECOND), (SECOND, CHAT)):
-            with self.subTest(chat):
+        for name, path in {
+            "topic": lambda: _switch(CHAT, "t4", SECOND),
+            "topic the other way": lambda: _switch(SECOND, "t4", CHAT),
+            "memory": lambda: forget_memory(self.both, USER),
+            "not true": lambda: review_agent_memory(self.both, USER, "disagree"),
+        }.items():
+            with self.subTest(name):
                 self._start()
                 found.clear()
                 event.listen(ENGINE, "before_execute", note)
                 try:
-                    _switch(chat, "t4", other)
+                    path()
                 finally:
                     event.remove(ENGINE, "before_execute", note)
                 self.assertEqual(list(dict.fromkeys(found)), sorted([CHAT, SECOND]))
