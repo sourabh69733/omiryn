@@ -6,7 +6,7 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
-- "Clear Omi" now also deletes draft profiles from the old `/extract` route: built in local_f59a6f7c on branch `claude/clear-drafts` at 92301d93 (you started it there on 2026-12-25), its full gate is running. Not checked by the manager yet, not merged.
+- "Clear Omi" now also deletes draft profiles from the old `/extract` route: built in local_f59a6f7c on branch `claude/clear-drafts` at 92301d93 (your yes there, 2026-12-25). Checked by the manager on 2026-12-25: full gate passes on `main` plus the fix (2,292 tests); in my own Postgres races the old code kept the drafts after every clear, the fixed code none in 311 races, with no deadlock. Ready to merge, waits on your yes. Known and left: people who cleared before the deploy keep old drafts until they clear again.
 - "Clear Omi" gap (a model call already running at a clear could still save some things from the cleared chats): fixed in local_f59a6f7c on branch `claude/clear-late-saves` at 07e0cf75. Checked by the manager on 2026-12-25: full gate passes on `main` plus the fix (2,289 tests); in my own Postgres races the old code left rows behind 90 times in 139 races, the fixed code none in 550, with no deadlock; a chat started right after a clear works as normal. Merged into local `main` on 2026-12-25 (your yes, 47ee2202), the same code the gate passed on. Not pushed, not deployed. Known and left: match pairs saved before a clear stay, and one judged but never proposed can be used for up to a week.
 - Rows left after an account is deleted (a background job that ends late could still save one): fixed in local_f59a6f7c on branch `claude/busy-hawking-6d76fa` at 7fac8101. Checked by the manager on 2026-12-24: full gate passes on `main` plus the fix (2,268 tests); in my own Postgres races with late saves the old code left 41 rows in 100 races, the fixed code none in 362, with no deadlock. Merged into local `main` on 2026-12-24 (your yes, 573e16dc), the same code the gate passed on. Pushed on 2026-12-25, not deployed.
 - Database deadlock on Postgres when a message or memory is deleted while another change runs (the delete fails): fixed in local_41fd9f43 on branch `claude/forget-lock-order` at 9049e6f8. Checked by the manager on 2026-12-24: full gate passes on `main` plus the fix; in my own races on Postgres 16 the old code deadlocked in 22 of 352, the fixed code in 0 of 708, and nothing deleted was left behind. Merged into local `main` on 2026-12-24 (your yes, 06f9f66b), the same code the gate passed on. Pushed on 2026-12-24, not deployed.
@@ -26,7 +26,7 @@ its own doc, linked from the item.
 
 ## Next
 - "Clear Omi" also leaves new message text in `realtime_events` for about an hour (not encrypted; read in the code, not tested). Fix before real users.
-- Draft profiles are stored without encryption, and deleting only the chat they came from leaves them. Encrypt them, or remove the old `/extract` route (no app calls it).
+- Draft profiles are stored without encryption, deleting only the chat they came from leaves them, and deleting a draft only marks it deleted. Remove the old `/extract` and draft routes (no app calls them) and clean up the saved rows.
 - Crisis check, worth a second run: on the same 142 made-up messages Gemma (the reply model) gave 1 false alarm and the small check model 12, with no crisis missed by either. Gemma as the main check costs about $0.05 more per 1,000 messages. One run each, so not proven yet.
 - Deploy: the live API runs `52593c5b` from 2026-12-06 (an earlier note here said 3 November, which was wrong); the websites are older. Steps: [deploy-checklist.md](deploy-checklist.md).
 - Stranger test after the deploy: sign up as an outsider, first reply, `?ref=` counts ([stranger-check.md](growth/stranger-check.md)).
@@ -63,7 +63,7 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
-- local_f59a6f7c: draft profiles go with a clear, gate running; its two earlier fixes are merged.
+- local_f59a6f7c: draft profiles go with a clear, idle; done and checked, waits on the merge.
 - local_41fd9f43: deadlock fix, "Bring it back" and the review fixes, idle; done and merged.
 - local_d3979f54: research on the creator link idea, idle; done and checked.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
