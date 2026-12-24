@@ -229,9 +229,11 @@ def prune_vibe_proof_from_missing_chats(user_id: str, existing_conversation_ids:
     return bool(missing)
 
 
-def set_vibe_intro(user_id: str, intro: dict[str, Any]) -> None:
-    """Save the intro; the lines and milestone stay as they are. Skipped if the card keeps changing."""
-    _replace_extra(user_id, intro=intro)
+def set_vibe_intro(user_id: str, intro: dict[str, Any], *, while_true: Callable[[dict[str, Any]], bool] | None = None) -> bool:
+    """Save the intro; the lines and milestone stay as they are. Skipped if the card keeps changing.
+    `while_true`: for an intro a model wrote, whether the card is still the one it was made from;
+    when not, or when the card is gone, nothing is saved. False when it was not saved."""
+    return _replace_extra(user_id, intro=intro, while_true=while_true)
 
 
 def set_private_matching_consent(user_id: str, allowed: bool) -> dict[str, Any]:
@@ -250,11 +252,16 @@ def private_matching_allowed(card: dict[str, Any]) -> bool:
 _KEEP = object()
 
 
-def _replace_extra(user_id: str, *, intro: Any = _KEEP, consent: Any = _KEEP) -> None:
-    """Replace the intro or the consent; everything else on the card stays. Skipped if it keeps changing."""
+def _replace_extra(
+    user_id: str, *, intro: Any = _KEEP, consent: Any = _KEEP, while_true: Callable[[dict[str, Any]], bool] | None = None
+) -> bool:
+    """Replace the intro or the consent; everything else on the card stays. Skipped if it keeps
+    changing, and then False."""
     owner_id = _require_user_id(user_id, "agent vibe card")
     for _ in range(WRITE_ATTEMPTS):
         current, version = _read(owner_id)
+        if while_true is not None and (version is None or not while_true(current)):
+            return False
         card = _card_text(
             owner_id,
             current["areas"],
@@ -267,21 +274,22 @@ def _replace_extra(user_id: str, *, intro: Any = _KEEP, consent: Any = _KEEP) ->
                 if version is None:
                     # The consent is the user's own choice, made now; an intro can come late.
                     if consent is _KEEP and not hold_account(connection, owner_id):
-                        return
+                        return False
                     connection.execute(
                         agent_vibe_cards.insert().values(
                             user_id=owner_id, card=card, milestone="starting", milestone_reached_at=utc_now()
                         )
                     )
-                    return
+                    return True
                 if connection.execute(
                     agent_vibe_cards.update()
                     .where(agent_vibe_cards.c.user_id == owner_id, agent_vibe_cards.c.card == version)
                     .values(card=card)
                 ).rowcount:
-                    return
+                    return True
         except IntegrityError:
             continue
+    return False
 
 
 def _card_text(
