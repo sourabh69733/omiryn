@@ -5,15 +5,19 @@ All times are stored in UTC. Callers pass `now`, so storage never reads the cloc
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import and_, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from .database import ENGINE
 from .schema import agent_jobs
 from .utils import _require_user_id
+
+logger = logging.getLogger(__name__)
 
 JOB_PENDING = "pending"
 JOB_RUNNING = "running"
@@ -91,25 +95,36 @@ def claim_due_agent_jobs(
             select(agent_jobs.c.id).where(due).order_by(agent_jobs.c.run_after.asc()).limit(limit)
         ).mappings().all()
     for candidate in candidates:
-        # One at a time: a chat that is being deleted takes its jobs in another order.
-        with ENGINE.begin() as connection:
-            # The same due condition in the UPDATE makes this a compare-and-set across workers.
-            result = connection.execute(
-                agent_jobs.update()
-                .where(agent_jobs.c.id == candidate["id"], due)
-                .values(
-                    status=JOB_RUNNING,
-                    locked_until=now_utc + timedelta(seconds=lease_seconds),
-                    attempts=agent_jobs.c.attempts + 1,
-                    updated_at=now_utc,
-                )
-            )
-            if result.rowcount == 1:
-                row = connection.execute(
-                    select(agent_jobs).where(agent_jobs.c.id == candidate["id"])
-                ).mappings().one()
-                claimed.append(_job_from_row(row))
+        try:
+            job = _claim(candidate["id"], due, now_utc, lease_seconds)
+        except SQLAlchemyError as error:
+            if not claimed:
+                raise
+            # The ones claimed so far must run; the rest are due at the next look.
+            logger.warning("storage.agent_jobs.claim_failed error_type=%s", type(error).__name__)
+            break
+        if job is not None:
+            claimed.append(job)
     return claimed
+
+
+def _claim(job_id: str, due: Any, now_utc: datetime, lease_seconds: float) -> dict[str, Any] | None:
+    """One transaction a job: a chat that is being deleted takes its jobs in another order."""
+    with ENGINE.begin() as connection:
+        # The same due condition in the UPDATE makes this a compare-and-set across workers.
+        result = connection.execute(
+            agent_jobs.update()
+            .where(agent_jobs.c.id == job_id, due)
+            .values(
+                status=JOB_RUNNING,
+                locked_until=now_utc + timedelta(seconds=lease_seconds),
+                attempts=agent_jobs.c.attempts + 1,
+                updated_at=now_utc,
+            )
+        )
+        if result.rowcount != 1:
+            return None
+        return _job_from_row(connection.execute(select(agent_jobs).where(agent_jobs.c.id == job_id)).mappings().one())
 
 
 def extend_agent_job_lease(job_id: str, *, now: datetime, lease_seconds: float) -> bool:
