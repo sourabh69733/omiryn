@@ -115,12 +115,15 @@ def match_pool_members_of(pool_id: str) -> list[dict[str, Any]]:
 
 def chats_of(user_ids: Iterable[str]) -> dict[str, frozenset[str]]:
     """The chats each of these people has now. Taken before anything about them is read for a match
-    check, it says afterwards whether they cleared everything while the model judged."""
-    chats: dict[str, set[str]] = {user_id: set() for user_id in user_ids}
-    with ENGINE.begin() as connection:
-        for user_id, chat_id in connection.execute(select(agent_conversations.c.user_id, agent_conversations.c.id).where(agent_conversations.c.user_id.in_(list(chats)))):
-            chats[user_id].add(chat_id)
-    return {user_id: frozenset(found) for user_id, found in chats.items()}
+    check, it says afterwards whether they cleared everything while the model judged. Each account
+    is held for the look, so a clear under way is over first: else a chat started during it would
+    stand for the old ones."""
+    chats = {}
+    for user_id in user_ids:
+        with ENGINE.begin() as connection:
+            hold_account(connection, user_id)
+            chats[user_id] = frozenset(connection.execute(select(agent_conversations.c.id).where(agent_conversations.c.user_id == user_id)).scalars())
+    return chats
 
 
 def cleared_since(chats: Mapping[str, frozenset[str]]) -> set[str]:

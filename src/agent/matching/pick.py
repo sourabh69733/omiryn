@@ -308,6 +308,7 @@ async def pick_pool_pass(
     # Someone who cleared everything meanwhile waits; someone who left is not in the pick at all.
     cleared = cleared_since(chats)
     still_in = {member["user_id"] for member in match_pool_members_of(pool_id)} if cleared else set()
+    waiting = [user_id for user_id in ready if user_id in cleared & still_in]
     ready = [user_id for user_id in ready if user_id not in cleared]
     # Everything that can be judged has a fresh judgement: read them back and pick.
     styles = {user_id: get_user_style(user_id) or {} for user_id in ready}
@@ -319,7 +320,7 @@ async def pick_pool_pass(
             continue
         candidates.append(Candidate(fresh["id"], a, b, fresh["check"], style_gaps(styles[a], styles[b])))
     proposal = propose(ready, candidates)
-    proposal.waiting.extend(sorted((cleared & still_in) - busy))
+    proposal.waiting.extend(waiting)
     proposal.judged = done.judged
     proposal.busy = sorted(busy & set(members))
     proposal.not_judged = not_judged
