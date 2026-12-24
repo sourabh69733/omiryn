@@ -6,9 +6,10 @@ Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
 
 ## Now
+- "Bring it back" on a rejected memory: made to really restore it (your yes, 2026-12-24), in local_41fd9f43 on branch `claude/restore-memory`. Started 2026-12-24.
 - Merged on 2026-12-22 (your yes): `feature/ask-my-ai` into local `main` as `b9eeb696`, the same code the full gate passed on (2,060 tests). Not pushed, not deployed.
 - Review and testing, 2026-12-22: share links, memory, replies and crisis read by three reviewers; top findings re-run by the manager, two of them in the running app. 44 findings: 4 serious (all memory), the rest medium or low. Nothing private reaches a link visitor. Not tested: real models, Postgres, the live server.
-- Fixes from that review (your yes, 2026-12-22), done in local_41fd9f43 on branch `claude/review-fixes` at db2069db. Checked by the manager on 2026-12-24: full gate passes on a copy of this branch plus the fixes (2,186 tests), the review's probes come out right except the known repeat below, no crisis test message lost its flag, a provider outage no longer loses facts, and 24 of 24 of my own card cases are right. Not merged: waits for your yes. Not tested: real models, real Telegram and WhatsApp; Postgres only for the locking. Known and left: a crash between two saves can repeat a memory; the card filter compares words, so a rejected fact in quite different words can stay. The 13 share link findings wait; needed before that feature is switched on.
+- Fixes from that review (your yes, 2026-12-22), done in local_41fd9f43 on branch `claude/review-fixes` at db2069db. Checked by the manager on 2026-12-24: full gate passes on a copy of this branch plus the fixes (2,186 tests), the review's probes come out right except the known repeat below, no crisis test message lost its flag, a provider outage no longer loses facts, and 24 of 24 of my own card cases are right. Merged on 2026-12-24 (your yes) into `feature/ask-my-ai` (b6742503) and local `main` (fd70feb7), the same code the gate passed on. Pushed on 2026-12-24 (not by this manager), not deployed. Not tested: real models, real Telegram and WhatsApp; Postgres only for the locking. Known and left: a crash between two saves can repeat a memory; the card filter compares words, so a rejected fact in quite different words can stay. The 13 share link findings wait; needed before that feature is switched on.
 - Creator idea (yours, 2026-12-22): a link in bio with a personal agent for creators. Research done on Opus 5.5: `reports/creator-agent-link-research-2026-12-22.md` (local only), notes in `research_notes/Creator agent link/` (not committed). Verdict: test first and narrower, as "check this brand ask for me" for Indian creators with 10K to 500K followers; don't build a general bio-link agent, since Linktree, Beacons and SuperProfile shipped inbox sorting in the last three months. Checked by me: seven key sources re-opened, six claims hold, and the two I flagged (Meta AI Studio, and where the 15% comes from) are corrected in the report. No interviews were done. You decided on 2026-12-22 to build it as a creator bio page plus an assistant, not a link agent. Technical plan written: `docs/creator-bio-plan.md` (not committed), about 19 working days on top of the ask my AI code. Nothing is built; no worker started until you OK the plan.
 - [brand.md](growth/brand.md) short description: reworded to match the new landing pages and confirmed by you. Merged into `feature/ask-my-ai` on 2026-12-20 (21e0614f), full gate passes after the merge.
 - Home page example: every example has the person writing first and Omi remembering in its reply; no line says Omi follows up or reminds. Merged into `feature/ask-my-ai` on 2026-12-20 (3915b3eb), full gate passes after the merge (2,060 Python tests). Not deployed.
@@ -17,13 +18,12 @@ its own doc, linked from the item.
 - Reply fixes (no egging on self-harm jokes, fitting crisis advice, readable Hindi, safety page, prompt v4.8 as the default) and the crisis timeout fix (a stand-in model, then a general helpline note when nobody could check a message): merged into `feature/ask-my-ai` on 2026-12-18 (f094f183), full gate passes after the merge (2,056 Python tests). Not deployed. Stand-in tried on the real model on 2026-12-18, both checks forced to fail: 0 of 59 made-up crises missed, 1 of 83 false alarms, $0.16; I checked the raw reports. Details and what is still open: [crisis-replies.md](crisis-replies.md).
 - Crisis replies, `?ref=` counts and the chat-first landing pages: merged into `feature/ask-my-ai` on 2026-12-17 (7855efc4), full gate passes after the merge. Not pushed or deployed. Real-model try on 121 made-up messages: 3 of 61 crises missed at first sight, 0 after tuning on those same messages, 9 of 60 false alarms.
 - [vision.md](vision.md) and [needs.md](needs.md) signed off by the owner on 2026-12-15; targets and rules for the 30-day test are in [growth/aim.md](growth/aim.md). Committed on `feature/ask-my-ai`; that branch is now on GitHub.
-- Working branch is `feature/ask-my-ai` (202 commits ahead of `main`); the one gate passed on 2026-12-20.
+- Working branch is `main` since 2026-12-24 (you switched the shared folder); it holds everything from `feature/ask-my-ai`.
 
 ## Next
 - Crisis check, worth a second run: on the same 142 made-up messages Gemma (the reply model) gave 1 false alarm and the small check model 12, with no crisis missed by either. Gemma as the main check costs about $0.05 more per 1,000 messages. One run each, so not proven yet.
 - Deploy: the live API runs `52593c5b` from 2026-12-06 (an earlier note here said 3 November, which was wrong); the websites are older. Steps: [deploy-checklist.md](deploy-checklist.md).
 - Stranger test after the deploy: sign up as an outsider, first reply, `?ref=` counts ([stranger-check.md](growth/stranger-check.md)).
-- Merge the review fixes into `feature/ask-my-ai` and `main` after your yes.
 - Privacy: run `scripts/data_ops/scrub_debug_text.py --apply` on prod after a backup.
 
 ## Blocked
@@ -35,13 +35,11 @@ its own doc, linked from the item.
 - Android app on `mobile/android` (own worktree): not merged or pushed; iOS parked.
 
 ## Need you
-- Review fixes: OK to merge `claude/review-fixes` into `feature/ask-my-ai` and `main`?
-- Should "Bring it back" on a rejected memory really restore it? The page promises it, the backend doesn't do it.
 - Creator bio plan (`docs/creator-bio-plan.md`): OK to start step 0, the spec? Your calls in it: lives inside Omiryn at `/c/<handle>` or under its own name; creators may show work rates and one business contact; a visitor's name and contact are kept with an ask (new privacy wording); 10 to 15 creators for the test; which goes first, this or the 30-day test. Also: may the plan and research notes be committed, given the repo is public?
 - Outreach drafts in `docs/growth/reach-queue.md` (local only): about 12 post drafts still say Omi follows up or checks in on plans and finds places nearby. Have them reworded too, before any post goes out?
 - Privacy and Terms: the worker changed their wording (places, introductions, Telegram and WhatsApp "may not be available to you yet") and dated both December 19, 2026. Legal text, so read it.
 - Safety page: it still has a Consent section about "deeper connection" and meeting in person. Keep it, or reword it?
-- The GitHub repo is public and has `feature/ask-my-ai` up to 6c380c0a (pushed from this Mac on 2026-12-20 at 00:24, not by this manager); the home page merge after it is only on this Mac. Should the repo be private? Scan of everything pushed: no keys, passwords or private emails.
+- The GitHub repo is public, and `main` and `feature/ask-my-ai` were pushed from this Mac on 2026-12-24, this note included. Should the repo be private? Last scan for keys, passwords and private emails (none found) was before these pushes.
 - Read the real crisis replies before real users see them (`.claude/worktrees/crisis-replies-fix/reports/evals/2026-12-17/194034__crisis.md`, local only).
 - Old growth worktree: may its two unfinished edits be undone? The finished work is merged.
 - Go-ahead to deploy to the old `omiryn` project (it is the live one), after the landing fixes are merged and the branch is in `main`.
@@ -59,7 +57,7 @@ its own doc, linked from the item.
 
 ## Sessions
 - local_afa210a7: Omiryn manager (this session, started by Brain): keeps this note, working.
-- local_41fd9f43: review fixes (memory, crisis replies), idle; done and checked, waits for the merge.
+- local_41fd9f43: "Bring it back" on rejected memories, working; the review fixes are merged.
 - local_d3979f54: research on the creator link idea, idle; done and checked.
 - local_ef1ddfd9: growth stage 1 fixes, idle; done and merged.
 - local_ea433c53: vision, needs and roadmap, waiting on you to continue `/devkit:roadmap`. Until it is done, only this session edits `docs/roadmap.md`, `docs/architecture.md` and `docs/needs.md`.
