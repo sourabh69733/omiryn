@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 
 from .database import ENGINE
 from .schema import agent_memories, agent_memory_embeddings, agent_memory_reviews
+from .user_cards import hold_account
 from .utils import _require_user_id
 
 
@@ -31,7 +32,8 @@ def save_agent_memory_embedding(
     provider, model, values = _validated_embedding(embedding)
     content_hash = embedding_content_hash(content)
     with ENGINE.begin() as connection:
-        owned = connection.execute(
+        # Every delete of a memory holds the same row, so none can come between the look and the save.
+        owned = hold_account(connection, owner_id) and connection.execute(
             select(agent_memories.c.id).where(
                 agent_memories.c.id == memory_id,
                 agent_memories.c.user_id == owner_id,
