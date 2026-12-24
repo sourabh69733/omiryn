@@ -26,6 +26,7 @@ How it works:
     - *Who does not need it:* a write of one row that takes nothing after it (a new memory, a permission that leaves the card alone, "Feels right" on an active memory, a vector, a question or note that is settled: each its own transaction).
     - *The cleanup* works for all users at once, so it cannot take their cards. It holds one table at a time (purge), one row at a time (scrub, claiming jobs), so it does not hold one thing a delete needs while it waits for another.
     - *Proof found meanwhile.* A run can add proof from another chat between the look at a memory's proof and the card. Then the forget starts over with that chat locked too, so its messages are forgotten as well.
+    - *Gone meanwhile.* A memory made from ratings can go, because a rating was undone, while its delete waits. The delete still empties the card and marks the messages. "Not true" in that same instant answers 404 and forgets nothing; the memory itself is gone.
     - *The exception: a chat started while everything is cleared or the account is deleted.* It cannot be locked in advance, but it has to go too. If something in that new chat waits at the same moment, Postgres ends one of the two. The clear or account delete starts over by itself (3 tries); an action in the new chat can fail, and that chat is being deleted anyway.
 Checks (each is pass or fail):
   1. After deleting a memory, rejecting it, deleting its message, deleting its chat, or switching off "In chats", the card a reply reads no longer holds it, and a rebuild is queued.

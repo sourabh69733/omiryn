@@ -315,3 +315,12 @@ What broke: deleting a message took the memories first and the user's card after
 Fix: tests/test_lock_order.py::LockOrderTest::test_chats_then_the_card_then_the_rest
 Rule: a transaction that touches rows more than one chat can reach locks its chats (sorted), calls `hold_user_card`, then does the rest; a cleanup over all users commits after each table or row
 ```
+
+### A lock that made a row for an account that was gone
+
+```text
+2026-12-24 | found in: review
+What broke: taking the card's lock makes the row when there is none, so a run that ended after the account was deleted put an empty row with that user's id back
+Fix: tests/test_lock_order.py::LockOrderTest::test_nothing_of_a_deleted_account_comes_back
+Rule: code that can run after an account is deleted never inserts a row for it: check that one of the user's own rows is still there, in the same transaction
+```
