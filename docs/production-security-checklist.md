@@ -152,7 +152,9 @@ This checklist tracks the privacy and security layer required before a real publ
 - [x] Add an authenticated, room-based WebSocket gateway and versioned event contract.
 - [x] Keep the in-memory realtime hub for local development and single-instance deployments.
 - [x] Connect the browser client with active-conversation subscriptions, heartbeat, and automatic reconnection.
-- [ ] Before multi-instance production, add Redis/Memorystore Pub/Sub behind a broker interface for cross-instance delivery.
+- [x] Cross-instance delivery through the `realtime_events` table with Postgres LISTEN/NOTIFY (built 2026-10-30), in place of a separate broker.
+- [x] (2026-12-25, branch `claude/realtime-no-text`, not merged) `realtime_events` holds no chat text, only where a message is; rows go after about an hour while an instance runs. Tried on Postgres with deletes racing delivery.
+- [ ] Two instances that store an event at the same moment can make a reader skip one of them (row ids are given before the commit). A message is fetched at the next gap; a typing, reaction or match event is lost.
 - [x] Treat the database as the source of truth; reconnect clients fetch messages missed during disconnection.
 - [ ] Add a transactional outbox so saved messages are eventually published when the broker is temporarily unavailable.
 - [ ] Test reconnects, duplicate events, ordering, expired tickets, instance restarts, and broker outages.

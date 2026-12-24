@@ -360,3 +360,12 @@ What broke: the Ollama client stored the provider's whole answer, with the reply
 Fix: tests/test_clear_late_saves.py::LateRowsTest::test_no_usage_row_holds_the_reply
 Rule: a usage row takes named counts and fixed words from a provider's answer, never the answer
 ```
+
+### A cleanup "after an hour" that ran once a day
+
+```text
+2026-12-25 | found in: review
+What broke: realtime rows, with the message text in plain JSON, were to go after an hour, but that rule sat in the daily retention run, and no delete of the user's touched the table
+Fix: tests/test_realtime_fanout.py::NoTextTest::test_rows_go_after_an_hour_and_text_of_old_instances_after_a_minute
+Rule: a table that passes news between instances holds ids, never a second copy of private text; and a lifetime is only as short as the run that enforces it
+```
