@@ -1,13 +1,10 @@
 """Persists append-only owner reviews for canonical V3 memories, and brings back a memory the user
 rejected (docs/specs/2026-12-22-forgetting.md).
-
-A review is stored with the status it found the memory in ("disagree:active"). That is how a memory
-the user rejected here is told from one that chat retracted or replaced.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -15,26 +12,29 @@ from sqlalchemy import select
 
 from agent.shared.memory_models import MemoryStatus
 
-from security.encryption import decrypt_json
-
 from .conversations import lock_messages
 from .database import ENGINE
 from .forgetting import drop_proof, forget_memory_source, memory_proof
 from .memories import get_agent_memory
+from .memory_chat_changes import CHANGED_IN_CHAT
 from .memory_processing import claim_user_background_lease, release_user_background_lease
-from .schema import agent_memories, agent_memory_reviews, memory_operation_applications
+from .memory_restore import why_not_restorable
+from .schema import agent_memories, agent_memory_reviews
 from .user_cards import mark_card_due
 from .utils import _isoformat_utc, _require_user_id
 
 _LEASE_KEY = "memory-restore"
 _LEASE_SECONDS = 30.0
 _BUSY = "Omi is updating what it remembers right now. Try again in a minute."
-# A memory's time comes from the database and a review's from the server.
-_CLOCKS_APART = timedelta(minutes=1)
+_TRIES = 3
 
 
 class MemoryNotRestorableError(ValueError):
     """The user wants a rejected memory back and it cannot be; the text is for the user."""
+
+
+class _ChangedMeanwhileError(RuntimeError):
+    """The memory no longer has the status the review read."""
 
 
 def review_agent_memory(
@@ -68,7 +68,13 @@ def review_agent_memory(
         if lease is None:
             raise MemoryNotRestorableError(_BUSY)
     try:
-        return _review(owner_id, memory_id, normalized_rating, normalized_reasons, normalized_comment, may_restore=lease is not None)
+        for _ in range(_TRIES):
+            try:
+                return _review(owner_id, memory_id, normalized_rating, normalized_reasons, normalized_comment, may_restore=lease is not None)
+            except _ChangedMeanwhileError:
+                # A run on another chat replaced or retracted it: review what it is now.
+                continue
+        raise MemoryNotRestorableError(_BUSY)
     finally:
         if lease is not None:
             release_user_background_lease(owner_id, lease)
@@ -81,7 +87,7 @@ def _review(owner_id: str, memory_id: str, rating: str, reasons: list[str], comm
         # delete, come one after the other, and each reads what the other left.
         proof = memory_proof(connection, owner_id, memory_id)
         chats = {conversation_id: lock_messages(connection, owner_id, conversation_id) for conversation_id in sorted(proof)}
-        memory = _memory_row(connection, owner_id, memory_id)
+        memory = memory_row(connection, owner_id, memory_id)
         if memory is None:
             return None
 
@@ -92,7 +98,7 @@ def _review(owner_id: str, memory_id: str, rating: str, reasons: list[str], comm
             if not may_restore:
                 # It was rejected a moment ago, after the look above.
                 raise MemoryNotRestorableError(_BUSY)
-            why_not = _why_not_restorable(connection, memory, _proof_left(memory_proof(connection, owner_id, memory_id), chats), now)
+            why_not = why_not_restorable(connection, memory, _proof_left(memory_proof(connection, owner_id, memory_id), chats), now)
             if why_not:
                 raise MemoryNotRestorableError(why_not)
             mark_card_due(connection, owner_id)
@@ -115,14 +121,18 @@ def _review(owner_id: str, memory_id: str, rating: str, reasons: list[str], comm
             # One that was replaced is history; the review is kept, and changes nothing.
             update_values = {"updated_at": now}
 
-        connection.execute(
+        saved = connection.execute(
             agent_memories.update()
             .where(
                 agent_memories.c.id == memory_id,
                 agent_memories.c.user_id == owner_id,
+                # The chat locks do not cover a run on another chat.
+                agent_memories.c.status == found,
             )
             .values(**update_values)
         )
+        if not saved.rowcount:
+            raise _ChangedMeanwhileError
         review_id = str(uuid4())
         connection.execute(
             agent_memory_reviews.insert().values(
@@ -148,6 +158,7 @@ def _review(owner_id: str, memory_id: str, rating: str, reasons: list[str], comm
                 select(agent_memory_reviews.c.id).where(
                     agent_memory_reviews.c.user_id == owner_id,
                     agent_memory_reviews.c.memory_id == memory_id,
+                    agent_memory_reviews.c.rating != CHANGED_IN_CHAT,
                 )
             ).all()
         )
@@ -165,11 +176,11 @@ def _review(owner_id: str, memory_id: str, rating: str, reasons: list[str], comm
 
 def _is_retracted(owner_id: str, memory_id: str) -> bool:
     with ENGINE.begin() as connection:
-        memory = _memory_row(connection, owner_id, memory_id)
+        memory = memory_row(connection, owner_id, memory_id)
     return memory is not None and memory["status"] == MemoryStatus.RETRACTED.value
 
 
-def _memory_row(connection, owner_id: str, memory_id: str):
+def memory_row(connection, owner_id: str, memory_id: str):
     return (
         connection.execute(select(agent_memories).where(agent_memories.c.id == memory_id, agent_memories.c.user_id == owner_id))
         .mappings()
@@ -188,99 +199,6 @@ def _proof_left(proof: dict[str, set[int]], chats: dict[str, list[dict[str, Any]
     )
 
 
-def _why_not_restorable(connection, memory: Any, proof_left: bool, now: datetime) -> str | None:
-    """What to tell the user when this retracted memory cannot come back, else None."""
-    rejected_at = _rejected_at(connection, memory)
-    if rejected_at is None or _corrected_in_chat(connection, memory):
-        return "This was changed by something you said in chat, so it can't be brought back here."
-    if memory["valid_until"] is not None and _aware(memory["valid_until"]) <= now:
-        return "This ended on its end date, so Omi can't use it again."
-    if not proof_left:
-        return "The message this came from was deleted, so it can't be brought back."
-    for other in _same_label(connection, memory):
-        if _value(other) == _value(memory):
-            return "Omi already remembers this."
-        if _aware(other["created_at"]) > rejected_at - _CLOCKS_APART or _restored_since(connection, other, rejected_at):
-            return "Omi remembers something newer about this, so it can't be brought back. If the newer one is wrong, mark it as not true first."
-    return None
-
-
-def _rejected_at(connection, memory: Any) -> datetime | None:
-    """When the user took this memory out on the Memories page, or None when something else did.
-    A review says in which status it found the memory; older ones do not (see the spec)."""
-    older = None
-    for review in _reviews(connection, memory):
-        rating, _, found = review["rating"].partition(":")
-        if not found:
-            older = _aware(review["created_at"]) if rating == "disagree" else older
-        elif (rating, found) != ("disagree", MemoryStatus.RETRACTED.value):
-            return _aware(review["created_at"]) if (rating, found) == ("disagree", MemoryStatus.ACTIVE.value) else None
-    return None if older is None or _changed_in_chat(connection, memory) else older
-
-
-def _reviews(connection, memory: Any) -> list[Any]:
-    """This memory's reviews, the newest first."""
-    return list(
-        connection.execute(
-            select(agent_memory_reviews)
-            .where(agent_memory_reviews.c.user_id == memory["user_id"], agent_memory_reviews.c.memory_id == memory["id"])
-            .order_by(agent_memory_reviews.c.created_at.desc(), agent_memory_reviews.c.id.desc())
-        ).mappings()
-    )
-
-
-def _changed_in_chat(connection, memory: Any) -> bool:
-    """Whether chat replaced or retracted it, as far as is still known."""
-    replaced = connection.execute(
-        select(agent_memories.c.id).where(
-            agent_memories.c.user_id == memory["user_id"], agent_memories.c.supersedes_memory_id == memory["id"]
-        )
-    ).first()
-    return replaced is not None or _logged(connection, memory, ("retract_v3", "supersede_v3"))
-
-
-def _corrected_in_chat(connection, memory: Any) -> bool:
-    """Whether the user corrected it in chat while it was rejected."""
-    return _logged(connection, memory, ("retract_target_gone_v3", "supersede_target_gone_v3"))
-
-
-def _logged(connection, memory: Any, kinds: tuple[str, ...]) -> bool:
-    log = memory_operation_applications.c
-    return connection.execute(
-        select(log.id).where(log.user_id == memory["user_id"], log.target_memory_id == memory["id"], log.operation_kind.in_(kinds))
-    ).first() is not None
-
-
-def _same_label(connection, memory: Any) -> list[Any]:
-    """The active memories under the same label. The label is the model's, so its case and the kind
-    of memory do not tell two apart."""
-    rows = connection.execute(
-        select(agent_memories).where(
-            agent_memories.c.user_id == memory["user_id"],
-            agent_memories.c.status == MemoryStatus.ACTIVE.value,
-            agent_memories.c.id != memory["id"],
-        )
-    ).mappings()
-    return [row for row in rows if _label(row) == _label(memory)]
-
-
-def _restored_since(connection, memory: Any, moment: datetime) -> bool:
-    restored = f"agree:{MemoryStatus.RETRACTED.value}"
-    return any(review["rating"] == restored and _aware(review["created_at"]) > moment for review in _reviews(connection, memory))
-
-
-def _label(memory: Any) -> str:
-    return str(memory["key"]).strip().casefold()
-
-
-def _value(memory: Any) -> Any:
-    return decrypt_json(memory["user_id"], memory["value_json"])
-
-
-def _aware(moment: datetime) -> datetime:
-    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
-
-
 def latest_agent_memory_reviews(
     user_id: str,
     memory_ids: list[str] | None = None,
@@ -290,7 +208,7 @@ def latest_agent_memory_reviews(
     with ENGINE.begin() as connection:
         query = (
             select(agent_memory_reviews)
-            .where(agent_memory_reviews.c.user_id == owner_id)
+            .where(agent_memory_reviews.c.user_id == owner_id, agent_memory_reviews.c.rating != CHANGED_IN_CHAT)
             .order_by(
                 agent_memory_reviews.c.created_at.desc(),
                 agent_memory_reviews.c.id.desc(),
@@ -324,6 +242,7 @@ def list_agent_memory_reviews(user_id: str, memory_id: str) -> list[dict[str, An
                 .where(
                     agent_memory_reviews.c.user_id == owner_id,
                     agent_memory_reviews.c.memory_id == memory_id,
+                    agent_memory_reviews.c.rating != CHANGED_IN_CHAT,
                 )
                 .order_by(
                     agent_memory_reviews.c.created_at.asc(),

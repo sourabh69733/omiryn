@@ -7,12 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from security.auth import CurrentUser, require_user
 from storage.conversations import import_conversation_ids
 from agent.cognition.background.idle import rebuild_after_forgetting
+from agent.feedback.rating_memory import ratings_are_gone
 from agent.memory_engine.memories.focus import focus_state, last_mentioned
 from agent.shared.clock import utc_now
 from storage.audit_log import record_audit_event
 from storage import (
     clear_omi_data,
     forget_memory,
+    get_agent_memory,
     latest_agent_memory_reviews,
     list_agent_memories,
     list_open_questions,
@@ -123,6 +125,10 @@ async def review_me_memory(
     payload: MemoryReviewCreate,
     user: CurrentUser = Depends(require_user),
 ) -> dict[str, object]:
+    if payload.rating == "agree":
+        found = get_agent_memory(memory_id, user.id)
+        if found and found["status"] == "retracted" and ratings_are_gone(found):
+            raise HTTPException(status_code=409, detail="The ratings behind this are gone or too old, so it can't be brought back.")
     try:
         memory = review_agent_memory(
             memory_id,

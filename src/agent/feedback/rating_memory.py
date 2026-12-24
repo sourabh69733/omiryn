@@ -60,6 +60,14 @@ def sync_rating_memories(user_id: str) -> dict[str, list[str]]:
     return changed
 
 
+def ratings_are_gone(memory: dict[str, Any]) -> bool:
+    """Whether this is a rating memory that no longer has the ratings it needs."""
+    if memory.get("extractor") != EXTRACTOR:
+        return False
+    ratings = _recent_bad_ratings(str(memory["user_id"])).get(str(memory["key"]).removeprefix(_KEY_PREFIX), [])
+    return len(ratings) < RATINGS_FOR_MEMORY
+
+
 def _recent_bad_ratings(user_id: str) -> dict[str, list[dict[str, Any]]]:
     cutoff = utc_now() - timedelta(days=WINDOW_DAYS)
     by_reason: dict[str, list[dict[str, Any]]] = {}
@@ -114,4 +122,4 @@ def _memory(user_id: str, key: str, reason: str, words: str, evidence: list[dict
     }
 
 
-__all__ = ["RATINGS_FOR_MEMORY", "sync_rating_memories"]
+__all__ = ["RATINGS_FOR_MEMORY", "ratings_are_gone", "sync_rating_memories"]

@@ -15,20 +15,25 @@ from fastapi.testclient import TestClient
 
 from agent.cognition.background.cards.rebuild import rebuild_user_card
 from agent.cognition.background.memory_run.service import run_background_cognition
+from agent.feedback.rating_memory import sync_rating_memories
 from agent.memory_engine.memories.retrieval import retrieve_agent_memories_for_reply
 from agent.memory_engine.search.chat_search import load_chats
 from agent.shared.clock import utc_now
 from api.main import app
 from security.auth import CurrentUser, require_user
 from storage import (
+    clear_agent_message_feedback,
     delete_conversation,
     delete_conversation_messages,
+    forget_memory,
     get_agent_memory,
     get_conversation,
     get_user_card,
+    latest_agent_memory_reviews,
     list_agent_memories,
     list_agent_memory_reviews,
     reset_db,
+    save_agent_message_feedback,
     review_agent_memory,
     set_user_card,
     update_agent_memory_allowed_uses,
@@ -176,26 +181,102 @@ class MemoryRestoreTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self._tap("agree").json()["status"], "active")
 
         for operation in ("retract", "supersede"):
-            for log_kept in (True, False):
-                with self.subTest(operation, log_kept=log_kept):
+            with self.subTest(operation):
+                reset_db()
+                _chat(TURNS)
+                home = _memory("home.city", HOME)
+                _in_chat(operation, home)
+                self._tap("disagree", home)
+                _as_before_this_change()
+                self._stays("chat", home)
+
+    def test_what_chat_changed_is_known_after_its_log_is_gone(self) -> None:
+        """Forgetting anything in a chat, or deleting the replacement, deletes the log."""
+        for operation in ("retract", "supersede"):
+            for rejected_first in (False, True):
+                for as_before in (False, True):
+                    for gone in ("message", "replacement", "chat"):
+                        with self.subTest(operation, rejected_first=rejected_first, as_before=as_before, gone=gone):
+                            reset_db()
+                            _chat(TURNS)
+                            _chat(TURNS, "other-chat")
+                            home = _memory("home.city", HOME, chat="other-chat")
+                            taps = [lambda: self._tap("disagree", home), lambda: _in_chat(operation, home)]
+                            for step in taps if rejected_first else reversed(taps):
+                                step()
+                            if as_before:
+                                _as_before_this_change()
+                            if gone == "message":
+                                delete_conversation_messages(USER, CHAT, [3])
+                            elif gone == "chat":
+                                delete_conversation(CHAT, USER)
+                            else:
+                                for memory in list_agent_memories(USER):
+                                    if memory["id"] != home:
+                                        forget_memory(memory["id"], USER)
+                            self._stays("chat", home)
+                            # The note is no review of the user's.
+                            self.assertEqual({review["rating"] for review in list_agent_memory_reviews(USER, home)}, {"disagree"})
+                            self.assertEqual(latest_agent_memory_reviews(USER, [home])[home]["review_count"], 1)
+
+    def test_a_rejection_by_older_code_after_a_newer_one_counts(self) -> None:
+        self._tap("agree")
+        with ENGINE.begin() as connection:
+            connection.execute(
+                agent_memory_reviews.insert().values(id="old", user_id=USER, memory_id=self.home, rating="disagree", reasons=[], created_at=utc_now(), updated_at=utc_now())
+            )
+            connection.execute(agent_memories.update().values(status="retracted"))
+        self.assertEqual(self._tap("agree").json()["status"], "active")
+
+    def test_the_newer_memory_tells_when_the_log_was_already_gone(self) -> None:
+        _in_chat("supersede", self.home)
+        self._tap("disagree")
+        _as_before_this_change()
+        with ENGINE.begin() as connection:
+            connection.execute(memory_operation_applications.delete())
+        self._stays("chat")
+
+    def test_one_rejected_after_the_first_look_is_not_brought_back_without_the_lease(self) -> None:
+        from storage import memory_reviews
+
+        with ENGINE.begin() as connection:
+            stale = [memory_reviews.memory_row(connection, USER, self.home)]
+        self._tap("disagree")
+        read = memory_reviews.memory_row
+        with patch.object(memory_reviews, "memory_row", side_effect=lambda *args: stale.pop() if stale else read(*args)):
+            self._stays("minute")
+
+    def test_chat_changing_it_during_a_review_wins(self) -> None:
+        """The review read "active"; the run saved its change before the review did."""
+        from storage import memory_reviews
+
+        for operation, after in (("retract", "retracted"), ("supersede", "superseded")):
+            for rating in ("agree", "disagree"):
+                with self.subTest(operation, rating=rating):
                     reset_db()
                     _chat(TURNS)
                     home = _memory("home.city", HOME)
+                    with ENGINE.begin() as connection:
+                        stale = [memory_reviews.memory_row(connection, USER, home)]
                     _in_chat(operation, home)
-                    self._tap("disagree", home)
-                    _as_before_this_change()
-                    if not log_kept:
-                        if operation == "retract":
-                            continue  # Nothing is left that tells; see the spec.
-                        with ENGINE.begin() as connection:
-                            connection.execute(memory_operation_applications.delete())
-                    self._stays("chat", home)
+                    read = memory_reviews.memory_row
+                    with patch.object(memory_reviews, "memory_row", side_effect=lambda *args: stale.pop() if stale else read(*args)):
+                        if rating == "agree":
+                            stale.insert(0, stale[0])  # also the look before the lease
+                        response = self._tap(rating, home)
+                    self.assertEqual(stale, [])
+                    if rating == "agree":
+                        self.assertEqual((response.status_code, self._status(home)), (409 if operation == "retract" else 200, after))
+                    else:
+                        self.assertEqual(self._status(home), "retracted")
+                        self._stays("chat", home)
+                    self.assertNotIn(HOME, [memory["statement"] for memory in list_agent_memories(USER) if memory["status"] == "active"])
 
     def test_a_later_not_true_on_a_retracted_one_is_no_older_rejection(self) -> None:
         _in_chat("retract", self.home)
         self._tap("disagree")
         with ENGINE.begin() as connection:
-            connection.execute(memory_operation_applications.delete())
+            connection.execute(memory_operation_applications.delete())  # as if from before the note was kept
         self._stays("chat")
 
     def test_one_past_its_end_date_stays(self) -> None:
@@ -236,21 +317,21 @@ class MemoryRestoreTest(unittest.IsolatedAsyncioTestCase):
     def test_never_beside_a_newer_one_under_the_same_label(self) -> None:
         self._tap("disagree")
         newer = _memory("Home.City", "Lives in Mumbai", 2, kind="episodic")
-        self._stays("newer")
+        self._stays("something else")
         self._tap("disagree", newer)
         self.assertEqual(self._tap("agree").json()["status"], "active")
         # Now it is the other way round: this one came back after the newer one was rejected.
-        self._stays("newer", newer)
+        self._stays("something else", newer)
 
     def test_never_beside_one_that_came_back_since(self) -> None:
         newer = _memory("home.city", "Lives in Mumbai", 2)
         with ENGINE.begin() as connection:
             connection.execute(agent_memories.update().values(created_at=utc_now() - timedelta(hours=1)))
-        with patch("storage.memory_reviews._CLOCKS_APART", timedelta(0)):
+        with patch("storage.memory_restore._STILL_SAVING", timedelta(0)):
             self._tap("disagree", newer)
             self._tap("disagree")
             self.assertEqual(self._tap("agree").json()["status"], "active")
-            self._stays("newer", newer)
+            self._stays("something else", newer)
 
     def test_the_same_fact_learned_again_is_not_doubled(self) -> None:
         self._tap("disagree")
@@ -258,8 +339,50 @@ class MemoryRestoreTest(unittest.IsolatedAsyncioTestCase):
         self._stays("already")
         self.assertEqual([memory["status"] for memory in list_agent_memories(USER)].count("active"), 1)
 
+    def test_one_a_run_was_saving_when_it_was_rejected_counts_as_since(self) -> None:
+        self._tap("disagree")
+        other = _memory("home.city", "Lives in Mumbai", 2)
+        for seconds, status in ((1, 409), (60, 200)):
+            with ENGINE.begin() as connection:
+                rejected = connection.execute(agent_memory_reviews.select()).mappings().first()["created_at"]
+                connection.execute(agent_memories.update().where(agent_memories.c.id == other).values(created_at=rejected - timedelta(seconds=seconds)))
+            self.assertEqual(self._tap("agree").status_code, status)
+
+    def test_one_that_has_ended_is_no_reason(self) -> None:
+        self._tap("disagree")
+        other = _memory("home.city", HOME, 3)
+        with ENGINE.begin() as connection:
+            connection.execute(agent_memories.update().where(agent_memories.c.id == other).values(valid_until=utc_now() - timedelta(minutes=1)))
+        self.assertEqual(self._tap("agree").json()["status"], "active")
+
+    def test_a_request_never_beside_a_newer_one(self) -> None:
+        """How-to-talk labels are the request's own words, so a label says nothing about them."""
+        hindi = _memory("how_to_talk.talk_in_hindi", "Talk in Hindi", kind="procedural")
+        self._tap("disagree", hindi)
+        english = _memory("how_to_talk.talk_in_english", "Talk in English only", 2, kind="procedural")
+        self._stays("how to talk", hindi)
+        # A fact about them is no request.
+        self._tap("disagree")
+        self.assertEqual(self._tap("agree").json()["status"], "active")
+        self._tap("disagree", english)
+        self.assertEqual(self._tap("agree", hindi).json()["status"], "active")
+
+    def test_a_rating_memory_needs_its_ratings(self) -> None:
+        replies = [{"role": "assistant", "content": "A long reply."} if at in (1, 3) else turn for at, turn in enumerate(TURNS)]
+        delete_conversation(CHAT, USER)
+        _chat(replies)
+        for index in (1, 3):
+            save_agent_message_feedback({"user_id": USER, "conversation_id": CHAT, "message_index": index, "rating": "bad", "metadata": {"reasons": ["too_much"]}})
+        sync_rating_memories(USER)
+        rated = next(memory["id"] for memory in list_agent_memories(USER) if memory["extractor"] == "reply_ratings")
+        self._tap("disagree", rated)
+        self.assertEqual(self._tap("agree", rated).json()["status"], "active")
+        self._tap("disagree", rated)
+        clear_agent_message_feedback(USER, CHAT, 1)
+        self._stays("ratings", rated)
+
     def test_one_that_stood_beside_it_before_is_no_reason(self) -> None:
-        with patch("storage.memory_reviews._CLOCKS_APART", timedelta(0)):
+        with patch("storage.memory_restore._STILL_SAVING", timedelta(0)):
             for key, name in (("friend.close", "Riya is a close friend"), ("friend.close", "Aman is a close friend")):
                 last = _memory(key, name)
             with ENGINE.begin() as connection:
@@ -285,7 +408,7 @@ class MemoryRestoreTest(unittest.IsolatedAsyncioTestCase):
         # It gave its own back, also after a refusal.
         self._tap("disagree")
         _memory("home.city", "Lives in Mumbai", 2)
-        self._stays("newer")
+        self._stays("something else")
         self.assertIsNotNone(claim_user_background_lease(USER, CHAT, lease_seconds=60))
 
     async def test_a_run_under_way_does_not_leave_two_that_contradict(self) -> None:
@@ -300,7 +423,7 @@ class MemoryRestoreTest(unittest.IsolatedAsyncioTestCase):
             await run_background_cognition(CHAT, USER, get_conversation(CHAT, USER)["messages"])
         self.assertEqual(seen, [409])
         self.assertEqual([memory["statement"] for memory in list_agent_memories(USER) if memory["status"] == "active"], ["Lives in Mumbai"])
-        self._stays("newer")
+        self._stays("something else")
 
     async def test_a_rebuild_under_way_does_not_save_a_card_without_it(self) -> None:
         self._tap("disagree")
@@ -318,10 +441,10 @@ class MemoryRestoreTest(unittest.IsolatedAsyncioTestCase):
         order: list[str] = []
         from storage import memory_reviews
 
-        lock, read = memory_reviews.lock_messages, memory_reviews._memory_row
+        lock, read = memory_reviews.lock_messages, memory_reviews.memory_row
         with (
             patch.object(memory_reviews, "lock_messages", side_effect=lambda *args: (order.append("lock"), lock(*args))[1]),
-            patch.object(memory_reviews, "_memory_row", side_effect=lambda *args: (order.append("read"), read(*args))[1]),
+            patch.object(memory_reviews, "memory_row", side_effect=lambda *args: (order.append("read"), read(*args))[1]),
         ):
             review_agent_memory(self.home, USER, "disagree")
             review_agent_memory(self.home, USER, "agree")
