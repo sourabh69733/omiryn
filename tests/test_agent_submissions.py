@@ -87,6 +87,11 @@ from storage import (
 )
 
 
+def _upload(source_id: str, user_id: str) -> None:
+    """What was read from an upload is saved only while the upload is there."""
+    save_context_source({"id": source_id, "user_id": user_id, "conversation_id": "any", "source_type": "whatsapp_chat", "title": "Chat", "content": "Chat"})
+
+
 class AgentSubmissionApiTest(unittest.TestCase):
     def setUp(self) -> None:
         self.env = patch.dict(
@@ -801,6 +806,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
     def test_profile_facts_are_grouped_and_scoped_to_user(self) -> None:
         save_setup_basics("user-a", "Asha")
         save_setup_basics("user-b", "Asha")
+        save_conversation({"id": "conversation-a", "status": "active", "messages": []}, "user-a")
         async def user_a() -> CurrentUser:
             return CurrentUser(id="user-a", email="a@example.com")
 
@@ -1306,6 +1312,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
 
     def test_data_point_feedback_is_saved_and_returned_with_raw_points(self) -> None:
         save_setup_basics("user-a", "Asha")
+        _upload("source-a", "user-a")
         async def signed_in_user() -> CurrentUser:
             return CurrentUser(id="user-a", email="a@example.com")
 
@@ -1412,6 +1419,8 @@ class AgentSubmissionApiTest(unittest.TestCase):
     def test_data_point_extraction_debug_stores_review_decisions(self) -> None:
         save_setup_basics("user-a", "Asha")
         save_setup_basics("user-b", "Asha")
+        _upload("source-a", "user-a")
+        _upload("source-b", "user-b")
         saved = save_data_point_extraction_debug(
             {
                 "user_id": "user-a",
@@ -1906,6 +1915,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
 
     def test_data_point_extraction_does_not_reprocess_processed_window(self) -> None:
         save_setup_basics("user-a", "Asha")
+        save_conversation({"id": "conversation-a", "status": "active", "messages": []}, "user-a")
         save_data_point_extraction_debug(
             {
                 "user_id": "user-a",
@@ -2895,6 +2905,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         draft_a = self.client.post(
             "/api/agent-submissions/profile", json=sample_submission()
         ).json()
+        _upload("source-a", "user-a")
         upsert_profile_fact(
             {
                 "user_id": "user-a",

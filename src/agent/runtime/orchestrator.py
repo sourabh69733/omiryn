@@ -86,7 +86,7 @@ async def run_agent_turn(
     updated_messages = [dict(message) for message in messages]
     # What models read. The note is the app's, not something Omi said; positions stay the same.
     messages = without_helpline_notes(messages)
-    # Made here: the trace is not saved when the account was just deleted, and the turn goes on.
+    # Made here: the trace is not saved when the chat was just deleted, and the turn goes on.
     trace_id = str(uuid4())
     save_agent_trace(
         {

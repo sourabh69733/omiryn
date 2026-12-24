@@ -253,7 +253,7 @@ async def pick_pool_pass(
     """One pass. With `seconds` it stops starting judge calls after that long and a failed call is
     reported, not raised; without, it runs to the end and a failure reaches the caller. `gave_up`
     names pairs the job stopped retrying; `notes_tried` the people whose notes an earlier pass did."""
-    from storage import blocked_match_pairs, delete_stale_match_candidates, get_user_style, list_match_pairs, match_pool_members_of, save_match_pair, set_match_pair_status
+    from storage import blocked_match_pairs, chats_of, cleared_since, delete_stale_match_candidates, get_user_style, list_match_pairs, match_pool_members_of, save_match_pair, set_match_pair_status
 
     from .choose import judge_version
     from .compatibility import check_compatibility
@@ -268,6 +268,8 @@ async def pick_pool_pass(
     members = [m["user_id"] for m in match_pool_members_of(pool_id)]
     history = list_match_pairs(pool_id)
     busy = {user for pair in history if pair["status"] in BUSY for user in (pair["user_a"], pair["user_b"])}
+    # Before anything about them is read: who clears everything after this is left out.
+    chats = chats_of(members)
     # Each person is read once for the whole pass, however many pairs they are in.
     reads = PickReads()
     ready = [user_id for user_id in members if user_id not in busy and reads.readiness(user_id).ready]
@@ -293,8 +295,8 @@ async def pick_pool_pass(
                 done.left += 1
                 return
             # Stored at once: the next pass, or a rerun after a crash, starts from here.
-            save_match_pair(pool_id, a, b, check, created_by=created_by, status="candidate")
-            done.judged += 1
+            if save_match_pair(pool_id, a, b, check, created_by=created_by, status="candidate", chats=chats) is not None:
+                done.judged += 1
 
     if parallel > 1:
         await asyncio.gather(*(judge(a, b) for a, b in todo))
@@ -303,6 +305,11 @@ async def pick_pool_pass(
             await judge(a, b)
     if done.left:
         return done
+    # Someone who cleared everything meanwhile waits; someone who left is not in the pick at all.
+    cleared = cleared_since(chats)
+    still_in = {member["user_id"] for member in match_pool_members_of(pool_id)} if cleared else set()
+    waiting = [user_id for user_id in ready if user_id in cleared & still_in]
+    ready = [user_id for user_id in ready if user_id not in cleared]
     # Everything that can be judged has a fresh judgement: read them back and pick.
     styles = {user_id: get_user_style(user_id) or {} for user_id in ready}
     candidates: list[Candidate] = []
@@ -313,6 +320,7 @@ async def pick_pool_pass(
             continue
         candidates.append(Candidate(fresh["id"], a, b, fresh["check"], style_gaps(styles[a], styles[b])))
     proposal = propose(ready, candidates)
+    proposal.waiting.extend(waiting)
     proposal.judged = done.judged
     proposal.busy = sorted(busy & set(members))
     proposal.not_judged = not_judged
@@ -335,7 +343,7 @@ async def _mutual_pass(pool_id: str, *, created_by: str | None, deadline: float 
     """A pass of the two-sided pick. Bringing notes up to date is a model call per person, so it
     is the part done over passes: each pass does who it can and names them. Once nobody is left
     the ranking and the pairs are made in the same pass (the job keeps its lease alive meanwhile)."""
-    from storage import blocked_match_pairs, get_user_style, list_match_pairs, match_pool_members_of, save_match_pair
+    from storage import blocked_match_pairs, chats_of, get_user_style, list_match_pairs, match_pool_members_of, save_match_pair
 
     from .choose import load_person
     from .common import mark_common
@@ -362,6 +370,8 @@ async def _mutual_pass(pool_id: str, *, created_by: str | None, deadline: float 
     done.left = len(waiting_notes) - len(done.notes_tried)
     if done.left:
         return done
+    # Before anything about them is read: a pair of someone who clears everything after this is not saved.
+    chats = chats_of(members)
     ready = [user_id for user_id in free if match_notes_readiness(user_id)["ready"]]
     if len(ready) < MIN_READY:
         done.proposal = Proposal(waiting=ready, busy=sorted(busy & set(members)))
@@ -376,9 +386,9 @@ async def _mutual_pass(pool_id: str, *, created_by: str | None, deadline: float 
         not_taken=[{"user_a": a, "user_b": b, "why": why} for a, b, why in result.not_taken], errors=dict(result.errors),
     )
     for pair in result.pairs:
-        stored = save_match_pair(pool_id, pair.user_a, pair.user_b, pair.check, created_by=created_by, status="proposed")
+        stored = save_match_pair(pool_id, pair.user_a, pair.user_b, pair.check, created_by=created_by, status="proposed", chats=chats)
         if stored is None:
-            # One of them deleted their account while the others were ranked; the other one waits.
+            # One of them deleted their account or cleared their chats while everyone was ranked. Who is left waits.
             left = {member["user_id"] for member in match_pool_members_of(pool_id)}
             proposal.waiting.extend(user_id for user_id in (pair.user_a, pair.user_b) if user_id in left)
             continue

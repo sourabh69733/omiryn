@@ -5,18 +5,21 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 
+from .chat_lock import hold_source
 from .database import ENGINE
 from .schema import agent_behavior_rules
-from .user_cards import hold_account
+from .user_cards import hold_user_card
 from .utils import _isoformat_utc
 
 
 def upsert_agent_behavior_rule(rule: dict[str, Any]) -> dict[str, Any] | None:
-    """None, and nothing saved, when the account is gone."""
+    """None, and nothing saved, when the chat it was read from is gone, or the account."""
     payload = _agent_behavior_rule_payload(rule)
     with ENGINE.begin() as connection:
-        if not hold_account(connection, payload["user_id"]):
+        if not hold_source(connection, payload["source_id"], payload["user_id"]):
             return None
+        # The row found below can come from another chat.
+        hold_user_card(connection, payload["user_id"])
         existing = connection.execute(
             select(agent_behavior_rules).where(
                 agent_behavior_rules.c.user_id == payload["user_id"],

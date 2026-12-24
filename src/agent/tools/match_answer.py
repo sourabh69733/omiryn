@@ -41,12 +41,13 @@ def _has_open_ask(context: ToolContext) -> bool:
 async def _run(arguments: dict[str, Any], context: ToolContext) -> ToolResult:
     pair_id = str(arguments.get("pair_id") or "").strip()
     answer = str(arguments.get("answer") or "").strip()
-    result = record_answer(pair_id, context.user_id or "", answer, str(arguments.get("note") or ""))
+    result = record_answer(pair_id, context.user_id or "", answer, str(arguments.get("note") or ""), said_in=context.conversation_id)
     if not result.get("ok"):
         notes = {
             "bad_answer": f"answer_match takes one of {', '.join(ANSWERS)}; nothing was recorded.",
             "unknown_pair": "That pair id is not an introduction offered to this user; nothing was recorded.",
             "not_open": "That offer is no longer open; nothing was recorded. Tell the user plainly if they ask.",
+            "gone": "This chat or that introduction was deleted meanwhile; nothing was recorded.",
         }
         return ToolResult(notes.get(str(result.get("error")), "Nothing was recorded."), {"ok": False, "error": result.get("error")})
     if result["status"] == "introduced":

@@ -60,7 +60,6 @@ def save_cognition_debug_once(
                 "live_writes": live_writes,
             },
         },
-        only_with_chat=True,
     )
 
 

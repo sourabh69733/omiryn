@@ -524,7 +524,8 @@ async def _ollama_chat(
                 model=payload["model"],
                 success=True,
                 latency_ms=latency_ms,
-                raw_usage={**data, "prompt_debug": prompt_debug},
+                # Counts and times only: the answer itself never goes into a usage row.
+                raw_usage={**{key: value for key, value in data.items() if key != "message"}, "prompt_debug": prompt_debug},
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 total_tokens=_sum_optional_ints(prompt_tokens, completion_tokens),

@@ -161,7 +161,7 @@ def pool_view(pool_id: str) -> dict[str, Any] | None:
 
 async def propose_pair(pool_id: str, user_a: str, user_b: str, *, created_by: str | None = None) -> dict[str, Any]:
     """Run the compatibility check for two members and record the pair as proposed."""
-    from storage import match_block_between, match_pool_members_of, save_match_pair
+    from storage import chats_of, match_block_between, match_pool_members_of, save_match_pair
 
     members = {m["user_id"] for m in match_pool_members_of(pool_id)}
     if user_a == user_b or user_a not in members or user_b not in members:
@@ -170,6 +170,7 @@ async def propose_pair(pool_id: str, user_a: str, user_b: str, *, created_by: st
         raise ValueError("these two cannot be paired")
     from .choose import judge_version
 
+    chats = chats_of((user_a, user_b))
     if judge_version() == 3:
         # The choosing judge, each looking at the other alone; notes first, so it reads today's.
         from .choose import load_person
@@ -185,9 +186,9 @@ async def propose_pair(pool_id: str, user_a: str, user_b: str, *, created_by: st
         check = await check_two(everyone[user_a], everyone[user_b])
     else:
         check = (await check_compatibility(user_a, user_b)).as_dict()
-    pair = save_match_pair(pool_id, user_a, user_b, check, created_by=created_by)
+    pair = save_match_pair(pool_id, user_a, user_b, check, created_by=created_by, chats=chats)
     if pair is None:
-        raise ValueError("one of these two deleted their account")
+        raise ValueError("one of these two deleted their account or cleared their chats meanwhile")
     return pair
 
 

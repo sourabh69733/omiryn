@@ -72,7 +72,8 @@ def update_vibe_card(
     nothing ("applied" is empty) when the account is gone.
 
     reject: areas the user marked wrong. The line goes, and that area takes a new line only with
-    proof sent afterwards; a saved new line clears the mark. "applied" lists the areas written.
+    proof sent afterwards; a saved new line clears the mark. "applied" lists the areas written,
+    "saved" says whether the card was written at all.
     drop: areas removed without marking them wrong (their proof is gone).
     replace_evidence: the updates' proof replaces the old proof (see merge_vibe).
     only_with_proof: for lines a model wrote: saves nothing when a message that proves them was
@@ -99,7 +100,7 @@ def _write(
     only_with_proof: bool = False,
 ) -> dict[str, Any] | None:
     """Merge onto the card read as `version`; None when someone else wrote it first."""
-    unchanged = {**current, "applied": ()}
+    unchanged = {**current, "applied": (), "saved": False}
     rejected = dict(current["rejected"])
     rejected_at = utc_now().isoformat()
     for area_id in reject:
@@ -113,6 +114,8 @@ def _write(
         updates,
         replace_evidence=replace_evidence,
     )
+    if version is None and not areas and not rejected:
+        return unchanged  # no card, and nothing to put on one
     milestone = vibe_progress(areas).milestone
     reached_at = (
         current["milestone_reached_at"]
@@ -144,6 +147,7 @@ def _write(
         "areas": areas,
         "rejected": rejected,
         "applied": tuple(updates),
+        "saved": True,
         "milestone": milestone,
         "milestone_reached_at": reached_at,
     }

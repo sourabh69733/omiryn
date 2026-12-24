@@ -83,7 +83,9 @@ async def backfill_user_vibe(
         return {"status": "nothing_found", "areas": {}, "milestone": milestone}
     if apply:
         # Dated to the last chat, so an old milestone is not announced as news.
-        update_vibe_card(user_id, updates, replace_evidence=True, only_with_proof=True, now=last_sent_at)
+        saved = update_vibe_card(user_id, updates, replace_evidence=True, only_with_proof=True, now=last_sent_at)
+        if not saved["applied"]:
+            return {"status": "changed_meanwhile", "areas": {}, "milestone": saved["milestone"]}
     return {"status": "written" if apply else "would_write", "areas": updates, "milestone": milestone}
 
 
@@ -118,7 +120,11 @@ async def recheck_user_vibe(
     )
     milestone = vibe_progress(kept).milestone
     if apply and changed:
-        update_vibe_card(user_id, kept, drop=tuple(dropped), replace_evidence=True, only_with_proof=True)
+        saved = update_vibe_card(user_id, kept, drop=tuple(dropped), replace_evidence=True, only_with_proof=True)
+        if not saved["saved"]:
+            return {"status": "changed_meanwhile", "kept": {}, "dropped": [], "milestone": saved["milestone"]}
+        # A line the user marked wrong meanwhile stays gone.
+        kept, milestone = {area_id: kept[area_id] for area_id in saved["applied"]}, saved["milestone"]
     return {
         "status": ("rechecked" if apply else "would_recheck") if changed else "unchanged",
         "kept": kept,

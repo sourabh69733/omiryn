@@ -342,3 +342,21 @@ What broke: the first version of the check above looked for a chat or a profile 
 Fix: tests/test_deleted_account.py::DeletedAccountTest::test_a_user_without_a_profile_who_deletes_their_only_chat_is_there
 Rule: "the account is gone" means none of the rows only a live user has (`_SHOW_A_USER` in `src/storage/user_cards.py`), not one missing row
 ```
+
+### "The user is still there" did not mean the chats were
+
+```text
+2026-12-25 | found in: review
+What broke: after "Clear Omi" the profile stays, so old facts, traces and a match check from a model call that was already running were saved again from the cleared chats
+Fix: tests/test_clear_late_saves.py::LateRowsTest::test_rows_of_a_cleared_source_are_not_saved
+Rule: a save made from a chat or an upload looks for that source in its own transaction (`hold_source`, `hold_chat`, `chats_of` with `save_match_pair`), not only for the user
+```
+
+### A usage row that held the whole reply
+
+```text
+2026-12-25 | found in: review
+What broke: the Ollama client stored the provider's whole answer, with the reply text, in the usage row
+Fix: tests/test_clear_late_saves.py::LateRowsTest::test_no_usage_row_holds_the_reply
+Rule: a usage row takes named counts and fixed words from a provider's answer, never the answer
+```

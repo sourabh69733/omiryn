@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -13,8 +13,9 @@ from sqlalchemy import func, or_, select
 from agent.shared.clock import utc_now
 from security.encryption import decrypt_json, maybe_encrypt_json
 
+from .chat_lock import hold_chat
 from .database import ENGINE
-from .schema import match_pairs, match_pick_runs, match_pool_members, match_pools
+from .schema import agent_conversations, match_pairs, match_pick_runs, match_pool_members, match_pools
 from .user_cards import hold_account
 from .utils import _isoformat_utc, _require_user_id
 
@@ -112,8 +113,40 @@ def match_pool_members_of(pool_id: str) -> list[dict[str, Any]]:
     return [{"user_id": row["user_id"], "joined_at": _isoformat_utc(row["joined_at"])} for row in rows]
 
 
-def save_match_pair(pool_id: str, user_a: str, user_b: str, check: dict[str, Any], *, created_by: str | None = None, status: str = "proposed") -> dict[str, Any] | None:
-    """None, and nothing saved, when one of the two deleted their account meanwhile."""
+def chats_of(user_ids: Iterable[str]) -> dict[str, frozenset[str]]:
+    """The chats each of these people has now. Taken before anything about them is read for a match
+    check, it says afterwards whether they cleared everything while the model judged. Each account
+    is held for the look, so a clear under way is over first: else a chat started during it would
+    stand for the old ones."""
+    chats = {}
+    for user_id in user_ids:
+        with ENGINE.begin() as connection:
+            hold_account(connection, user_id)
+            chats[user_id] = frozenset(connection.execute(select(agent_conversations.c.id).where(agent_conversations.c.user_id == user_id)).scalars())
+    return chats
+
+
+def cleared_since(chats: Mapping[str, frozenset[str]]) -> set[str]:
+    """Who has none of the chats left that `chats_of` found: they cleared everything, or left."""
+    with ENGINE.begin() as connection:
+        return {user_id for user_id in chats if _cleared(connection, user_id, chats)}
+
+
+def _cleared(connection, user_id: str, chats: Mapping[str, frozenset[str]]) -> bool:
+    before = chats.get(user_id)
+    if not before:
+        return False  # nothing of theirs came from a chat
+    mine = agent_conversations.c
+    return connection.execute(select(mine.id).where(mine.user_id == user_id, mine.id.in_(before)).limit(1)).first() is None
+
+
+def save_match_pair(
+    pool_id: str, user_a: str, user_b: str, check: dict[str, Any], *,
+    created_by: str | None = None, status: str = "proposed", chats: Mapping[str, frozenset[str]] | None = None,
+) -> dict[str, Any] | None:
+    """None, and nothing saved, when one of the two deleted their account meanwhile, or cleared
+    everything: the check quotes what they wrote. `chats` is what chats_of said before the check
+    read anything about them; every check a model made passes it."""
     if status not in PAIR_STATUSES:
         raise ValueError(f"unknown pair status: {status}")
     pair_id = str(uuid4())
@@ -121,6 +154,9 @@ def save_match_pair(pool_id: str, user_a: str, user_b: str, check: dict[str, Any
     with ENGINE.begin() as connection:
         # Always in the same order, so two pairs never wait for each other.
         if not all(hold_account(connection, user_id) for user_id in sorted({user_a, user_b})):
+            return None
+        # New statements, so they see a clear that the holds waited for.
+        if chats is not None and any(_cleared(connection, user_id, chats) for user_id in (user_a, user_b)):
             return None
         connection.execute(
             match_pairs.insert().values(
@@ -184,6 +220,7 @@ def update_match_pair_plan(
     status: str | Callable[[dict[str, Any]], str | None] | None = None,
     introduced_at: datetime | None = None,
     only_if_status: str | None = None,
+    only_with_chat: tuple[str, str] | None = None,
 ) -> dict[str, Any] | None:
     """Change the plan under a row lock: `change` gets the stored plan and returns the new one (None keeps it).
 
@@ -194,8 +231,12 @@ def update_match_pair_plan(
     said yes) is decided and written inside the same lock. `introduced_at` is written only when the
     pair becomes introduced. With `only_if_status` nothing runs and nothing is written unless the
     pair is at that status when the lock is taken; the pair comes back as it is.
+    `only_with_chat` (chat id, user id) is for a change a reply makes from what the user said: None,
+    and nothing written, when that chat was deleted or cleared meanwhile.
     """
     with ENGINE.begin() as connection:
+        if only_with_chat is not None and not hold_chat(connection, *only_with_chat):
+            return None
         row = connection.execute(select(match_pairs).where(match_pairs.c.id == pair_id).with_for_update()).mappings().first()
         if row is None:
             return None
@@ -349,7 +390,7 @@ def _pair(row: Any) -> dict[str, Any]:
 
 
 __all__ = [
-    "PAIR_STATUSES", "PICK_RUN_OPEN", "PICK_RUN_STALE", "PICK_RUN_STATUSES", "create_match_pool", "delete_match_data_for_user",
+    "PAIR_STATUSES", "PICK_RUN_OPEN", "PICK_RUN_STALE", "PICK_RUN_STATUSES", "chats_of", "cleared_since", "create_match_pool", "delete_match_data_for_user",
     "delete_stale_match_candidates", "get_match_pair", "get_match_pick_run", "get_match_pool", "join_match_pool", "latest_match_pick_run",
     "leave_match_pool", "list_match_pairs", "list_match_pools", "match_pairs_for_user", "match_pool_by_code", "match_pool_members_of",
     "match_pools_for_user", "save_match_pair", "set_match_pair_plan", "set_match_pair_status", "start_match_pick_run", "update_match_pair_plan",

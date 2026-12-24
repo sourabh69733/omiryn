@@ -8,17 +8,20 @@ from sqlalchemy import func, select
 from security.encryption import decrypt_json, maybe_encrypt_json
 from agent.shared.fact_taxonomy import canonical_fact_type
 
-from .chat_lock import lock_own_chat
+from .chat_lock import hold_source
 from .database import ENGINE
 from .schema import data_point_extraction_debug, data_point_feedback, profile_facts
-from .user_cards import hold_account
+from .user_cards import hold_user_card
 from .utils import _isoformat_utc, _require_user_id
 
 def upsert_profile_fact(fact: dict[str, Any]) -> dict[str, Any] | None:
-    """None, and nothing saved, when the account is gone."""
+    """None, and nothing saved, when the chat or upload it was read from is gone, or the account."""
+    user_id = str(fact["user_id"])
     with ENGINE.begin() as connection:
-        if not hold_account(connection, str(fact["user_id"])):
+        if not hold_source(connection, fact.get("source_id"), user_id):
             return None
+        # The row found below can come from another chat.
+        hold_user_card(connection, user_id)
         return _upsert_profile_fact_in_transaction(connection, fact)
 
 
@@ -314,10 +317,9 @@ def list_data_point_feedback(
     return [_data_point_feedback_from_row(row) for row in rows]
 
 
-def save_data_point_extraction_debug(entry: dict[str, Any], *, only_with_chat: bool = False) -> dict[str, Any] | None:
-    """`only_with_chat` is for a row about a chat (`source_id`): it holds what was learned there, so
-    it is not saved, and None is returned, once the chat is gone. Without it the same goes for the
-    account."""
+def save_data_point_extraction_debug(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """The row holds what was learned from a chat or an upload (`source_id`): None, and nothing
+    saved, once that is gone."""
     user_id = _require_user_id(entry.get("user_id"), "data point extraction debug")
     payload = {
         "id": entry.get("id") or str(uuid4()),
@@ -332,12 +334,7 @@ def save_data_point_extraction_debug(entry: dict[str, Any], *, only_with_chat: b
         "metadata_json": maybe_encrypt_json(user_id, entry.get("metadata") or {}),
     }
     with ENGINE.begin() as connection:
-        if only_with_chat:
-            try:
-                lock_own_chat(connection, str(payload["source_id"]), user_id)
-            except ValueError:
-                return None
-        elif not hold_account(connection, user_id):
+        if not hold_source(connection, payload["source_id"], user_id):
             return None
         connection.execute(data_point_extraction_debug.insert().values(**payload))
         row = connection.execute(
