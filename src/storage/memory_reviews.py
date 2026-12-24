@@ -87,7 +87,7 @@ def _review(owner_id: str, memory_id: str, rating: str, reasons: list[str], comm
     with ENGINE.begin() as connection:
         # The chats before the memory, like every forget: two reviews of it, or a review and a
         # delete, come one after the other, and each reads what the other left.
-        chats = lock_proof(connection, owner_id, memory_id)
+        locked = lock_proof(connection, owner_id, memory_id)
         memory = memory_row(connection, owner_id, memory_id)
         if memory is None:
             return None
@@ -99,7 +99,7 @@ def _review(owner_id: str, memory_id: str, rating: str, reasons: list[str], comm
             if not may_restore:
                 # It was rejected a moment ago, after the look above.
                 raise MemoryNotRestorableError(_BUSY)
-            why_not = why_not_restorable(connection, memory, _proof_left(memory_proof(connection, owner_id, memory_id), chats), now)
+            why_not = why_not_restorable(connection, memory, _proof_left(memory_proof(connection, owner_id, memory_id), locked.chats), now)
             if why_not:
                 raise MemoryNotRestorableError(why_not)
             mark_card_due(connection, owner_id)
@@ -114,7 +114,7 @@ def _review(owner_id: str, memory_id: str, rating: str, reasons: list[str], comm
             if found != MemoryStatus.RETRACTED.value or was_in_use:
                 # Said again of one already rejected, there is nothing left to forget; one that chat
                 # retracted while the user tapped still has it all.
-                forgotten = forget_memory_source(connection, owner_id, memory_id, chats)
+                forgotten = forget_memory_source(connection, owner_id, memory_id, locked)
             update_values = {
                 "status": MemoryStatus.RETRACTED.value,
                 "updated_at": now,
