@@ -74,16 +74,7 @@ def drop_forgotten_proof(user_id: str, conversation_id: str) -> None:
 def forget_memory_source(connection, owner_id: str, memory_id: str) -> Forgotten:
     """Forget where a memory came from; its own row is the caller's. Follow with drop_proof after
     the transaction."""
-    proof: Forgotten = {}
-    rows = connection.execute(
-        select(agent_memory_evidence.c.conversation_id, agent_memory_evidence.c.message_index).where(
-            agent_memory_evidence.c.user_id == owner_id,
-            agent_memory_evidence.c.memory_id == memory_id,
-            agent_memory_evidence.c.message_index.is_not(None),
-        )
-    ).all()
-    for conversation_id, index in rows:
-        proof.setdefault(str(conversation_id), set()).add(int(index))
+    proof = memory_proof(connection, owner_id, memory_id)
     chats: Forgotten = {}
     # Always in the same order, so two requests never wait for each other's chat.
     for conversation_id in sorted(proof):
@@ -101,6 +92,21 @@ def forget_memory_source(connection, owner_id: str, memory_id: str) -> Forgotten
     )
     clear_user_card(connection, owner_id)
     return chats
+
+
+def memory_proof(connection, owner_id: str, memory_id: str) -> dict[str, set[int]]:
+    """The messages a memory came from, by chat."""
+    proof: dict[str, set[int]] = {}
+    rows = connection.execute(
+        select(agent_memory_evidence.c.conversation_id, agent_memory_evidence.c.message_index).where(
+            agent_memory_evidence.c.user_id == owner_id,
+            agent_memory_evidence.c.memory_id == memory_id,
+            agent_memory_evidence.c.message_index.is_not(None),
+        )
+    ).all()
+    for conversation_id, index in rows:
+        proof.setdefault(str(conversation_id), set()).add(int(index))
+    return proof
 
 
 def mark_forgotten(messages: list[dict[str, Any]], indexes: set[int]) -> set[int]:
