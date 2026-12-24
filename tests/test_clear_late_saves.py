@@ -294,6 +294,18 @@ class LateExtractionTest(ClearCase):
                 self.assertEqual(bool(get_vibe_card(USER)["areas"]), gone is None)
 
 
+    def test_a_line_rejected_during_the_check_stays_gone(self) -> None:
+        async def proven(*_: object, **__: object) -> dict:
+            update_vibe_card(USER, {}, reject=("humor",))
+            return {"humor": {"text": "Dry", "evidence": [_proof()]}}
+
+        update_vibe_card(USER, {"humor": {"text": "Dry", "evidence": [_proof()]}, "values": {"text": "Kind", "evidence": [_proof(SECOND)]}})
+        with patch("agent.cognition.background.vibe.backfill.verify_vibe_updates", proven):
+            result = asyncio.run(recheck_user_vibe(USER, apply=True))
+        self.assertEqual((result["status"], result["kept"], result["dropped"]), ("rechecked", {}, ["values"]))
+        self.assertEqual(get_vibe_card(USER)["areas"], {})
+
+
 class LateMatchTest(ClearCase):
     def _start(self) -> None:
         super()._start()
@@ -318,6 +330,31 @@ class LateMatchTest(ClearCase):
                     gone()
                     self.assertIsNone(save_match_pair(self.pool["id"], *pair, {"fit": "yes"}, chats=chats))
                     self.assertEqual(self._pairs(), [])
+
+    def test_the_look_at_someones_chats_waits_for_a_clear_under_way(self) -> None:
+        """On SQLite the clear is run where the look would have waited for it."""
+        from storage import chats_of, match_pools
+        from storage.user_cards import hold_account
+
+        def late(connection, user_id: str) -> bool:
+            if user_id == USER:
+                _cleared_and_went_on()
+            return hold_account(connection, user_id)
+
+        with patch.object(match_pools, "hold_account", late):
+            self.assertEqual(chats_of((USER,)), {USER: frozenset({NEW})})
+
+    def test_someone_who_was_not_ready_is_not_listed_as_waiting(self) -> None:
+        async def judged(*_: object, **__: object) -> MatchCheck:
+            clear_omi_data(USER)
+            return MatchCheck("yes", 50, ("humor",), [{"source": "area:humor", "text": "r"}])
+
+        with (
+            patch("agent.matching.choose.judge_version", return_value=2),
+            patch("agent.matching.readiness.match_readiness", lambda user_id: SimpleNamespace(ready=user_id != USER, facts_known={})),
+            patch("agent.matching.compatibility.check_compatibility", judged),
+        ):
+            self.assertNotIn(USER, asyncio.run(pick_pool(self.pool["id"])).waiting)
 
     def test_one_deleted_chat_of_several_does_not_stop_it(self) -> None:
         from storage import chats_of
@@ -422,7 +459,7 @@ class LateMatchTest(ClearCase):
                         self.assertIn(arguments["note"], json.dumps(after["plan"]))
                     else:
                         self.assertEqual((after["plan"], after["status"]), (plan, status))
-                        self.assertIs(result.trace["ok"], False)
+                        self.assertEqual((result.trace["ok"], result.trace["error"]), (False, "gone"))
 
     def test_the_buttons_need_no_chat(self) -> None:
         from agent.matching.asking import record_answer
