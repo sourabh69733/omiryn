@@ -122,7 +122,7 @@ async def apply_vibe(
     }
     if not verified:
         return {}
-    saved = update_vibe_card(user_id, verified, replace_evidence=True)
+    saved = update_vibe_card(user_id, verified, replace_evidence=True, only_with_proof=True)
     verified = {area_id: verified[area_id] for area_id in saved.get("applied", verified)}
     if saved["milestone"] != current["milestone"]:
         # The open chat shows it; the companion hears about it on its next reply.
