@@ -23,7 +23,7 @@ from agent.shared.clock import utc_now
 from agent.shared.forgotten import is_forgotten
 from api.routes.memories import delete_me_memory
 from security.auth import CurrentUser
-from storage import delete_conversation_messages, forget_memory, forgetting, get_agent_memory, get_conversation, get_user_card, purge_expired_records, reset_db, review_agent_memory, schema, set_user_card, sweep_forgotten, user_cards
+from storage import delete_conversation_messages, forget_memory, forgetting, get_agent_memory, get_conversation, get_user_card, purge_expired_records, reset_db, review_agent_memory, save_draft, schema, set_user_card, sweep_forgotten, user_cards
 from storage.agent_jobs import claim_due_agent_jobs, schedule_agent_job
 from storage.conversation_threads import prune_threads_from_missing_chats
 from storage.context_sources import _delete_whatsapp_import_rows
@@ -392,6 +392,10 @@ class LockOrderTest(unittest.TestCase):
         query = run.call_args.args[0]
         self.assertEqual([column.name for column in query._order_by_clauses], ["id"])
         self.assertIsNotNone(query._for_update_arg)
+
+    def test_a_draft_written_from_a_chat_locks_the_chat_first(self) -> None:
+        draft = {"id": "d", "status": "draft", "submission": {}}
+        self.assertEqual(self._transactions(lambda: save_draft(draft, USER, only_with_chat=CHAT)), [[CHATS, "draft_profiles"]])
 
     def test_proof_a_run_adds_in_another_chat_meanwhile_is_forgotten_too(self) -> None:
         real = forgetting.lock_proof
