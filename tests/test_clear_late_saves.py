@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
+from fastapi import HTTPException
 
 from agent.cognition.background.vibe.backfill import backfill_user_vibe, recheck_user_vibe
 from agent.matching.compatibility import MatchCheck
@@ -22,14 +23,18 @@ from agent.matching.pool import propose_pair
 from agent.matching.style import rebuild_user_style
 from agent.memory_engine.data_points.extraction import service as extraction
 from agent.memory_engine.engine import capture_deep_profile_facts_from_conversation, capture_profile_facts_from_user_message
+from agent.providers import extract_profile
 from agent.providers.gateway.clients import _ollama_chat
 from agent.tools.loop import ToolCall, run_calls
 from agent.tools.registry import ToolContext
+from api.routes.conversations import extract_agent_conversation
+from security.auth import CurrentUser
 from storage import (
     clear_omi_data,
     create_match_pool,
     delete_conversation,
     delete_user_private_data,
+    get_draft,
     get_match_pair,
     get_vibe_card,
     join_match_pool,
@@ -44,6 +49,7 @@ from storage import (
     save_agent_trace_step,
     save_context_source,
     save_data_point_extraction_debug,
+    save_draft,
     save_match_pair,
     save_setup_basics,
     set_match_pair_plan,
@@ -192,6 +198,43 @@ class LateRowsTest(ClearCase):
         [row] = list_agent_usage_events(user_id=USER)
         self.assertNotIn("pack", json.dumps(row, default=str))
         self.assertEqual((row["prompt_tokens"], row["completion_tokens"]), (3, 4))
+
+
+class DraftProfileTest(ClearCase):
+    def test_a_clear_deletes_the_users_drafts_only(self) -> None:
+        for status in ("draft", "approved", "deleted"):
+            save_draft({"id": status, "status": status, "submission": {"summary": "Smokes a pack a day"}}, USER)
+        save_draft({"id": "theirs", "status": "draft", "submission": {}}, OTHER)
+        clear_omi_data(USER)
+        self.assertNotIn("draft_profiles", _rows_of(USER))
+        self.assertIsNotNone(get_draft("theirs", OTHER))
+
+    def test_a_draft_of_a_chat_that_is_gone_is_not_saved(self) -> None:
+        user = CurrentUser(id=USER, email="a@example.com", display_name="Asha")
+        for how, gone in {"still there": None, "deleted": lambda: delete_conversation(CHAT, USER), **GONE}.items():
+
+            async def written(*args: object, gone=gone, **values: object) -> dict:
+                profile = await extract_profile(*args, **values)
+                if gone:
+                    gone()
+                return profile
+
+            with (
+                self.subTest(how),
+                patch.dict(os.environ, {"AGENT_PROVIDER": "mock"}),
+                patch("api.routes.conversations.extract_profile", written),
+                patch("api.routes.conversations.request_flush_now") as flush,
+            ):
+                self._start()
+                if gone is None:
+                    draft = asyncio.run(extract_agent_conversation(CHAT, user))
+                    self.assertIsNotNone(get_draft(draft["draft_id"], USER))
+                    continue
+                with self.assertRaises(HTTPException) as refused:
+                    asyncio.run(extract_agent_conversation(CHAT, user))
+                self.assertEqual(refused.exception.status_code, 409)
+                self.assertNotIn("draft_profiles", _rows_of(USER))
+                flush.assert_not_called()
 
 
 class LateExtractionTest(ClearCase):

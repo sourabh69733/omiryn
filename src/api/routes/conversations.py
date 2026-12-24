@@ -464,10 +464,13 @@ async def extract_agent_conversation(
         raise HTTPException(status_code=502, detail=str(error)) from error
 
     draft_id = str(uuid4())
-    save_draft(
+    saved = save_draft(
         DraftProfile(id=draft_id, status="draft", submission=submission).model_dump(mode="json"),
         _user_id(user),
+        only_with_chat=conversation.id,
     )
+    if not saved:
+        raise HTTPException(status_code=409, detail="This chat was deleted meanwhile.")
     _change_messages(conversation, user, None, fields={"status": "extracted"})
     request_flush_now(conversation.id, _user_id(user))
     return {
