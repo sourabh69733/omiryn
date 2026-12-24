@@ -122,5 +122,8 @@ test("the review dialog only promises what happens", () => {
     assert.equal(notTrueNote(item, now).includes("bring it back"), canComeBack);
   }
   assert.equal(feelsRightHint({ ...memory, status: "retracted" }, now), "Omi will use this again.");
+  assert.equal(feelsRightHint({ ...memory, status: "retracted", valid_until: "2026-12-01T00:00:00Z" }, now), "This has ended, so Omi can't use it again.");
+  assert.equal(feelsRightHint({ ...memory, status: "retracted", allowed_uses: ["matching"] }, now), "Omi will keep it, still switched off in chats.");
+  assert.equal(feelsRightHint({ ...memory, status: "retracted", allowed_uses: ["reply_context"] }, now), "Omi will use this again.");
   assert.equal(notTrueNote({ ...memory, status: "retracted" }, now), "");
 });
