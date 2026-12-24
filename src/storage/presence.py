@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .database import ENGINE
-from .schema import live_presence
+from .schema import agent_conversations, live_presence
 
 # A row not refreshed for this long belongs to an instance that is gone.
 PRESENCE_STALE_SECONDS = 60.0
@@ -54,9 +54,20 @@ def clear_live(instance_id: str, user_id: str | None = None, conversation_id: st
 
 
 def refresh_live(instance_id: str, pairs: list[tuple[str, str]], *, now: datetime) -> None:
-    """The heartbeat: the rows this instance still has sockets for stay fresh; the rest go."""
+    """The heartbeat: the rows this instance still has sockets for stay fresh; the rest go, and so
+    does the row of a chat that was deleted while its socket stays open. No chat is locked for this:
+    a delete at the same moment can leave a row until the next heartbeat."""
     with ENGINE.begin() as connection:
         connection.execute(live_presence.delete().where(live_presence.c.instance_id == instance_id))
+        there = {
+            (user_id, conversation_id)
+            for user_id, conversation_id in connection.execute(
+                select(agent_conversations.c.user_id, agent_conversations.c.id).where(
+                    agent_conversations.c.id.in_({conversation_id for _, conversation_id in pairs})
+                )
+            )
+        } if pairs else set()
+        pairs = [pair for pair in pairs if pair in there]
         if pairs:
             connection.execute(
                 live_presence.insert(),
