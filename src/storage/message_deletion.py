@@ -54,6 +54,7 @@ def delete_conversation_messages(user_id: str, conversation_id: str, message_ind
         if messages is None:
             raise MessageDeletionError("Conversation not found.")
         indexes = _chosen(messages, message_indexes)
+        clear_user_card(connection, owner_id)
         chosen = set(indexes)
         # Omi's reply usually says the thing back, so nothing is learned from it any more either.
         forgotten = mark_forgotten(messages, chosen)
@@ -73,7 +74,6 @@ def delete_conversation_messages(user_id: str, conversation_id: str, message_ind
             )
         )
         forget_in_chat(connection, owner_id, conversation_id, forgotten)
-        clear_user_card(connection, owner_id)
     drop_proof(owner_id, {conversation_id: forgotten})
     return {**impact, "message_indexes": indexes}
 

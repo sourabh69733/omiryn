@@ -11,6 +11,7 @@ memories that are left. See docs/specs/2026-12-22-forgetting.md.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select
@@ -40,7 +41,7 @@ from .schema import (
     thread_operation_applications,
 )
 from .upload_digests import clear_digest_reading
-from .user_cards import clear_user_card
+from .user_cards import clear_user_card, hold_user_card
 from .utils import _require_user_id
 
 logger = logging.getLogger(__name__)
@@ -50,16 +51,43 @@ FORGET_PROOF_JOB = "forget_proof"
 # The messages of each chat that were forgotten; None for a whole chat.
 Forgotten = dict[str, set[int]]
 
+_TRIES = 3
+
+
+@dataclass(frozen=True)
+class LockedProof:
+    """The messages a memory came from, by chat, and those chats, locked; None for one that is gone."""
+
+    places: dict[str, set[int]]
+    chats: dict[str, list[dict[str, Any]] | None]
+
+
+class NewProofError(RuntimeError):
+    """The memory got proof from a chat that is not locked."""
+
 
 def forget_memory(memory_id: str, user_id: str) -> list[str] | None:
     """Delete one memory and what was made from it. Returns the chats to read again, or None when
     this user has no such memory."""
     owner_id = _require_user_id(user_id, "agent memory")
+    for _ in range(_TRIES - 1):
+        try:
+            return _forget_memory(owner_id, memory_id)
+        except NewProofError:
+            continue
+    return _forget_memory(owner_id, memory_id)
+
+
+def _forget_memory(owner_id: str, memory_id: str) -> list[str] | None:
     with ENGINE.begin() as connection:
         if not _owns_memory(connection, owner_id, memory_id):
             return None
-        chats = forget_memory_source(connection, owner_id, memory_id)
-        _delete_memory_rows(connection, memory_id, owner_id)
+        chats = forget_memory_source(connection, owner_id, memory_id, lock_proof(connection, owner_id, memory_id))
+        if not _delete_memory_rows(connection, memory_id, owner_id) and not chats:
+            # Gone while this waited, and no chat is left either, so maybe the account is: keep
+            # nothing, also no new card row.
+            connection.rollback()
+            return None
     drop_proof(owner_id, chats)
     return sorted(chats)
 
@@ -72,14 +100,26 @@ def drop_forgotten_proof(user_id: str, conversation_id: str) -> None:
     _drop_proof(owner_id, {conversation_id: None if messages is None else gone_places(messages)})
 
 
-def forget_memory_source(connection, owner_id: str, memory_id: str) -> Forgotten:
-    """Forget where a memory came from; its own row is the caller's. Follow with drop_proof after
-    the transaction."""
+def lock_proof(connection, owner_id: str, memory_id: str) -> LockedProof:
+    """Lock every chat a memory came from, always in the same order, before anything else."""
     proof = memory_proof(connection, owner_id, memory_id)
+    return LockedProof(proof, {conversation_id: lock_messages(connection, owner_id, conversation_id) for conversation_id in sorted(proof)})
+
+
+def forget_memory_source(connection, owner_id: str, memory_id: str, locked: LockedProof) -> Forgotten:
+    """Forget where a memory came from; its own row is the caller's. `locked` is from lock_proof in
+    the same transaction. Follow with drop_proof after it. NewProofError when a run found proof in
+    another chat before that: no chat may be locked after the card, so start over."""
+    clear_user_card(connection, owner_id)
+    # Whoever adds proof holds the card, so from here on it stays like this. What was there before
+    # counts too: the memory can be gone by now, with its proof.
+    proof = memory_proof(connection, owner_id, memory_id)
+    if set(proof) - set(locked.chats):
+        raise NewProofError
+    for conversation_id, indexes in locked.places.items():
+        proof.setdefault(conversation_id, set()).update(indexes)
     chats: Forgotten = {}
-    # Always in the same order, so two requests never wait for each other's chat.
-    for conversation_id in sorted(proof):
-        messages = lock_messages(connection, owner_id, conversation_id)
+    for conversation_id, messages in locked.chats.items():
         if messages is None:
             continue
         chats[conversation_id] = mark_forgotten(messages, proof[conversation_id])
@@ -91,7 +131,6 @@ def forget_memory_source(connection, owner_id: str, memory_id: str) -> Forgotten
             agent_open_questions.c.about_memory_ids.contains(memory_id, autoescape=True),
         )
     )
-    clear_user_card(connection, owner_id)
     return chats
 
 
@@ -183,6 +222,8 @@ def sweep_forgotten(user_id: str, conversation_id: str) -> None:
     owner_id = _require_user_id(user_id, "conversation")
     with ENGINE.begin() as connection:
         messages = lock_messages(connection, owner_id, conversation_id)
+        # No chat can mean no account.
+        hold_user_card(connection, owner_id, create=messages is not None)
         indexes = None if messages is None else gone_places(messages)
         if indexes is None or indexes:
             # A rejected memory keeps its proof (the user can look at it), so only deleted messages

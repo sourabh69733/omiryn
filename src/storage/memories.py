@@ -35,7 +35,7 @@ from .schema import (
     agent_memory_reviews,
     memory_operation_applications,
 )
-from .user_cards import clear_user_card
+from .user_cards import clear_user_card, hold_user_card
 from .utils import _isoformat_utc, _protect_text, _require_user_id, _unprotect_text
 
 
@@ -185,8 +185,13 @@ def update_agent_memory_allowed_uses(
             agent_memories.update().where(*owned).values(allowed_uses_json=normalized, updated_at=func.now())
         )
         row = connection.execute(select(agent_memories).where(*owned)).mappings().first()
-        # None when it was deleted while this waited for the card.
-        return _memory_from_row(connection, row) if row else None
+        if row is None:
+            # Deleted while this waited for the card. With no chat left the account may be gone too:
+            # keep no new card row then. Otherwise the card stays empty, as the user asked.
+            if connection.execute(select(agent_conversations.c.id).where(agent_conversations.c.user_id == owner_id).limit(1)).first() is None:
+                connection.rollback()
+            return None
+        return _memory_from_row(connection, row)
 
 
 def delete_agent_memory(memory_id: str, user_id: str) -> bool:
@@ -194,7 +199,14 @@ def delete_agent_memory(memory_id: str, user_id: str) -> bool:
     one forgetting it, use forgetting.forget_memory: what was made from it has to go too."""
     owner_id = _require_user_id(user_id, "agent memory")
     with ENGINE.begin() as connection:
-        return _delete_memory_rows(connection, memory_id, owner_id)
+        if connection.execute(select(agent_memories.c.id).where(agent_memories.c.id == memory_id, agent_memories.c.user_id == owner_id)).first() is None:
+            return False
+        hold_user_card(connection, owner_id)
+        deleted = _delete_memory_rows(connection, memory_id, owner_id)
+        if not deleted:
+            # Deleted while this waited for the card, maybe with the account: keep no new card row.
+            connection.rollback()
+        return deleted
 
 
 def _delete_memory_rows(connection, memory_id: str, owner_id: str) -> bool:
@@ -282,6 +294,8 @@ def apply_agent_memory_operation_batch(
             _validate_idempotent_retry(existing, operations)
             return _batch_result(connection, existing, idempotent=True)
 
+        # It changes several memories, also of other chats.
+        hold_user_card(connection, user_id)
         targeted: set[str] = set()
         for operation in operations:
             target_id = _optional_text(operation.get("target_memory_id"))

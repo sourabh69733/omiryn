@@ -37,7 +37,7 @@ from .schema import (
     memory_batch_failures,
     thread_operation_applications,
 )
-from .user_cards import clear_user_card
+from .user_cards import clear_user_card, hold_user_card
 from .utils import (
     _isoformat_utc,
     _owned_update_values,
@@ -419,7 +419,9 @@ def delete_conversation(conversation_id: str, user_id: str | None = None) -> boo
                 agent_conversations.c.id == conversation_id, agent_conversations.c.user_id == owner_id
             )
         ).scalar_one()
-        if not temporary:
+        if temporary:
+            hold_user_card(connection, owner_id)
+        else:
             # The card may repeat what was said here, also when no memory was saved from it.
             clear_user_card(connection, owner_id)
         connection.execute(

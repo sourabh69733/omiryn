@@ -55,8 +55,9 @@ def resolve_self_notes(user_id: str, resolutions: list[tuple[str, str]]) -> int:
     """Mark notes done (promise kept) or dropped (changed mind, no longer true)."""
     owner_id = _require_user_id(user_id, "agent self note")
     changed = 0
-    with ENGINE.begin() as connection:
-        for note_id, status in resolutions:
+    for note_id, status in resolutions:
+        # One at a time: a delete of the user's takes these rows in another order.
+        with ENGINE.begin() as connection:
             result = connection.execute(
                 agent_self_notes.update()
                 .where(
@@ -66,7 +67,7 @@ def resolve_self_notes(user_id: str, resolutions: list[tuple[str, str]]) -> int:
                 )
                 .values(status=status, updated_at=utc_now())
             )
-            changed += int(result.rowcount or 0)
+        changed += int(result.rowcount or 0)
     return changed
 
 

@@ -87,6 +87,9 @@ def _again(user_id: str, status: str, delay_seconds: float) -> dict[str, Any]:
 
 
 async def _rebuild(user_id: str, now: datetime) -> dict[str, Any]:
+    if not card_memories(user_id, now):
+        # Before reading the card, which makes a row for whoever has none: the account may be gone.
+        return {"status": "nothing_to_build"}
     # Before the memories: if one is forgotten between the two reads, the card does not match later.
     before = read_user_card(user_id)
     memories = card_memories(user_id, now)

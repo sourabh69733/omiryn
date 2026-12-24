@@ -11,6 +11,7 @@ from agent.feedback.rating_memory import ratings_are_gone
 from agent.memory_engine.memories.focus import focus_state, last_mentioned
 from agent.shared.clock import utc_now
 from storage.audit_log import record_audit_event
+from storage.forgetting import NewProofError
 from storage import (
     clear_omi_data,
     forget_memory,
@@ -191,7 +192,10 @@ async def delete_me_memory(
     memory_id: str,
     user: CurrentUser = Depends(require_user),
 ) -> dict[str, str]:
-    chats = forget_memory(memory_id, user.id)
+    try:
+        chats = forget_memory(memory_id, user.id)
+    except NewProofError as error:
+        raise HTTPException(status_code=409, detail="Omi is updating what it remembers right now. Try again in a minute.") from error
     if chats is None:
         raise HTTPException(status_code=404, detail="Memory not found.")
     rebuild_after_forgetting(user.id, chats)

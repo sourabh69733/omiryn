@@ -59,8 +59,9 @@ def resolve_open_questions(user_id: str, resolutions: list[tuple[str, str]]) -> 
     """Close questions: answered (the user settled it) or dropped (no longer matters)."""
     owner_id = _require_user_id(user_id, "agent open question")
     changed = 0
-    with ENGINE.begin() as connection:
-        for question_id, status in resolutions:
+    for question_id, status in resolutions:
+        # One at a time: a delete of the user's takes these rows in another order.
+        with ENGINE.begin() as connection:
             result = connection.execute(
                 agent_open_questions.update()
                 .where(
@@ -70,7 +71,7 @@ def resolve_open_questions(user_id: str, resolutions: list[tuple[str, str]]) -> 
                 )
                 .values(status=status, updated_at=utc_now())
             )
-            changed += int(result.rowcount or 0)
+        changed += int(result.rowcount or 0)
     return changed
 
 
