@@ -9,20 +9,25 @@ import os
 import unittest
 from collections.abc import Callable
 from datetime import date, timedelta
+from importlib import import_module
 from unittest.mock import patch
 
 from sqlalchemy import event, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.sql import Delete, Insert, Select, Update
 
 from agent.shared.clock import utc_now
-from storage import delete_conversation_messages, forget_memory, get_user_card, purge_expired_records, reset_db, review_agent_memory, set_user_card, sweep_forgotten
+from agent.shared.forgotten import is_forgotten
+from storage import delete_conversation_messages, forget_memory, forgetting, get_agent_memory, get_conversation, get_user_card, purge_expired_records, reset_db, review_agent_memory, schema, set_user_card, sweep_forgotten, user_cards
 from storage.agent_jobs import claim_due_agent_jobs, schedule_agent_job
 from storage.conversation_threads import prune_threads_from_missing_chats
-from storage.conversations import delete_conversation
+from storage.context_sources import _delete_whatsapp_import_rows
+from storage.conversations import delete_conversation, places_still_there
 from storage.database import ENGINE
 from storage.debug_scrub import scrub_debug_records
-from storage.memories import apply_agent_memory_operation_batch, update_agent_memory_allowed_uses
+from storage.memories import apply_agent_memory_operation_batch, delete_agent_memory, update_agent_memory_allowed_uses
 from storage.memory_processing import clear_check_outages, record_check_outage, record_memory_batch_failure
+from storage.memory_reviews import MemoryNotRestorableError
 from storage.open_questions import add_open_questions, resolve_open_questions
 from storage.profile_facts import save_data_point_extraction_debug
 from storage.schema import agent_jobs, agent_user_cards, conversation_threads, data_point_extraction_debug, memory_batch_failures
@@ -127,8 +132,7 @@ class LockOrderTest(unittest.TestCase):
             "run": lambda: _batch(SECOND, "b", [self.here, self.both]),
             "topic": lambda: _switch(SECOND, "t4"),
             "topics of deleted chats": lambda: prune_threads_from_missing_chats(USER),
-            "questions": lambda: resolve_open_questions(USER, [(f"q-{SECOND}", "dropped"), (f"q-{CHAT}", "dropped")]),
-            "notes": lambda: resolve_self_notes(USER, [(f"n-{SECOND}", "dropped"), (f"n-{CHAT}", "dropped")]),
+            "rating memory": lambda: delete_agent_memory(self.here, USER),
             "switched off": lambda: update_agent_memory_allowed_uses(self.here, USER, ["matching"]),
         }
         for card in ("no card yet", "a card"):
@@ -176,11 +180,16 @@ class LockOrderTest(unittest.TestCase):
             if isinstance(statement, Select) and statement._for_update_arg is not None and statement.get_final_froms()[0].name == CHATS:
                 found.append(next(value for value in statement.compile().params.values() if value in {CHAT, SECOND}))
 
+        def still_there() -> None:
+            with ENGINE.begin() as connection:
+                places_still_there(connection, USER, [(CHAT, 0), (SECOND, 0)])
+
         for name, path in {
             "topic": lambda: _switch(CHAT, "t4", SECOND),
             "topic the other way": lambda: _switch(SECOND, "t4", CHAT),
             "memory": lambda: forget_memory(self.both, USER),
             "not true": lambda: review_agent_memory(self.both, USER, "disagree"),
+            "proof of a note": still_there,
         }.items():
             with self.subTest(name):
                 self._start()
@@ -244,7 +253,7 @@ class LockOrderTest(unittest.TestCase):
             self.assertEqual(counts["scrubbed"], scrubbed)
         self.assertEqual((counts["background_debug"], counts["batch_failures"]), (3, 1))
 
-    def test_the_scrub_and_the_claim_hold_one_row_at_a_time(self) -> None:
+    def test_questions_notes_scrub_and_claim_hold_one_row_at_a_time(self) -> None:
         for n in range(3):
             save_data_point_extraction_debug(
                 {"user_id": USER, "source_kind": "agent_conversation", "source_id": CHAT, "decision": "x", "candidate": {"fact": "Has a dog called Bruno, adopted last week"}}
@@ -253,11 +262,163 @@ class LockOrderTest(unittest.TestCase):
         with ENGINE.begin() as connection:
             connection.execute(data_point_extraction_debug.update().values(created_at=utc_now() - timedelta(days=10)))
         self.assertEqual(self._transactions(lambda: scrub_debug_records(apply=True)), [["data_point_extraction_debug"]] * 3)
+        self.assertEqual(self._transactions(lambda: resolve_open_questions(USER, [(f"q-{SECOND}", "dropped"), (f"q-{CHAT}", "dropped")])), [["agent_open_questions"]] * 2)
+        self.assertEqual(self._transactions(lambda: resolve_self_notes(USER, [(f"n-{SECOND}", "dropped"), (f"n-{CHAT}", "dropped")])), [["agent_self_notes"]] * 2)
         claimed: list[dict] = []
         self.assertEqual(self._transactions(lambda: claimed.extend(claim_due_agent_jobs(now=utc_now(), lease_seconds=60))), [["agent_jobs"]] * 3)
         self.assertEqual([job["kind"] for job in claimed], ["k2", "k1", "k0"])
         with ENGINE.begin() as connection:
             self.assertEqual(set(connection.execute(select(agent_jobs.c.status)).scalars()), {"running"})
+
+    def test_a_claim_that_fails_halfway_still_gives_the_jobs_it_has(self) -> None:
+        for n in range(3):
+            schedule_agent_job(kind=f"k{n}", dedupe_key=f"d{n}", user_id=USER, conversation_id=CHAT, run_after=utc_now() - timedelta(minutes=5 - n), now=utc_now())
+        broken = OperationalError("update", {}, Exception("lost connection"))
+        # The package gives its table under this name.
+        module = import_module("storage.agent_jobs")
+        real = module._claim
+        calls: list[str] = []
+
+        def claim(job_id: str, *rest):
+            calls.append(job_id)
+            if len(calls) == 2:
+                raise broken
+            return real(job_id, *rest)
+
+        with patch.object(module, "_claim", claim):
+            self.assertEqual([job["kind"] for job in claim_due_agent_jobs(now=utc_now(), lease_seconds=60)], ["k0"])
+        # The others were not touched, so the next look takes them.
+        self.assertEqual([job["kind"] for job in claim_due_agent_jobs(now=utc_now(), lease_seconds=60)], ["k1", "k2"])
+        with patch.object(module, "_claim", side_effect=broken):
+            schedule_agent_job(kind="k3", dedupe_key="d3", user_id=USER, conversation_id=CHAT, run_after=utc_now(), now=utc_now())
+            with self.assertRaises(OperationalError):
+                claim_due_agent_jobs(now=utc_now() + timedelta(seconds=1), lease_seconds=60)
+
+    def test_nothing_of_a_deleted_account_comes_back(self) -> None:
+        late = {
+            "sweep": lambda: sweep_forgotten(USER, CHAT),
+            "questions": lambda: resolve_open_questions(USER, [(f"q-{CHAT}", "dropped")]),
+            "notes": lambda: resolve_self_notes(USER, [(f"n-{CHAT}", "dropped")]),
+            "topics": lambda: prune_threads_from_missing_chats(USER),
+            "memory": lambda: forget_memory(self.both, USER),
+            "rating memory": lambda: delete_agent_memory(self.here, USER),
+            "switched off": lambda: update_agent_memory_allowed_uses(self.here, USER, ["matching"]),
+        }
+        for name, write in late.items():
+            with self.subTest(name):
+                self._start()
+                delete_user_private_data(USER)
+                write()
+                with ENGINE.begin() as connection:
+                    left = [
+                        table.name for table in schema.metadata.sorted_tables
+                        if "user_id" in table.c and table.name != "agent_jobs" and connection.execute(select(table.c.user_id).where(table.c.user_id == USER)).first()
+                    ]
+                self.assertEqual(left, [])
+
+    def test_an_account_deleted_while_waiting_for_the_card_gets_no_new_one(self) -> None:
+        real = user_cards.hold_user_card
+
+        def deleted_meanwhile(connection, owner_id: str, **options) -> None:
+            real(connection, owner_id, **options)
+            connection.execute(schema.agent_memories.delete())
+
+        for name, place, write in (
+            ("memory", "storage.user_cards.hold_user_card", lambda: forget_memory(self.both, USER)),
+            ("rating memory", "storage.memories.hold_user_card", lambda: delete_agent_memory(self.here, USER) or None),
+            ("switched off", "storage.user_cards.hold_user_card", lambda: update_agent_memory_allowed_uses(self.here, USER, ["matching"])),
+        ):
+            with self.subTest(name):
+                self._start()
+                with ENGINE.begin() as connection:
+                    connection.execute(agent_user_cards.delete())
+                with patch(place, deleted_meanwhile):
+                    self.assertIsNone(write())
+                with ENGINE.begin() as connection:
+                    # Everything of it is undone, here also the delete itself.
+                    self.assertEqual(len(connection.execute(select(schema.agent_memories.c.id)).all()), 3)
+                    if ENGINE.dialect.name == "postgresql":
+                        # SQLite keeps a row made in a savepoint, but there nobody waits either.
+                        self.assertIsNone(connection.execute(select(agent_user_cards)).first())
+
+    def test_proof_a_run_adds_in_another_chat_meanwhile_is_forgotten_too(self) -> None:
+        real = forgetting.lock_proof
+        for name, place, write in (
+            ("memory", "storage.forgetting.lock_proof", lambda memory: forget_memory(memory, USER)),
+            ("not true", "storage.memory_reviews.lock_proof", lambda memory: review_agent_memory(memory, USER, "disagree")),
+        ):
+            with self.subTest(name):
+                self._start()
+                calls: list[int] = []
+
+                def late_proof(connection, owner_id: str, memory_id: str):
+                    locked = real(connection, owner_id, memory_id)
+                    calls.append(len(locked))
+                    if len(calls) == 1:
+                        # As if the run had saved it just before the card was taken.
+                        locked.pop(max(locked))
+                    return locked
+
+                with patch(place, late_proof):
+                    write(self.both)
+                self.assertEqual(calls, [2, 2])
+                for chat in (CHAT, SECOND):
+                    self.assertTrue(is_forgotten(get_conversation(chat, USER)["messages"][0]), chat)
+
+    def test_proof_that_keeps_growing_ends_with_nothing_changed(self) -> None:
+        with patch("storage.forgetting.lock_proof", return_value={}), self.assertRaises(forgetting.NewProofError):
+            forget_memory(self.both, USER)
+        with patch("storage.memory_reviews.lock_proof", return_value={}), self.assertRaises(MemoryNotRestorableError):
+            review_agent_memory(self.both, USER, "disagree")
+        self.assertEqual(get_agent_memory(self.both, USER)["status"], "active")
+
+    def test_clear_and_account_start_over_after_a_deadlock(self) -> None:
+        def error(state: str) -> OperationalError:
+            cause = Exception("x")
+            cause.sqlstate = state
+            return OperationalError("delete", {}, cause)
+
+        for name, delete in (("_clear_omi_data", clear_omi_data), ("_delete_user_private_data", delete_user_private_data)):
+            with self.subTest(name):
+                with patch(f"storage.user_deletion.{name}", side_effect=[error("40P01"), {"done": 1}]) as work:
+                    self.assertEqual(delete(USER), {"done": 1})
+                    self.assertEqual(work.call_count, 2)
+                with patch(f"storage.user_deletion.{name}", side_effect=error("40P01")) as work, self.assertRaises(OperationalError):
+                    delete(USER)
+                self.assertEqual(work.call_count, 3)
+                with patch(f"storage.user_deletion.{name}", side_effect=error("08006")) as work, self.assertRaises(OperationalError):
+                    delete(USER)
+                self.assertEqual(work.call_count, 1)
+
+    def test_clear_and_account_take_shared_tables_like_their_other_users(self) -> None:
+        uploads = ["whatsapp_messages", "whatsapp_chunks", "whatsapp_people", "whatsapp_style_profiles"]
+
+        def upload() -> None:
+            with ENGINE.begin() as connection:
+                _delete_whatsapp_import_rows(connection, ["x"])
+
+        self.assertEqual(self._transactions(upload), [uploads])
+        for name, delete in (("clear", clear_omi_data), ("account", delete_user_private_data)):
+            with self.subTest(name):
+                self._start()
+                taken = self._transactions(lambda: delete(USER))[0]
+                self.assertEqual([table for table in taken if table in uploads], uploads)
+                # A visitor's question counts on the link, then on its session.
+                self.assertLess(taken.index("share_links"), taken.index("share_sessions"))
+
+    def test_holding_after_another_first_row_locks_that_one(self) -> None:
+        hold = user_cards._row
+        seen: list[bool] = []
+
+        def not_there_yet(connection, owner_id: str, *, lock: bool = False):
+            seen.append(lock)
+            return None if len(seen) == 1 else hold(connection, owner_id, lock=lock)
+
+        set_user_card(USER, "Smokes.")
+        with patch("storage.user_cards._row", not_there_yet), ENGINE.begin() as connection:
+            hold_user_card(connection, USER)
+        self.assertEqual(seen, [True, True])
+        self.assertEqual(get_user_card(USER), "Smokes.")
 
 
 if __name__ == "__main__":
