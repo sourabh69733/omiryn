@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 from sqlalchemy import update
 
 from agent.cognition.background.memory_run.service import run_background_cognition
-from storage import get_vibe_card, reset_db, save_conversation, update_vibe_card
+from storage import get_vibe_card, reset_db, save_conversation, save_setup_basics, update_vibe_card
 from storage import vibe_cards
 from storage.database import ENGINE
 from storage.memory_processing import claim_user_background_lease, release_user_background_lease
@@ -38,6 +38,7 @@ class UserLeaseTest(unittest.IsolatedAsyncioTestCase):
             save_conversation({"id": conversation_id, "status": "active", "messages": MESSAGES}, USER_ID)
 
     def test_one_chat_at_a_time_and_a_crashed_run_frees_the_lock(self) -> None:
+        save_setup_basics("someone-else", "Bina")
         token = claim_user_background_lease(USER_ID, FIRST, lease_seconds=60)
 
         self.assertIsNotNone(token)
@@ -79,6 +80,7 @@ class UserLeaseTest(unittest.IsolatedAsyncioTestCase):
 class VibeWriteRaceTest(unittest.TestCase):
     def setUp(self) -> None:
         reset_db()
+        save_setup_basics(USER_ID, "Asha")
 
     def test_a_write_that_lost_the_race_merges_again(self) -> None:
         update_vibe_card(USER_ID, {"humor": line("Likes dark humor.")})
