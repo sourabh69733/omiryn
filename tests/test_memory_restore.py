@@ -234,6 +234,7 @@ class MemoryRestoreTest(unittest.IsolatedAsyncioTestCase):
         _as_before_this_change()
         with ENGINE.begin() as connection:
             connection.execute(memory_operation_applications.delete())
+            connection.execute(agent_memory_reviews.delete().where(agent_memory_reviews.c.rating == "changed_in_chat"))
         self._stays("chat")
 
     def test_one_rejected_after_the_first_look_is_not_brought_back_without_the_lease(self) -> None:
