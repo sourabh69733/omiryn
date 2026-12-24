@@ -5,6 +5,7 @@ row locks, so this checks the order of the statements."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import unittest
 from collections.abc import Callable
@@ -12,17 +13,21 @@ from datetime import date, timedelta
 from importlib import import_module
 from unittest.mock import patch
 
+from fastapi import HTTPException
 from sqlalchemy import event, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.sql import Delete, Insert, Select, Update
 
+from agent.cognition.background.cards.rebuild import _rebuild
 from agent.shared.clock import utc_now
 from agent.shared.forgotten import is_forgotten
+from api.routes.memories import delete_me_memory
+from security.auth import CurrentUser
 from storage import delete_conversation_messages, forget_memory, forgetting, get_agent_memory, get_conversation, get_user_card, purge_expired_records, reset_db, review_agent_memory, schema, set_user_card, sweep_forgotten, user_cards
 from storage.agent_jobs import claim_due_agent_jobs, schedule_agent_job
 from storage.conversation_threads import prune_threads_from_missing_chats
 from storage.context_sources import _delete_whatsapp_import_rows
-from storage.conversations import delete_conversation, places_still_there
+from storage.conversations import delete_conversation, lock_all_chats, places_still_there
 from storage.database import ENGINE
 from storage.debug_scrub import scrub_debug_records
 from storage.memories import apply_agent_memory_operation_batch, delete_agent_memory, update_agent_memory_allowed_uses
@@ -322,6 +327,7 @@ class LockOrderTest(unittest.TestCase):
         def deleted_meanwhile(connection, owner_id: str, **options) -> None:
             real(connection, owner_id, **options)
             connection.execute(schema.agent_memories.delete())
+            connection.execute(schema.agent_conversations.delete())
 
         for name, place, write in (
             ("memory", "storage.user_cards.hold_user_card", lambda: forget_memory(self.both, USER)),
@@ -332,6 +338,8 @@ class LockOrderTest(unittest.TestCase):
                 self._start()
                 with ENGINE.begin() as connection:
                     connection.execute(agent_user_cards.delete())
+                    # The chats of the proof went before: their delete is what the forget waited for.
+                    connection.execute(schema.agent_memory_evidence.delete())
                 with patch(place, deleted_meanwhile):
                     self.assertIsNone(write())
                 with ENGINE.begin() as connection:
@@ -340,6 +348,50 @@ class LockOrderTest(unittest.TestCase):
                     if ENGINE.dialect.name == "postgresql":
                         # SQLite keeps a row made in a savepoint, but there nobody waits either.
                         self.assertIsNone(connection.execute(select(agent_user_cards)).first())
+
+    def test_a_memory_that_goes_while_waiting_is_still_forgotten(self) -> None:
+        """Its ratings were undone at the same moment: the user asked, so the card and the messages
+        lose it all the same."""
+        real = user_cards.hold_user_card
+
+        def gone_meanwhile(connection, owner_id: str, **options) -> None:
+            real(connection, owner_id, **options)
+            connection.execute(schema.agent_memory_evidence.delete().where(schema.agent_memory_evidence.c.memory_id == self.here))
+            connection.execute(schema.agent_memories.delete().where(schema.agent_memories.c.id == self.here))
+
+        for name, write, answer in (
+            ("deleted", lambda: forget_memory(self.here, USER), [CHAT]),
+            ("switched off", lambda: update_agent_memory_allowed_uses(self.here, USER, ["matching"]), None),
+        ):
+            with self.subTest(name):
+                self._start()
+                set_user_card(USER, "Has a dog.")
+                with patch("storage.user_cards.hold_user_card", gone_meanwhile):
+                    self.assertEqual(write(), answer)
+                self.assertIsNone(get_user_card(USER))
+                self.assertIsNone(get_agent_memory(self.here, USER))
+                self.assertEqual(is_forgotten(get_conversation(CHAT, USER)["messages"][2]), name == "deleted")
+
+    def test_a_rebuild_with_nothing_to_build_makes_no_row(self) -> None:
+        delete_user_private_data(USER)
+        self.assertEqual(asyncio.run(_rebuild(USER, utc_now())), {"status": "nothing_to_build"})
+        with ENGINE.begin() as connection:
+            self.assertIsNone(connection.execute(select(agent_user_cards)).first())
+
+    def test_removing_topics_makes_no_card_row(self) -> None:
+        with ENGINE.begin() as connection:
+            connection.execute(agent_user_cards.delete())
+            connection.execute(conversation_threads.update().values(created_in_conversation_id="gone", last_conversation_id="gone"))
+        self.assertEqual(prune_threads_from_missing_chats(USER), 1)
+        with ENGINE.begin() as connection:
+            self.assertIsNone(connection.execute(select(agent_user_cards)).first())
+
+    def test_a_clear_locks_the_chats_in_order(self) -> None:
+        with ENGINE.begin() as connection, patch.object(connection, "execute", wraps=connection.execute) as run:
+            lock_all_chats(connection, USER)
+        query = run.call_args.args[0]
+        self.assertEqual([column.name for column in query._order_by_clauses], ["id"])
+        self.assertIsNotNone(query._for_update_arg)
 
     def test_proof_a_run_adds_in_another_chat_meanwhile_is_forgotten_too(self) -> None:
         real = forgetting.lock_proof
@@ -353,10 +405,11 @@ class LockOrderTest(unittest.TestCase):
 
                 def late_proof(connection, owner_id: str, memory_id: str):
                     locked = real(connection, owner_id, memory_id)
-                    calls.append(len(locked))
+                    calls.append(len(locked.chats))
                     if len(calls) == 1:
                         # As if the run had saved it just before the card was taken.
-                        locked.pop(max(locked))
+                        for found in (locked.places, locked.chats):
+                            found.pop(max(found))
                     return locked
 
                 with patch(place, late_proof):
@@ -366,9 +419,11 @@ class LockOrderTest(unittest.TestCase):
                     self.assertTrue(is_forgotten(get_conversation(chat, USER)["messages"][0]), chat)
 
     def test_proof_that_keeps_growing_ends_with_nothing_changed(self) -> None:
-        with patch("storage.forgetting.lock_proof", return_value={}), self.assertRaises(forgetting.NewProofError):
-            forget_memory(self.both, USER)
-        with patch("storage.memory_reviews.lock_proof", return_value={}), self.assertRaises(MemoryNotRestorableError):
+        nothing = forgetting.LockedProof({}, {})
+        with patch("storage.forgetting.lock_proof", return_value=nothing), self.assertRaises(HTTPException) as refused:
+            asyncio.run(delete_me_memory(self.both, CurrentUser(id=USER)))
+        self.assertEqual(refused.exception.status_code, 409)
+        with patch("storage.memory_reviews.lock_proof", return_value=nothing), self.assertRaises(MemoryNotRestorableError):
             review_agent_memory(self.both, USER, "disagree")
         self.assertEqual(get_agent_memory(self.both, USER)["status"], "active")
 

@@ -186,8 +186,10 @@ def update_agent_memory_allowed_uses(
         )
         row = connection.execute(select(agent_memories).where(*owned)).mappings().first()
         if row is None:
-            # Deleted while this waited for the card, maybe with the account: keep no new card row.
-            connection.rollback()
+            # Deleted while this waited for the card. With no chat left the account may be gone too:
+            # keep no new card row then. Otherwise the card stays empty, as the user asked.
+            if connection.execute(select(agent_conversations.c.id).where(agent_conversations.c.user_id == owner_id).limit(1)).first() is None:
+                connection.rollback()
             return None
         return _memory_from_row(connection, row)
 
