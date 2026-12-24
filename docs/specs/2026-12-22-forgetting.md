@@ -45,7 +45,7 @@ Checks (each is pass or fail):
   14. A restore during a background run or rebuild changes nothing; a second tap changes nothing; one of another user's memory is a 404.
   15. After a restore nothing else is learned again from the forgotten messages.
   16. Every path listed above locks its chats, then the card, then the rest, and no chat after the card.
-  17. On Postgres, any forget at the same moment as any other forget, run, topic, cleanup or permission change of the same user ends without a deadlock (but for the exception above), and what was deleted stays gone. After an account is deleted no late writer leaves a row of that user.
+  17. On Postgres, any forget at the same moment as any other forget, run, topic, cleanup or permission change of the same user ends without a deadlock (but for the exception above), and what was deleted stays gone. After an account is deleted none of the paths under "Who takes it" leaves a row of that user. Still open, from before this: a card rebuild job that starts after the delete saves an empty style row, one whose reading of the chats overlaps the delete can save the style counts it read, a run or rebuild can leave an empty card row, and a memory delete a queued job.
 Tests to write first: tests/test_lock_order.py for check 16 (17 needs Postgres and is run by hand); tests/test_memory_restore.py for checks 13 to 15; tests/test_forgetting.py, one test per check; tests/test_forgetting_meanwhile.py for what the security review found; tests/test_check_outage.py and tests/test_chat_locked_first.py for checks 10 and 11.
 Files to touch:
   - src/storage/forgetting.py (new): the one place that forgets, used by the message, memory, review and chat paths
