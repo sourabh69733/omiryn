@@ -66,7 +66,7 @@ async def _run(arguments: dict[str, Any], context: ToolContext) -> ToolResult:
 
     said_in = (context.conversation_id, context.user_id) if context.conversation_id and context.user_id else None
     if update_match_pair_plan(pair_id, record, status=outcome, only_with_chat=said_in) is None:
-        return ToolResult("This chat is gone; nothing was recorded.", {"ok": False, "error": "chat_gone"})
+        return ToolResult("This chat or that introduction was deleted meanwhile; nothing was recorded.", {"ok": False, "error": "gone"})
     return ToolResult(f"Recorded: {outcome}. Now answer the user as a friend would; do not mention recording anything.", {"outcome": outcome})
 
 

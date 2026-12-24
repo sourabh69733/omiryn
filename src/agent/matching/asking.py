@@ -216,7 +216,7 @@ def record_answer(pair_id: str, user_id: str, answer: str, note: str | None = No
     if answer == "pass":
         pair = update_match_pair_plan(pair_id, record, status="declined", only_if_status="asked", only_with_chat=only_with_chat)
         if not state["ran"]:
-            return {"ok": False, "error": "not_open", "status": (pair or {}).get("status")}
+            return {"ok": False, "error": "not_open" if pair else "gone", "status": (pair or {}).get("status")}
         told = ((pair or {}).get("plan") or {}).get("told", {}).get(other) or {}
         if told.get("sent"):
             conversation = hosting_conversation(other)
@@ -227,7 +227,7 @@ def record_answer(pair_id: str, user_id: str, answer: str, note: str | None = No
         only_with_chat=only_with_chat,
     )
     if not state["ran"]:
-        return {"ok": False, "error": "not_open", "status": (pair or {}).get("status")}
+        return {"ok": False, "error": "not_open" if pair else "gone", "status": (pair or {}).get("status")}
     if state["both"]:
         assert pair is not None
         schedule_hosting_jobs(pair, now, None)

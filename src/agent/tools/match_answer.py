@@ -47,6 +47,7 @@ async def _run(arguments: dict[str, Any], context: ToolContext) -> ToolResult:
             "bad_answer": f"answer_match takes one of {', '.join(ANSWERS)}; nothing was recorded.",
             "unknown_pair": "That pair id is not an introduction offered to this user; nothing was recorded.",
             "not_open": "That offer is no longer open; nothing was recorded. Tell the user plainly if they ask.",
+            "gone": "This chat or that introduction was deleted meanwhile; nothing was recorded.",
         }
         return ToolResult(notes.get(str(result.get("error")), "Nothing was recorded."), {"ok": False, "error": result.get("error")})
     if result["status"] == "introduced":
