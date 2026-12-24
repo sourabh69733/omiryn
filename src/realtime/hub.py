@@ -113,17 +113,12 @@ class InMemoryRealtimeHub:
                 for connection_id in self._rooms.get(room, set())
                 if connection_id in self._connections
             ]
-        delivered = 0
-        stale: list[RealtimeConnection] = []
-        for connection in targets:
-            try:
-                await connection.socket.send_json(event.as_dict())
-                delivered += 1
-            except Exception:
-                stale.append(connection)
+        # All at once: a phone that takes nothing must not hold back the push to the others.
+        sent = await asyncio.gather(*(connection.socket.send_json(event.as_dict()) for connection in targets), return_exceptions=True)
+        stale = [connection for connection, result in zip(targets, sent, strict=True) if isinstance(result, Exception)]
         for connection in stale:
             await self.unregister(connection)
-        return delivered
+        return len(targets) - len(stale)
 
     async def users_in(self, scope: str, scope_id: str) -> set[str]:
         """Whose sockets on this instance are in the room."""
