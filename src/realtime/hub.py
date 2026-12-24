@@ -125,6 +125,12 @@ class InMemoryRealtimeHub:
             await self.unregister(connection)
         return delivered
 
+    async def users_in(self, scope: str, scope_id: str) -> set[str]:
+        """Whose sockets on this instance are in the room."""
+        async with self._lock:
+            members = self._rooms.get(_room(scope, scope_id), set())
+            return {self._connections[member].user_id for member in members if member in self._connections}
+
     async def live_conversations(self) -> list[tuple[str, str]]:
         """Return (user_id, conversation_id) pairs that have a socket watching right now."""
         async with self._lock:

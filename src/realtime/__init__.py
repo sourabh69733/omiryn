@@ -1,6 +1,6 @@
 """Provides transport-neutral realtime events and connection delivery primitives."""
 
-from .contracts import RealtimeEvent, conversation_event, user_event
+from .contracts import RealtimeEvent, conversation_event, message_created_event, user_event, user_reaction_event
 from .fanout import RealtimeFanout
 from .hub import realtime_hub
 
@@ -13,8 +13,10 @@ __all__ = [
     "RealtimeTicketError",
     "conversation_event",
     "issue_realtime_ticket",
+    "message_created_event",
     "realtime_fanout",
     "realtime_hub",
     "user_event",
+    "user_reaction_event",
     "verify_realtime_ticket",
 ]
