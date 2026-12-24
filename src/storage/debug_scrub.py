@@ -44,51 +44,52 @@ def scrub_debug_records(*, apply: bool, keep_days: int = DEFAULT_KEEP_DAYS) -> d
     """Count (and with apply=True, rewrite) the rows whose stored JSON would change."""
     cutoff = utc_now() - timedelta(days=keep_days)
     changed = {"context_snapshots": 0, "trace_steps": 0, "background_debug": 0}
-    with ENGINE.begin() as connection:
-        for row in connection.execute(select(agent_context_snapshots)).mappings():
-            user_id = row["user_id"]
-            summary, context = _open(user_id, row["summary_json"]), _open(user_id, row["context_json"])
-            new_summary, new_context = _snapshot_metrics(summary), _snapshot_memory_pointers(context)
-            if (new_summary, new_context) != (summary, context):
-                changed["context_snapshots"] += 1
-                if apply:
-                    connection.execute(
-                        agent_context_snapshots.update()
-                        .where(agent_context_snapshots.c.id == row["id"])
-                        .values(
-                            summary_json=maybe_encrypt_json(user_id, new_summary),
-                            context_json=maybe_encrypt_json(user_id, new_context),
-                        )
-                    )
-        for row in connection.execute(select(agent_trace_steps)).mappings():
-            user_id = row["user_id"]
-            metadata = _open(user_id, row["metadata_json"])
-            scrubbed = scrub_text(metadata) or {}
-            if scrubbed != metadata:
-                changed["trace_steps"] += 1
-                if apply:
-                    connection.execute(
-                        agent_trace_steps.update()
-                        .where(agent_trace_steps.c.id == row["id"])
-                        .values(metadata_json=maybe_encrypt_json(user_id, scrubbed))
-                    )
-        old_debug = select(data_point_extraction_debug).where(data_point_extraction_debug.c.created_at < cutoff)
-        for row in connection.execute(old_debug).mappings():
-            user_id = row["user_id"]
-            candidate, review = _open(user_id, row["candidate_json"]), _open(user_id, row["review_json"])
-            new_candidate, new_review = scrub_text(candidate) or {}, scrub_text(review) or {}
-            if (new_candidate, new_review) != (candidate, review):
-                changed["background_debug"] += 1
-                if apply:
-                    connection.execute(
-                        data_point_extraction_debug.update()
-                        .where(data_point_extraction_debug.c.id == row["id"])
-                        .values(
-                            candidate_json=maybe_encrypt_json(user_id, new_candidate),
-                            review_json=maybe_encrypt_json(user_id, new_review),
-                        )
-                    )
+    # Read first, then one row at a time: a delete of the user's takes these rows in another order.
+    for row in _rows(select(agent_context_snapshots)):
+        user_id = row["user_id"]
+        summary, context = _open(user_id, row["summary_json"]), _open(user_id, row["context_json"])
+        new_summary, new_context = _snapshot_metrics(summary), _snapshot_memory_pointers(context)
+        if (new_summary, new_context) != (summary, context):
+            changed["context_snapshots"] += 1
+            if apply:
+                _save(
+                    agent_context_snapshots,
+                    row["id"],
+                    summary_json=maybe_encrypt_json(user_id, new_summary),
+                    context_json=maybe_encrypt_json(user_id, new_context),
+                )
+    for row in _rows(select(agent_trace_steps)):
+        user_id = row["user_id"]
+        metadata = _open(user_id, row["metadata_json"])
+        scrubbed = scrub_text(metadata) or {}
+        if scrubbed != metadata:
+            changed["trace_steps"] += 1
+            if apply:
+                _save(agent_trace_steps, row["id"], metadata_json=maybe_encrypt_json(user_id, scrubbed))
+    for row in _rows(select(data_point_extraction_debug).where(data_point_extraction_debug.c.created_at < cutoff)):
+        user_id = row["user_id"]
+        candidate, review = _open(user_id, row["candidate_json"]), _open(user_id, row["review_json"])
+        new_candidate, new_review = scrub_text(candidate) or {}, scrub_text(review) or {}
+        if (new_candidate, new_review) != (candidate, review):
+            changed["background_debug"] += 1
+            if apply:
+                _save(
+                    data_point_extraction_debug,
+                    row["id"],
+                    candidate_json=maybe_encrypt_json(user_id, new_candidate),
+                    review_json=maybe_encrypt_json(user_id, new_review),
+                )
     return changed
+
+
+def _rows(query: Any) -> list[Any]:
+    with ENGINE.begin() as connection:
+        return list(connection.execute(query).mappings())
+
+
+def _save(table: Any, row_id: Any, **values: Any) -> None:
+    with ENGINE.begin() as connection:
+        connection.execute(table.update().where(table.c.id == row_id).values(**values))
 
 
 def _open(user_id: str, stored: Any) -> Any:

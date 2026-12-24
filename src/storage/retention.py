@@ -53,32 +53,35 @@ def purge_expired_records() -> dict[str, int]:
     debug_cutoff = now - timedelta(days=DEBUG_DAYS)
     job_cutoff = now - timedelta(days=JOB_DAYS)
     deleted: dict[str, int] = {}
-    with ENGINE.begin() as connection:
-        for name, table, cutoff, extra in (
-            ("trace_steps", agent_trace_steps, debug_cutoff, ()),
-            ("traces", agent_traces, debug_cutoff, ()),
-            ("context_snapshots", agent_context_snapshots, debug_cutoff, ()),
-            (
-                "background_debug",
-                data_point_extraction_debug,
-                now - timedelta(days=BACKGROUND_DEBUG_DAYS),
-                (),
-            ),
-            ("finished_jobs", agent_jobs, job_cutoff, (agent_jobs.c.status.in_([JOB_DONE, JOB_FAILED]),)),
-            ("audit_events", audit_events, now - timedelta(days=AUDIT_DAYS), ()),
-            ("request_stats", api_request_stats, now - timedelta(days=REQUEST_STATS_DAYS), ()),
-            # Per-instance state nobody closed: a crashed replier, old delivery IDs, a gone instance.
-            ("channel_bursts", channel_bursts, now - timedelta(days=1), ()),
-            ("channel_seen_messages", channel_seen_messages, now - timedelta(days=2), ()),
-            ("live_presence", live_presence, now - timedelta(days=1), ()),
-            ("realtime_events", realtime_events, now - timedelta(hours=1), ()),
-        ):
+    # One table at a time: a delete of the user's takes these tables in another order.
+    for name, table, cutoff, extra in (
+        ("trace_steps", agent_trace_steps, debug_cutoff, ()),
+        ("traces", agent_traces, debug_cutoff, ()),
+        ("context_snapshots", agent_context_snapshots, debug_cutoff, ()),
+        (
+            "background_debug",
+            data_point_extraction_debug,
+            now - timedelta(days=BACKGROUND_DEBUG_DAYS),
+            (),
+        ),
+        ("finished_jobs", agent_jobs, job_cutoff, (agent_jobs.c.status.in_([JOB_DONE, JOB_FAILED]),)),
+        ("audit_events", audit_events, now - timedelta(days=AUDIT_DAYS), ()),
+        ("request_stats", api_request_stats, now - timedelta(days=REQUEST_STATS_DAYS), ()),
+        # Per-instance state nobody closed: a crashed replier, old delivery IDs, a gone instance.
+        ("channel_bursts", channel_bursts, now - timedelta(days=1), ()),
+        ("channel_seen_messages", channel_seen_messages, now - timedelta(days=2), ()),
+        ("live_presence", live_presence, now - timedelta(days=1), ()),
+        ("realtime_events", realtime_events, now - timedelta(hours=1), ()),
+    ):
+        with ENGINE.begin() as connection:
             deleted[name] = connection.execute(
                 table.delete().where(table.c.created_at < cutoff, *extra)
             ).rowcount or 0
+    with ENGINE.begin() as connection:
         deleted["batch_failures"] = connection.execute(
             memory_batch_failures.delete().where(memory_batch_failures.c.updated_at < job_cutoff)
         ).rowcount or 0
+    with ENGINE.begin() as connection:
         stale_owners = connection.execute(
             select(agent_conversations.c.user_id)
             .where(

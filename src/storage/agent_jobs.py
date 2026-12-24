@@ -79,7 +79,7 @@ def claim_due_agent_jobs(
     lease_seconds: float,
     limit: int = 10,
 ) -> list[dict[str, Any]]:
-    """Atomically claim due pending jobs, and running jobs whose worker lease expired."""
+    """Claim due pending jobs, and running jobs whose worker lease expired."""
     now_utc = _utc(now)
     due = or_(
         and_(agent_jobs.c.status == JOB_PENDING, agent_jobs.c.run_after <= now_utc),
@@ -88,9 +88,11 @@ def claim_due_agent_jobs(
     claimed: list[dict[str, Any]] = []
     with ENGINE.begin() as connection:
         candidates = connection.execute(
-            select(agent_jobs).where(due).order_by(agent_jobs.c.run_after.asc()).limit(limit)
+            select(agent_jobs.c.id).where(due).order_by(agent_jobs.c.run_after.asc()).limit(limit)
         ).mappings().all()
-        for candidate in candidates:
+    for candidate in candidates:
+        # One at a time: a chat that is being deleted takes its jobs in another order.
+        with ENGINE.begin() as connection:
             # The same due condition in the UPDATE makes this a compare-and-set across workers.
             result = connection.execute(
                 agent_jobs.update()
