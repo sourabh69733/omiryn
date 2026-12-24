@@ -384,6 +384,7 @@ class AgentControlFrameworkTest(unittest.TestCase):
     def test_user_taught_agent_behavior_rule_is_saved_and_included_in_v2_context(self) -> None:
         # Phrase rules are captured by the v2 data-point path; v3 uses voice markers instead.
         save_setup_basics("user-a", "Asha")
+        save_conversation({"id": "conversation-a", "status": "active", "messages": []}, "user-a")
         capture_profile_facts_from_user_message(
             "conversation-a",
             "user-a",

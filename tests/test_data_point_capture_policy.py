@@ -13,7 +13,7 @@ from agent.memory_engine.engine import (
     capture_profile_facts_from_user_message,
     should_run_conversation_data_point_extraction,
 )
-from storage import list_agent_behavior_rules, reset_db, save_setup_basics
+from storage import list_agent_behavior_rules, reset_db, save_conversation, save_setup_basics
 
 
 class DataPointCapturePolicyTest(unittest.TestCase):
@@ -112,6 +112,7 @@ class DataPointCapturePolicyTest(unittest.TestCase):
     def test_v3_does_not_use_preexisting_legacy_behavior_rules(self) -> None:
         reset_db()
         save_setup_basics("user-a", "Asha")
+        save_conversation({"id": "conversation-a", "status": "active", "messages": []}, "user-a")
         with patch.dict(
             os.environ,
             {"AGENT_PIPELINE_VERSION": "v2", "AGENT_ROLLOUT": "live"},

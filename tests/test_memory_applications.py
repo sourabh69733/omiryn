@@ -144,10 +144,12 @@ class MemoryApplicationsTest(unittest.TestCase):
 
     def test_target_from_another_user_is_rejected(self) -> None:
         storage.save_setup_basics("another-user", "Bina")
+        storage.save_conversation({"id": "their-chat", "status": "active", "messages": []}, "another-user")
         other = storage.upsert_profile_fact(
             {
                 **self._fact_payload(),
                 "user_id": "another-user",
+                "source_id": "their-chat",
             }
         )
         operation = {
