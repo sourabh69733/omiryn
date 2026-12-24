@@ -39,7 +39,7 @@ its own doc, linked from the item.
 - Outreach drafts in `docs/growth/reach-queue.md` (local only): about 12 post drafts still say Omi follows up or checks in on plans and finds places nearby. Have them reworded too, before any post goes out?
 - Privacy and Terms: the worker changed their wording (places, introductions, Telegram and WhatsApp "may not be available to you yet") and dated both December 19, 2026. Legal text, so read it.
 - Safety page: it still has a Consent section about "deeper connection" and meeting in person. Keep it, or reword it?
-- The GitHub repo is public, and `main` and `feature/ask-my-ai` were pushed from this Mac on 2026-12-24, this note included. Should the repo be private? Last scan for keys, passwords and private emails (none found) was before these pushes.
+- The GitHub repo is public. Should it be private? Everything pushed to `main` and `feature/ask-my-ai` since `52593c5b` was scanned on 2026-12-24, full history: no keys, passwords, outreach names, phone numbers, home folder paths or real chats found. Your Gmail is in it, and was public before. These planning notes are public too. The push came from the Sync button in VSCodium, which sends whatever is committed.
 - Read the real crisis replies before real users see them (`.claude/worktrees/crisis-replies-fix/reports/evals/2026-12-17/194034__crisis.md`, local only).
 - Old growth worktree: may its two unfinished edits be undone? The finished work is merged.
 - Go-ahead to deploy to the old `omiryn` project (it is the live one), after the landing fixes are merged and the branch is in `main`.
