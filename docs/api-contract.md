@@ -70,7 +70,8 @@ Adds a user message and returns the agent response.
 
 ### `POST /agent/conversations/{conversationId}/extract`
 
-Starts structured profile extraction from the transcript.
+Starts structured profile extraction from the transcript. 409 when the chat was deleted meanwhile;
+nothing is saved then. A clear (`POST /api/me/omi/clear`) deletes the drafts too.
 
 ## Matches
 

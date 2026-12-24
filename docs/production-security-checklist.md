@@ -115,7 +115,7 @@ This checklist tracks the privacy and security layer required before a real publ
 - [x] (2026-12-24, branch `claude/busy-hawking-6d76fa`, not merged) Background work that ends after an account was deleted saves no row for it; tried on Postgres with forced overlap. Not covered: what the user's own request saves in the same moment as the delete.
 - [x] (2026-12-25, branch `claude/clear-late-saves`, not merged) Background work that ends after "Clear Omi" saves nothing made from the cleared chats; tried on Postgres with forced overlap.
 - [x] (2026-12-25, branch `claude/clear-drafts`, not merged) "Clear Omi" deletes `draft_profiles` too (a profile a model wrote from a chat through the old `/extract` route). Drafts of people who cleared before this is deployed stay until they clear again.
-- [ ] The text in `draft_profiles` is stored without encryption. Decide: encrypt it, or remove the old `/extract` route.
+- [ ] The text in `draft_profiles` is stored without encryption. Deleting only the chat, message or upload it was made from does not delete it either (the row holds no chat id). Decide: encrypt it and link it to its chat, or remove the old `/extract` route.
 - [x] Add admin/internal view for deletion and export requests.
 - [x] Raw chat/import text is not written to application logs or provider error usage metadata.
 - [x] Production startup requires profile photos to use GCS instead of ephemeral local disk.
