@@ -36,7 +36,7 @@ WRITERS = {
     ),
     "lease": lambda: claim_memory_processing_batch(CHAT, USER, "b", expected_processed_index=-1, lease_seconds=5),
     "failure": lambda: record_memory_batch_failure("b", CHAT, USER, "broken"),
-    "debug row": lambda: save_data_point_extraction_debug(DEBUG, only_with_chat=True),
+    "debug row": lambda: save_data_point_extraction_debug(DEBUG),
     "topic": lambda: apply_thread_operation_once(
         {"user_id": USER, "conversation_id": CHAT, "batch_key": "b", "operation_fingerprint": "f", "operation": {"operation": "create", "thread": THREAD}}
     ),
