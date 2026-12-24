@@ -9,6 +9,7 @@ from agent.shared.clock import utc_now
 from agent.shared.forgotten import gone_places
 
 from .conversation_threads import _delete_threads_only_from
+from .memory_chat_changes import delete_operation_log, note_replaced_by
 from .database import ENGINE
 from .schema import (
     chat_chunk_embeddings,
@@ -387,15 +388,15 @@ def forget_memory_evidence(
     ]
     if orphan_ids:
         # Another chat may have replaced or repeated one of these; its log holds the old text.
-        connection.execute(
-            memory_operation_applications.delete().where(
-                memory_operation_applications.c.user_id == owner_id,
-                or_(
-                    memory_operation_applications.c.target_memory_id.in_(orphan_ids),
-                    memory_operation_applications.c.result_memory_id.in_(orphan_ids),
-                ),
-            )
+        delete_operation_log(
+            connection,
+            owner_id,
+            or_(
+                memory_operation_applications.c.target_memory_id.in_(orphan_ids),
+                memory_operation_applications.c.result_memory_id.in_(orphan_ids),
+            ),
         )
+        note_replaced_by(connection, owner_id, orphan_ids)
         for table in (agent_memory_embeddings, agent_memory_reviews):
             connection.execute(
                 table.delete().where(table.c.user_id == owner_id, table.c.memory_id.in_(orphan_ids))
@@ -493,12 +494,7 @@ def delete_conversation(conversation_id: str, user_id: str | None = None) -> boo
             )
         )
         forget_memory_evidence(connection, owner_id, conversation_id)
-        connection.execute(
-            memory_operation_applications.delete().where(
-                memory_operation_applications.c.conversation_id == conversation_id,
-                memory_operation_applications.c.user_id == owner_id,
-            )
-        )
+        delete_operation_log(connection, owner_id, memory_operation_applications.c.conversation_id == conversation_id)
         # Topics that lived only in this chat go with it, so Omi never brings them up again.
         _delete_threads_only_from(connection, owner_id, {conversation_id})
         for table in (thread_operation_applications, conversation_states, memory_batch_failures):

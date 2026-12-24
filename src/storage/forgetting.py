@@ -23,6 +23,7 @@ from .conversation_threads import _delete_threads_only_from
 from .conversations import forget_memory_evidence, lock_messages, write_messages
 from .database import ENGINE
 from .memories import _delete_memory_rows
+from .memory_chat_changes import delete_operation_log
 from .memory_processing import USER_LEASE_PREFIX, restart_memory_processing
 from .schema import (
     agent_memories,
@@ -74,16 +75,7 @@ def drop_forgotten_proof(user_id: str, conversation_id: str) -> None:
 def forget_memory_source(connection, owner_id: str, memory_id: str) -> Forgotten:
     """Forget where a memory came from; its own row is the caller's. Follow with drop_proof after
     the transaction."""
-    proof: Forgotten = {}
-    rows = connection.execute(
-        select(agent_memory_evidence.c.conversation_id, agent_memory_evidence.c.message_index).where(
-            agent_memory_evidence.c.user_id == owner_id,
-            agent_memory_evidence.c.memory_id == memory_id,
-            agent_memory_evidence.c.message_index.is_not(None),
-        )
-    ).all()
-    for conversation_id, index in rows:
-        proof.setdefault(str(conversation_id), set()).add(int(index))
+    proof = memory_proof(connection, owner_id, memory_id)
     chats: Forgotten = {}
     # Always in the same order, so two requests never wait for each other's chat.
     for conversation_id in sorted(proof):
@@ -101,6 +93,21 @@ def forget_memory_source(connection, owner_id: str, memory_id: str) -> Forgotten
     )
     clear_user_card(connection, owner_id)
     return chats
+
+
+def memory_proof(connection, owner_id: str, memory_id: str) -> dict[str, set[int]]:
+    """The messages a memory came from, by chat."""
+    proof: dict[str, set[int]] = {}
+    rows = connection.execute(
+        select(agent_memory_evidence.c.conversation_id, agent_memory_evidence.c.message_index).where(
+            agent_memory_evidence.c.user_id == owner_id,
+            agent_memory_evidence.c.memory_id == memory_id,
+            agent_memory_evidence.c.message_index.is_not(None),
+        )
+    ).all()
+    for conversation_id, index in rows:
+        proof.setdefault(str(conversation_id), set()).add(int(index))
+    return proof
 
 
 def mark_forgotten(messages: list[dict[str, Any]], indexes: set[int]) -> set[int]:
@@ -211,11 +218,11 @@ def _delete_chat_reading(connection, owner_id: str, conversation_id: str) -> Non
     for table in (
         conversation_states,
         thread_operation_applications,
-        memory_operation_applications,
         memory_batch_failures,
         chat_chunk_embeddings,
     ):
         connection.execute(table.delete().where(table.c.user_id == owner_id, table.c.conversation_id == conversation_id))
+    delete_operation_log(connection, owner_id, memory_operation_applications.c.conversation_id == conversation_id)
     connection.execute(
         memory_processing_leases.delete().where(
             memory_processing_leases.c.user_id == owner_id,

@@ -288,3 +288,21 @@ What broke: the card filter compared whole texts, so "Works as a designer at Goo
 Fix: tests/test_user_card.py::KeptOffLinesTest::test_what_only_the_rejected_memory_says_goes
 Rule: to tell two facts apart, look at the words that differ, not at how much they share; and test the filter on lines that mix a false fact with a true one
 ```
+
+### The page promised an undo that did nothing
+
+```text
+2026-12-24 | found in: review
+What broke: "Feels right" on a rejected memory answered 200 and left it rejected, so the page closed as if it had worked; a test even asserted it
+Fix: tests/test_memory_restore.py::MemoryRestoreTest::test_feels_right_brings_back_what_the_user_rejected
+Rule: when a request changes nothing it was asked for, answer with an error that says why; and store the state a review found, or nobody can tell later what it did
+```
+
+### A review saved the status it had read, not the one that was there
+
+```text
+2026-12-24 | found in: review
+What broke: "Feels right" on an active memory wrote status=active back, so a run on another chat that replaced the memory in between was undone and both facts were active
+Fix: tests/test_memory_restore.py::MemoryRestoreTest::test_chat_changing_it_during_a_review_wins
+Rule: a lock on one chat does not cover a memory; write a status only where the row still has the one you read, and start over when it does not
+```

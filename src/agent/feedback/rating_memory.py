@@ -14,6 +14,7 @@ from typing import Any
 from agent.shared.forgotten import without_forgotten
 from agent.shared.clock import utc_now
 from agent.shared.timeline import parse_time
+from storage.memory_restore import RATING_EXTRACTOR
 from storage import (
     create_agent_memory,
     delete_agent_memory,
@@ -25,7 +26,7 @@ from storage import (
 # Same reason on this many replies within the window makes it lasting.
 RATINGS_FOR_MEMORY = 2
 WINDOW_DAYS = 30
-EXTRACTOR = "reply_ratings"
+EXTRACTOR = RATING_EXTRACTOR
 _KEY_PREFIX = "reply_rating:"
 # What each reason in the Bad reply menu says about the reply.
 _REASON_WORDS = {
@@ -58,6 +59,14 @@ def sync_rating_memories(user_id: str) -> dict[str, list[str]]:
             delete_agent_memory(existing[key]["id"], user_id)
             changed["removed"].append(reason)
     return changed
+
+
+def ratings_are_gone(memory: dict[str, Any]) -> bool:
+    """Whether this is a rating memory that no longer has the ratings it needs."""
+    if memory.get("extractor") != EXTRACTOR:
+        return False
+    ratings = _recent_bad_ratings(str(memory["user_id"])).get(str(memory["key"]).removeprefix(_KEY_PREFIX), [])
+    return len(ratings) < RATINGS_FOR_MEMORY
 
 
 def _recent_bad_ratings(user_id: str) -> dict[str, list[dict[str, Any]]]:
@@ -114,4 +123,4 @@ def _memory(user_id: str, key: str, reason: str, words: str, evidence: list[dict
     }
 
 
-__all__ = ["RATINGS_FOR_MEMORY", "sync_rating_memories"]
+__all__ = ["RATINGS_FOR_MEMORY", "ratings_are_gone", "sync_rating_memories"]

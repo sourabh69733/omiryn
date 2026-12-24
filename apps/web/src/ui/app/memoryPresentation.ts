@@ -117,6 +117,22 @@ function hasEnded(memory: CanonicalMemory, now: Date): boolean {
   return !Number.isNaN(ends.getTime()) && ends <= now;
 }
 
+// What "Feels right" does to this memory, told next to the choice.
+export function feelsRightHint(memory: CanonicalMemory, now: Date = new Date()): string {
+  if (memory.status === "retracted" && hasEnded(memory, now)) return "This has ended, so Omi can't use it again.";
+  if (memory.status === "superseded" || hasEnded(memory, now)) return "It stays in your old memories.";
+  if (memory.allowed_uses && !memory.allowed_uses.includes("reply_context")) return "Omi will keep it, still switched off in chats.";
+  return memory.status === "retracted" || memory.focus_state === "archived" ? "Omi will use this again." : "Omi will trust this more.";
+}
+
+// What "Not true" does, told before saving. Only one that Omi could still use can be brought back.
+export function notTrueNote(memory: CanonicalMemory, now: Date = new Date()): string {
+  if (memory.status === "retracted") return "";
+  const moves = 'It moves to "Memories you rejected".';
+  if (memory.status === "superseded" || hasEnded(memory, now)) return moves;
+  return `${moves} You can usually bring it back later.`;
+}
+
 // "Replaced by Jaipur on 3 Oct" or "Ended on 5 Oct", for a memory in the old section.
 export function oldMemoryNote(memory: CanonicalMemory, all: CanonicalMemory[]): string {
   const day = (iso?: string | null) =>
