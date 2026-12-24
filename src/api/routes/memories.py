@@ -137,6 +137,8 @@ async def review_me_memory(
         raise HTTPException(status_code=404, detail="Memory not found.")
     if payload.rating == "disagree":
         rebuild_after_forgetting(user.id, sorted({str(item["conversation_id"]) for item in memory.get("evidence") or []}))
+    elif memory["restored"]:
+        rebuild_after_forgetting(user.id)
     return _user_memory_payload(memory)
 
 

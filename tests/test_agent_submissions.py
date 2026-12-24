@@ -1082,7 +1082,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
             json={"rating": "agree"},
         )
         self.assertEqual(reviewed_again.status_code, 200)
-        self.assertEqual(reviewed_again.json()["status"], "retracted")
+        self.assertEqual(reviewed_again.json()["status"], "active")
         self.assertEqual(reviewed_again.json()["feedback"]["review_count"], 3)
 
         listed = self.client.get("/api/me/memories").json()["memories"][0]

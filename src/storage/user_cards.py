@@ -72,6 +72,13 @@ def clear_user_card(connection, owner_id: str) -> None:
     _write(connection, owner_id, {"card": "", "updated_at": utc_now(), "rebuilt_at": None})
 
 
+def mark_card_due(connection, owner_id: str) -> None:
+    """A memory came back: the card is still true, but due for a rebuild. One written from what was
+    known before is not saved over it."""
+    row = _row(connection, owner_id, lock=True)
+    _write(connection, owner_id, {"card": row["card"] if row else "", "updated_at": utc_now(), "rebuilt_at": None})
+
+
 def card_rebuilt_at(user_id: str) -> datetime | None:
     owner_id = _require_user_id(user_id, "agent user card")
     with ENGINE.begin() as connection:
@@ -100,4 +107,4 @@ def _write(connection, owner_id: str, values: dict) -> None:
         connection.execute(update)
 
 
-__all__ = ["CardSnapshot", "card_rebuilt_at", "clear_user_card", "get_user_card", "read_user_card", "set_user_card"]
+__all__ = ["CardSnapshot", "card_rebuilt_at", "clear_user_card", "get_user_card", "mark_card_due", "read_user_card", "set_user_card"]
