@@ -23,6 +23,7 @@ from .conversation_threads import _delete_threads_only_from
 from .conversations import forget_memory_evidence, lock_messages, write_messages
 from .database import ENGINE
 from .memories import _delete_memory_rows
+from .memory_chat_changes import delete_operation_log
 from .memory_processing import USER_LEASE_PREFIX, restart_memory_processing
 from .schema import (
     agent_memories,
@@ -217,11 +218,11 @@ def _delete_chat_reading(connection, owner_id: str, conversation_id: str) -> Non
     for table in (
         conversation_states,
         thread_operation_applications,
-        memory_operation_applications,
         memory_batch_failures,
         chat_chunk_embeddings,
     ):
         connection.execute(table.delete().where(table.c.user_id == owner_id, table.c.conversation_id == conversation_id))
+    delete_operation_log(connection, owner_id, memory_operation_applications.c.conversation_id == conversation_id)
     connection.execute(
         memory_processing_leases.delete().where(
             memory_processing_leases.c.user_id == owner_id,

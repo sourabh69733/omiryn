@@ -22,6 +22,7 @@ from agent.shared.memory_models import (
 from security.encryption import decrypt_json, maybe_encrypt_json
 
 from .conversations import lock_messages
+from .memory_chat_changes import delete_operation_log, note_replaced_by
 from agent.shared.forgotten import gone_places
 
 from .chat_lock import lock_own_chat
@@ -205,6 +206,13 @@ def _delete_memory_rows(connection, memory_id: str, owner_id: str) -> bool:
     ).first()
     if not existing:
         return False
+    # Before the reviews: what this one replaced keeps a note there, this one keeps none.
+    delete_operation_log(
+        connection,
+        owner_id,
+        or_(memory_operation_applications.c.target_memory_id == memory_id, memory_operation_applications.c.result_memory_id == memory_id),
+    )
+    note_replaced_by(connection, owner_id, [memory_id])
     connection.execute(
         agent_memory_reviews.delete().where(
             agent_memory_reviews.c.memory_id == memory_id,
@@ -221,15 +229,6 @@ def _delete_memory_rows(connection, memory_id: str, owner_id: str) -> bool:
         agent_memory_embeddings.delete().where(
             agent_memory_embeddings.c.memory_id == memory_id,
             agent_memory_embeddings.c.user_id == owner_id,
-        )
-    )
-    connection.execute(
-        memory_operation_applications.delete().where(
-            memory_operation_applications.c.user_id == owner_id,
-            or_(
-                memory_operation_applications.c.target_memory_id == memory_id,
-                memory_operation_applications.c.result_memory_id == memory_id,
-            ),
         )
     )
     connection.execute(
