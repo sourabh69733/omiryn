@@ -41,7 +41,7 @@ def _has_open_ask(context: ToolContext) -> bool:
 async def _run(arguments: dict[str, Any], context: ToolContext) -> ToolResult:
     pair_id = str(arguments.get("pair_id") or "").strip()
     answer = str(arguments.get("answer") or "").strip()
-    result = record_answer(pair_id, context.user_id or "", answer, str(arguments.get("note") or ""))
+    result = record_answer(pair_id, context.user_id or "", answer, str(arguments.get("note") or ""), said_in=context.conversation_id)
     if not result.get("ok"):
         notes = {
             "bad_answer": f"answer_match takes one of {', '.join(ANSWERS)}; nothing was recorded.",

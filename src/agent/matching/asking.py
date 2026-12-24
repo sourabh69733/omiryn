@@ -185,9 +185,11 @@ def resend_undelivered(pair_id: str) -> list[str]:
     return who
 
 
-def record_answer(pair_id: str, user_id: str, answer: str, note: str | None = None) -> dict[str, Any]:
+def record_answer(pair_id: str, user_id: str, answer: str, note: str | None = None, *, said_in: str | None = None) -> dict[str, Any]:
     """One person's answer. Returns {"ok", "status", "error"?}. Both accept: the introduction is
-    queued. A pass: the pair is declined and the other person, if told, hears "not this week"."""
+    queued. A pass: the pair is declined and the other person, if told, hears "not this week".
+    `said_in` is the chat a reply took the answer from: when that was cleared meanwhile, nothing is
+    recorded. The buttons in the app pass none."""
     from agent.jobs.queue import schedule_job
 
     if answer not in ANSWERS:
@@ -200,6 +202,7 @@ def record_answer(pair_id: str, user_id: str, answer: str, note: str | None = No
     other = pair["user_b"] if pair["user_a"] == user_id else pair["user_a"]
     now = utc_now()
     state = {"ran": False, "both": False}
+    only_with_chat = (said_in, user_id) if said_in else None
 
     def record(plan: dict[str, Any]) -> dict[str, Any]:
         state["ran"] = True
@@ -211,7 +214,7 @@ def record_answer(pair_id: str, user_id: str, answer: str, note: str | None = No
     # The answer, and the step it leads to, are one write under the row lock, and only while the
     # pair is still asked: an answer that races the lapse or the other person's pass changes nothing.
     if answer == "pass":
-        pair = update_match_pair_plan(pair_id, record, status="declined", only_if_status="asked")
+        pair = update_match_pair_plan(pair_id, record, status="declined", only_if_status="asked", only_with_chat=only_with_chat)
         if not state["ran"]:
             return {"ok": False, "error": "not_open", "status": (pair or {}).get("status")}
         told = ((pair or {}).get("plan") or {}).get("told", {}).get(other) or {}
@@ -220,7 +223,8 @@ def record_answer(pair_id: str, user_id: str, answer: str, note: str | None = No
             schedule_job(MATCH_NOT_THIS_WEEK_JOB, other, conversation["id"] if conversation else None, payload={"pair_id": pair_id}, key=f"{pair_id}:ntw")
         return {"ok": True, "status": "declined", "both": False}
     pair = update_match_pair_plan(
-        pair_id, record, status=lambda plan: "introduced" if state["both"] else None, introduced_at=now, only_if_status="asked"
+        pair_id, record, status=lambda plan: "introduced" if state["both"] else None, introduced_at=now, only_if_status="asked",
+        only_with_chat=only_with_chat,
     )
     if not state["ran"]:
         return {"ok": False, "error": "not_open", "status": (pair or {}).get("status")}
