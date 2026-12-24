@@ -12,9 +12,8 @@ from sqlalchemy import select
 
 from agent.shared.memory_models import MemoryStatus
 
-from .conversations import lock_messages
 from .database import ENGINE
-from .forgetting import drop_proof, forget_memory_source, memory_proof
+from .forgetting import NewProofError, drop_proof, forget_memory_source, lock_proof, memory_proof
 from .memories import get_agent_memory
 from .memory_chat_changes import CHANGED_IN_CHAT
 from .memory_processing import claim_user_background_lease, release_user_background_lease
@@ -73,8 +72,9 @@ def review_agent_memory(
                 return _review(
                     owner_id, memory_id, normalized_rating, normalized_reasons, normalized_comment, may_restore=lease is not None, was_in_use=attempt > 0
                 )
-            except _ChangedMeanwhileError:
-                # A run on another chat replaced or retracted it: review what it is now.
+            except (_ChangedMeanwhileError, NewProofError):
+                # A run on another chat replaced or retracted it, or found it there too: review what
+                # it is now.
                 continue
         raise MemoryNotRestorableError(_BUSY)
     finally:
@@ -87,8 +87,7 @@ def _review(owner_id: str, memory_id: str, rating: str, reasons: list[str], comm
     with ENGINE.begin() as connection:
         # The chats before the memory, like every forget: two reviews of it, or a review and a
         # delete, come one after the other, and each reads what the other left.
-        proof = memory_proof(connection, owner_id, memory_id)
-        chats = {conversation_id: lock_messages(connection, owner_id, conversation_id) for conversation_id in sorted(proof)}
+        chats = lock_proof(connection, owner_id, memory_id)
         memory = memory_row(connection, owner_id, memory_id)
         if memory is None:
             return None
@@ -115,7 +114,7 @@ def _review(owner_id: str, memory_id: str, rating: str, reasons: list[str], comm
             if found != MemoryStatus.RETRACTED.value or was_in_use:
                 # Said again of one already rejected, there is nothing left to forget; one that chat
                 # retracted while the user tapped still has it all.
-                forgotten = forget_memory_source(connection, owner_id, memory_id)
+                forgotten = forget_memory_source(connection, owner_id, memory_id, chats)
             update_values = {
                 "status": MemoryStatus.RETRACTED.value,
                 "updated_at": now,

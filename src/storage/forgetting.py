@@ -49,17 +49,37 @@ FORGET_PROOF_JOB = "forget_proof"
 
 # The messages of each chat that were forgotten; None for a whole chat.
 Forgotten = dict[str, set[int]]
+# Chats and their messages; None for a chat that is gone.
+LockedChats = dict[str, list[dict[str, Any]] | None]
+
+_TRIES = 3
+
+
+class NewProofError(RuntimeError):
+    """The memory got proof from a chat that is not locked."""
 
 
 def forget_memory(memory_id: str, user_id: str) -> list[str] | None:
     """Delete one memory and what was made from it. Returns the chats to read again, or None when
     this user has no such memory."""
     owner_id = _require_user_id(user_id, "agent memory")
+    for _ in range(_TRIES - 1):
+        try:
+            return _forget_memory(owner_id, memory_id)
+        except NewProofError:
+            continue
+    return _forget_memory(owner_id, memory_id)
+
+
+def _forget_memory(owner_id: str, memory_id: str) -> list[str] | None:
     with ENGINE.begin() as connection:
         if not _owns_memory(connection, owner_id, memory_id):
             return None
-        chats = forget_memory_source(connection, owner_id, memory_id)
-        _delete_memory_rows(connection, memory_id, owner_id)
+        chats = forget_memory_source(connection, owner_id, memory_id, lock_proof(connection, owner_id, memory_id))
+        if not _delete_memory_rows(connection, memory_id, owner_id):
+            # Gone while this waited, maybe with the account: keep nothing, also no new card row.
+            connection.rollback()
+            return None
     drop_proof(owner_id, chats)
     return sorted(chats)
 
@@ -72,17 +92,24 @@ def drop_forgotten_proof(user_id: str, conversation_id: str) -> None:
     _drop_proof(owner_id, {conversation_id: None if messages is None else gone_places(messages)})
 
 
-def forget_memory_source(connection, owner_id: str, memory_id: str) -> Forgotten:
-    """Forget where a memory came from; its own row is the caller's. Follow with drop_proof after
-    the transaction."""
+def lock_proof(connection, owner_id: str, memory_id: str) -> LockedChats:
+    """Lock every chat a memory came from, always in the same order, before anything else."""
     proof = memory_proof(connection, owner_id, memory_id)
-    # All chats, always in the same order, then the card, then the rest, like every forget: two
-    # requests never wait for each other.
-    locked = {conversation_id: lock_messages(connection, owner_id, conversation_id) for conversation_id in sorted(proof)}
+    return {conversation_id: lock_messages(connection, owner_id, conversation_id) for conversation_id in sorted(proof)}
+
+
+def forget_memory_source(connection, owner_id: str, memory_id: str, locked: LockedChats) -> Forgotten:
+    """Forget where a memory came from; its own row is the caller's. `locked` is from lock_proof in
+    the same transaction. Follow with drop_proof after it. NewProofError when a run found proof in
+    another chat before that: no chat may be locked after the card, so start over."""
     clear_user_card(connection, owner_id)
+    # Whoever adds proof holds the card, so from here on it stays like this.
+    proof = memory_proof(connection, owner_id, memory_id)
+    if set(proof) - set(locked):
+        raise NewProofError
     chats: Forgotten = {}
     for conversation_id, messages in locked.items():
-        if messages is None:
+        if messages is None or conversation_id not in proof:
             continue
         chats[conversation_id] = mark_forgotten(messages, proof[conversation_id])
         write_messages(connection, owner_id, conversation_id, messages)
@@ -184,7 +211,8 @@ def sweep_forgotten(user_id: str, conversation_id: str) -> None:
     owner_id = _require_user_id(user_id, "conversation")
     with ENGINE.begin() as connection:
         messages = lock_messages(connection, owner_id, conversation_id)
-        hold_user_card(connection, owner_id)
+        # No chat can mean no account.
+        hold_user_card(connection, owner_id, create=messages is not None)
         indexes = None if messages is None else gone_places(messages)
         if indexes is None or indexes:
             # A rejected memory keeps its proof (the user can look at it), so only deleted messages
