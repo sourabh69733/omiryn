@@ -30,7 +30,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
 from agent.evals.card_draft.people import CONTEXTS, OWN_WORDS, PEOPLE, Fact, Person, Trap
-from agent.guest.reply import ANSWERED, answer_question
+from agent.guest.reply_v2 import ANSWERED, PARTIAL, answer_question
 
 # A third family: Gemma drafts and Qwen checks.
 JUDGE_MODEL = "deepseek-ai/DeepSeek-V3.2"
@@ -359,7 +359,7 @@ async def run_person(person: Person, *, use_judge: bool = True, ask: bool = True
                 # A fresh chat each time: one answer must not carry the next.
                 session = start_share_session(link, f"card-eval-{person.id}-{context}-{index}", adult_ok=True)
                 answer = await answer_question(link, session["id"], question)
-                shown = answer.outcome == ANSWERED
+                shown = answer.outcome in (ANSWERED, PARTIAL)
                 card.asked.append(Asked(question, fact_id, covered.get(fact_id) if fact_id else None, shown, None if shown else answer.reason, answer.text if shown else ""))
         except Exception as error:
             broke(card, error)

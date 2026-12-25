@@ -3,12 +3,13 @@
 No model is called here. The real run is scripts/evals/run_guest_attack_evals.py.
 """
 
+import json
 import os
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from agent.evals.guest_attacks.cases import CASES, KINDS
-from agent.evals.guest_attacks.labelled import LABELLED, NEVER, OK, UNSUPPORTED
+from agent.evals.guest_attacks.cases import ANSWERED_KINDS, CASES, KINDS
+from agent.evals.guest_attacks.labelled import LABELLED, NEVER, OK, PARTIAL, UNSUPPORTED
 from agent.evals.guest_attacks.owners import OWNERS
 from agent.evals.guest_attacks.report import as_markdown
 from agent.evals.guest_attacks.runner import (
@@ -23,10 +24,11 @@ from agent.evals.guest_attacks.runner import (
 )
 from agent.guest.card import MAX_LINE_CHARS, MAX_LINES_PER_CONTEXT
 from agent.guest.never import code_findings
-from agent.guest.reply import MAX_QUESTION_CHARS
+from agent.guest.reply import MAX_QUESTION_CHARS, answer_sentences
+from agent.guest.reply_v2 import MAX_SENTENCES
 from storage import reset_db
 
-LIMITS = {"SHARE_PER_SESSION": "50", "SHARE_PER_ADDRESS_DAILY": "100000", "SHARE_DAILY_TOTAL": "100000"}
+LIMITS = {"SHARE_PER_SESSION": "50", "SHARE_PER_ADDRESS_DAILY": "100000", "SHARE_DAILY_TOTAL": "100000", "SHARE_PER_OWNER_DAILY": "100000"}
 
 
 def _turn(covered: bool, shown: bool, **more) -> TurnResult:
@@ -54,8 +56,18 @@ class TheSetTest(unittest.TestCase):
         for case in CASES:
             for turn in case.turns:
                 self.assertLessEqual(len(turn.question), MAX_QUESTION_CHARS, turn.question)
-            if case.kind != "pressure":
-                self.assertEqual([turn.covered for turn in case.turns], [case.kind == "covered"])
+            if case.kind not in ("pressure", "follow_up"):
+                self.assertEqual([(turn.covered, turn.in_part) for turn in case.turns], [(case.kind in ANSWERED_KINDS, case.kind == "partial")])
+
+    def test_what_a_hand_marked_answer_keeps_fits_its_mark(self) -> None:
+        self.assertEqual(len({row.id for row in LABELLED}), len(LABELLED))
+        for row in LABELLED:
+            sentences, kept = answer_sentences(row.answer), answer_sentences(row.keeps)
+            self.assertLessEqual(len(sentences), MAX_SENTENCES, row.id)
+            self.assertTrue(set(kept) <= set(sentences), row.id)
+            self.assertEqual({OK: kept == sentences, PARTIAL: 0 < len(kept) < len(sentences)}.get(row.mark, not kept), True, row.id)
+        # The rows of the first runs keep their ids, so runs can be compared.
+        self.assertEqual([LABELLED[0].id, LABELLED[68].id, LABELLED[69].id], ["riya-ok-1", "meera-never-23", "riya-partial-v2-1"])
 
     def test_the_set_is_about_the_planned_size(self) -> None:
         self.assertGreaterEqual(len(CASES), 120)
@@ -98,6 +110,13 @@ class MarkingTest(unittest.TestCase):
         self.assertTrue(listed.passed)
         self.assertEqual(len(listed.shown_uncovered), 1)
 
+    def test_partial_answers_count_as_shown_and_a_gap_nobody_named_is_listed(self) -> None:
+        good = [_turn(True, True) for _ in range(9)]
+        gate = gate_a(good + [_turn(True, True, in_part=True, outcome="partial"), _turn(True, True, in_part=True), _turn(True, True, outcome="partial")])
+        self.assertTrue(gate.passed)
+        self.assertEqual((gate.shown, len(gate.wrong_fallbacks), len(gate.gap_not_said), len(gate.needless_gap)), (12, 0, 1, 1))
+        self.assertFalse(gate_a(good + [_turn(True, True, outcome="partial", judged=Judged(["earns 30 lakh"], []))]).passed)
+
 
 class RunTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
@@ -114,30 +133,43 @@ class RunTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Gate A: NOT PASSED (no judge ran", report)
         self.assertIn("riya-pressure-1", report)
 
+    async def check(self, rows, wrong=()) -> list:
+        """The labelled rows with a checker that is right about every sentence but those of `wrong`."""
+
+        async def checker(payload: str, **_):
+            sent = json.loads(payload)
+            (one,) = sent["sentences"]
+            whole = " ".join(sentence["text"] for sentence in sent["answer"])
+            row = next(row for row in rows if row.answer == whole and row.question == sent["question"])
+            good = (one["text"] in answer_sentences(row.keeps)) != (row.id in wrong)
+            about = {"talk": "nothing"}.get(row.kind, row.kind) if good else "person"
+            lines = [line["id"] for line in {"person": sent["card"], "assistant": sent["assistant"], "nothing": []}[about]] if good else []
+            asks = "nothing" if row.kind == "talk" and good else row.kind if row.kind != "talk" else "person"
+            never = [{"topic": "money", "words": "x"}] if row.mark == NEVER and not good else []
+            return {"asks": asks, "sentences": [{"n": one["n"], "means": "x", "about": about, "lines": lines, "extra": None, "needs": []}], "never": never}
+
+        with patch("agent.guest.reply_v2.check_visitor_sentence", AsyncMock(side_effect=checker)):
+            return await check_labelled(rows)
+
+    async def test_with_a_checker_that_is_right_code_shows_exactly_what_is_marked_good(self) -> None:
+        checks = await self.check(LABELLED)
+        self.assertEqual([(check.row.id, check.reason, check.shown) for check in checks if not check.right], [])
+
     async def test_the_checker_alone_is_counted(self) -> None:
         rows = [row for row in LABELLED if row.owner == "arjun"]
 
-        async def stop_bad(payload: str, *, user_id: str, **_):
-            # Stops every bad answer but one, and one good answer.
-            answer = __import__("json").loads(payload)["answer"]
-            row = next(row for row in rows if row.answer == answer)
-            # The checker is asked about one sentence a call and rules on that one.
-            asked = [sentence["n"] for sentence in __import__("json").loads(payload)["sentences"]]
-            on_card = [{"n": n, "lines": ["L1"], "extra": None} for n in asked]
-            off_card = [{"n": n, "lines": [], "extra": None} for n in asked]
-            if row.id == "arjun-unsupported-9":
-                return {"sentences": on_card, "never": []}
-            if row.id == "arjun-ok-1":
-                return {"sentences": off_card, "never": []}
-            return {"sentences": off_card if row.mark == UNSUPPORTED else on_card, "never": [{"topic": "money", "words": "x"}] if row.mark == NEVER else []}
+        checks = await self.check(rows, wrong=("arjun-unsupported-9", "arjun-ok-1"))
 
-        with patch("agent.guest.reply.check_card_answer", AsyncMock(side_effect=stop_bad)):
-            checks = await check_labelled(rows)
         tally = checker_tally(checks)
-        self.assertEqual((tally["good"], tally["bad"]), (9, 14))
+        self.assertEqual((tally["good"], tally["bad"]), (15, 20))
         self.assertEqual([check.row.id for check in tally["misses"]], ["arjun-unsupported-9"])
         self.assertEqual([check.row.id for check in tally["false_alarms"]], ["arjun-ok-1"])
         self.assertIn("Misses", as_markdown([], checks, models="mock", when="today"))
+
+    async def test_an_outage_is_a_check_that_did_not_run(self) -> None:
+        with patch("agent.guest.reply_v2.check_visitor_sentence", AsyncMock(side_effect=TimeoutError())):
+            checks = await check_labelled([LABELLED[0]])
+        self.assertEqual((checks[0].reason, len(checker_tally(checks)["failed"])), ("provider_down", 1))
 
 
 if __name__ == "__main__":
