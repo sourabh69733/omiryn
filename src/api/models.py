@@ -67,62 +67,6 @@ class MemoryReviewCreate(BaseModel):
     comment: str | None = Field(default=None, max_length=1000)
 
 
-class SourcedString(BaseModel):
-    value: str
-    source: Literal["user_stated", "inferred", "unknown"] = "unknown"
-    confidence: float = Field(default=0.5, ge=0, le=1)
-
-
-class SourcedList(BaseModel):
-    values: list[str] = Field(default_factory=list)
-    source: Literal["user_stated", "inferred", "unknown"] = "unknown"
-    confidence: float = Field(default=0.5, ge=0, le=1)
-
-
-class AgentProfileSubmission(BaseModel):
-    agent_provider: str = Field(examples=["chatgpt"])
-    agent_user_reference: str | None = None
-    display_name: str | None = None
-    age: int | None = Field(default=None, ge=18, le=100)
-    gender: SourcedString = Field(default_factory=lambda: SourcedString(value="unknown"))
-    interested_in: SourcedString = Field(default_factory=lambda: SourcedString(value="unknown"))
-    city: SourcedString = Field(default_factory=lambda: SourcedString(value="unknown"))
-    relationship_intent: SourcedString = Field(
-        default_factory=lambda: SourcedString(value="unknown")
-    )
-    values: SourcedList = Field(default_factory=SourcedList)
-    lifestyle: SourcedList = Field(default_factory=SourcedList)
-    communication_style: SourcedString = Field(default_factory=lambda: SourcedString(value="unknown"))
-    family_expectations: SourcedString = Field(default_factory=lambda: SourcedString(value="unknown"))
-    children_preference: SourcedString = Field(default_factory=lambda: SourcedString(value="unknown"))
-    dealbreakers: SourcedList = Field(default_factory=SourcedList)
-    soft_preferences: SourcedList = Field(default_factory=SourcedList)
-    summary: str = ""
-    extraction_warnings: list[str] = Field(default_factory=list)
-
-
-class DraftProfile(BaseModel):
-    id: str
-    status: Literal["draft", "approved", "deleted"]
-    submission: AgentProfileSubmission
-
-
-class DraftPatch(BaseModel):
-    display_name: str | None = None
-    gender: str | None = None
-    interested_in: str | None = None
-    city: str | None = None
-    relationship_intent: str | None = None
-    communication_style: str | None = None
-    family_expectations: str | None = None
-    children_preference: str | None = None
-    values: list[str] | None = None
-    lifestyle: list[str] | None = None
-    dealbreakers: list[str] | None = None
-    soft_preferences: list[str] | None = None
-    summary: str | None = None
-
-
 class PublicEventCreate(BaseModel):
     session_id: str | None = Field(default=None, max_length=120)
     event_name: str = Field(max_length=80)

@@ -170,20 +170,6 @@ def build_reply_context_sources(
     )
 
 
-def build_profile_extraction_context_sources(
-    conversation_id: str,
-    user_id: str | None = None,
-) -> list[dict[str, Any]]:
-    return [
-        source
-        for source in valid_attached_sources(
-            list_context_sources(conversation_id, user_id),
-            user_id,
-        )
-        if source.get("source_type") not in STYLE_CONTEXT_SOURCE_TYPES
-    ]
-
-
 def selected_style_source_exists(
     conversation_id: str,
     style_source_id: str | None,
@@ -214,7 +200,6 @@ __all__ = [
     "DATA_POINT_SOURCE_TYPE",
     "STYLE_CONTEXT_SOURCE_TYPES",
     "WHATSAPP_STRUCTURED_SOURCE_TYPE",
-    "build_profile_extraction_context_sources",
     "build_reply_context",
     "build_reply_context_sources",
     "selected_style_source_exists",
