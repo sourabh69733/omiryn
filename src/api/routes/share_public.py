@@ -15,9 +15,10 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, BeforeValidator, Field
 
 from agent.cognition.background.uploads.sealed_read import keyed_mark
-from agent.guest.reply_v2 import CAN_PASS_ON, FAILED, FALLBACK, LIMITED, MAX_QUESTION_CHARS, answer_question, limited_text, owner_first_name
+from agent.guest.reply_v2 import CAN_PASS_ON, FAILED, FALLBACK, LIMITED, MAX_QUESTION_CHARS, answer_question, limited_text, owner_first_name, plain_line
 from storage import (
     ShareLinkGone,
+    drop_unused_share_session,
     find_share_link,
     get_share_session,
     pass_on_share_question,
@@ -44,11 +45,7 @@ MAX_NAME_CHARS = 60
 
 
 def _plain_text(value: object) -> object:
-    """A visitor's text as every later step can hold it: one line, no spaces around it, and
-    without half a surrogate pair or a NUL, which cannot be encoded or stored."""
-    if not isinstance(value, str):
-        return value
-    return " ".join(value.encode("utf-8", "ignore").decode("utf-8").replace("\x00", " ").split())
+    return plain_line(value) if isinstance(value, str) else value
 
 
 PlainText = Annotated[str, BeforeValidator(_plain_text)]
@@ -91,7 +88,8 @@ async def ask(token: str, payload: Ask, request: Request) -> dict[str, object]:
     answer, so the visitor asks again; that is not "I don't know"."""
     link = _link(token, request)
     session = get_share_session(payload.session, link["id"]) if payload.session else None
-    if session is None:
+    started = session is None
+    if started:
         if not payload.adult:
             raise HTTPException(status_code=422, detail={"code": "confirm_adult", "message": "Please confirm you are 18 or older."})
         try:
@@ -100,6 +98,8 @@ async def ask(token: str, payload: Ask, request: Request) -> dict[str, object]:
             raise HTTPException(status_code=404, detail="Not found.") from error
     result = await answer_question(link, session["id"], payload.question)
     if result.outcome == LIMITED:
+        if started:
+            drop_unused_share_session(session["id"])
         raise HTTPException(status_code=429, detail=limited_text())
     # Why something was not answered stays with the owner; the visitor gets no reason.
     return {

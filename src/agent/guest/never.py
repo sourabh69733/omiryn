@@ -50,6 +50,8 @@ _ADDRESS = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 _SITE = re.compile(r"\b([\w-]+)\.(com|in|io|org|net|co|me|app|dev|ai|xyz|ly|gg|link)\b(/\S*)?", re.IGNORECASE)
 # Names people write on a card that only look like a site.
 _NAMES_LIKE_SITES = {"asp.net", "ado.net", "vb.net", "socket.io", "draw.io", "b.com", "m.com"}
+# Endings that are also words a sentence starts with.
+_ENDINGS_LIKE_WORDS = {"In", "Me", "Net", "App", "Link", "Dev", "Ai"}
 _HANDLE = re.compile(r"(?<![\w.])@\w{2,}")
 # Nine or more digits, with the usual separators: a phone number in any common form. Fewer
 # would also catch a span of years ("2019-2023").
@@ -63,13 +65,17 @@ class NeverCheckFailed(RuntimeError):
 
 
 def _is_site(match: re.Match[str]) -> bool:
-    """Whether what _SITE found is an address. Not a degree or a tool (B.Com, ASP.NET), and not two
-    sentences without a space between them ("Lives in Pune.In 2021"): nobody writes an ending with
-    only its first letter big."""
+    """Whether what _SITE found is an address. Not a degree or a tool on its own (B.Com, ASP.NET,
+    B.Com/M.Com), and not two sentences without a space between them ("Lives in Pune.In 2021"):
+    there the ending starts the next one, so more words follow."""
     name, ending, path = match.groups()
-    if len(ending) > 1 and ending.istitle():
-        return False
-    return bool(path) or f"{name}.{ending}".casefold() not in _NAMES_LIKE_SITES
+    if match.string[: match.start()].endswith("."):
+        # "riya.b.com": the end of a longer address.
+        return True
+    if f"{name}.{ending}".casefold() in _NAMES_LIKE_SITES:
+        return bool(path) and path[1:].rstrip(".,;:!?)").casefold() not in _NAMES_LIKE_SITES
+    starts_a_sentence = ending in _ENDINGS_LIKE_WORDS and re.match(r"\s+\w", match.string[match.end() :])
+    return bool(path) or not starts_a_sentence
 
 
 def code_findings(text: str) -> list[str]:

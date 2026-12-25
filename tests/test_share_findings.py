@@ -9,7 +9,7 @@ from datetime import timedelta
 from threading import Barrier
 from unittest.mock import AsyncMock, patch
 
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from test_share_guest import OWNER as SHARER
 from test_share_owner_log import OwnerSideTestCase
 
@@ -36,6 +36,7 @@ from storage import (
     list_card_lines,
     list_share_questions,
     pass_on_share_question,
+    purge_ended_share_chats,
     purge_expired_records,
     reserve_share_question,
     reset_db,
@@ -47,7 +48,7 @@ from storage import (
     start_share_session,
 )
 from storage.database import ENGINE
-from storage.schema import public_events, share_card_lines, share_sessions
+from storage.schema import public_events, share_card_lines, share_questions, share_sessions
 
 OWNER, OTHER = "findings-owner", "findings-other"
 
@@ -79,7 +80,7 @@ class NamesLikeLinksTest(unittest.TestCase):
     def test_names_that_only_look_like_a_site(self) -> None:
         for text in (
             "Has a B.Com from Pune.", "Did an M.Com and then CA.", "Has a B.Com/M.Com.", "Builds with ASP.NET and Socket.io.",
-            "Knows asp.net well.", "Lives in Pune.In 2021 moved there.",
+            "Knows asp.net well.", "Lives in Pune.In 2021 moved there.", "Has a B.Com",
         ):
             self.assertEqual(code_findings(text), [], text)
             self.assertEqual(without_contact_details(text), text)
@@ -87,7 +88,8 @@ class NamesLikeLinksTest(unittest.TestCase):
     def test_a_site_a_handle_or_an_address_is_still_found(self) -> None:
         for text in (
             "See riya.in for more.", "Find me on x.com/riya.", "It is at https://Riya.Com today.", "Go to www.Riya.Com now.", "RIYA.COM has it.",
-            "Write to riya@example.com.", "I am @riya there.", "socket.io/riya is mine.", "Try riya.b.com or linktr.ee and riya.link.",
+            "Write to riya@example.com.", "I am @riya there.", "socket.io/riya is mine.", "Try riya.b.com for it.", "Go to riya.link.",
+            "See Instagram.Com/riya for more.", "Her page is riya.In", "ASP.NET/riya has it.",
         ):
             self.assertEqual(code_findings(text), ["contacts"], text)
             self.assertIn("[contact]", without_contact_details(text))
@@ -218,7 +220,7 @@ class EditTest(unittest.TestCase):
 
 
 def reserve(link, session, **limits) -> str | None:
-    wanted = {"total_limit": 100, "address_limit": 100, "session_limit": 100, "owner_limit": 100, **limits}
+    wanted = {"total_limit": 100, "address_limit": 100, "session_limit": 100, "owner_limit": 100, "owner_mark": link["user_id"], **limits}
     return reserve_share_question(link["id"], session["id"], since=utc_now() - timedelta(days=1), **wanted)
 
 
@@ -241,6 +243,13 @@ class CountingTest(unittest.TestCase):
         self.assertIsNone(reserve(second, start_share_session(second, "mark-b", adult_ok=True), owner_limit=2))
         self.assertEqual(reserve(self.link, start_share_session(self.link, "mark-c", adult_ok=True), owner_limit=2), "owner")
         self.assertIsNone(reserve(theirs, start_share_session(theirs, "mark-c", adult_ok=True), owner_limit=2))
+
+    def test_clearing_everything_does_not_give_an_owner_a_new_day(self) -> None:
+        save_setup_basics(OWNER, "Riya Sen")
+        self.assertIsNone(reserve(self.link, self.session, owner_limit=1))
+        clear_omi_data(OWNER)
+        new, _ = create_share_link(OWNER, "work", "New")
+        self.assertEqual(reserve(new, start_share_session(new, "mark-b", adult_ok=True), owner_limit=1), "owner")
 
     def test_questions_sent_at_once_do_not_pass_a_limit_together(self) -> None:
         links = [self.link, *(create_share_link(OWNER, "work", f"Link {index}")[0] for index in range(7))]
@@ -316,6 +325,39 @@ class SameMomentTest(unittest.TestCase):
         self.assertEqual(pass_on_share_question(self.link, self.session["id"], "q", None, limit=5), "gone")
         self.assertFalse(add_share_turn(self.session["id"], self.link["id"], {"question": "q"}))
         self.assertEqual(_rows(share_sessions), 0)
+
+
+class DeleteOrderTest(unittest.TestCase):
+    """Whatever deletes a link's chats and questions takes them in one order. In two orders the
+    cleanup and an account delete can wait for each other, and Postgres then ends one of them."""
+
+    def order(self, delete) -> list[str]:
+        reset_db()
+        save_setup_basics(OWNER, "Riya Sen")
+        link, _ = create_share_link(OWNER, "work", "Bio")
+        session = start_share_session(link, "mark-a", adult_ok=True)
+        self.assertEqual(pass_on_share_question(link, session["id"], "Is she free?", None, limit=5), "passed")
+        seen: list[str] = []
+
+        def note(_, __, statement, *___) -> None:
+            verb, _, rest = statement.partition(" ")
+            table = rest.removeprefix("FROM ").split()[0]
+            if verb in ("UPDATE", "DELETE") and table in ("share_links", "share_sessions", "share_questions"):
+                seen.append(table)
+
+        event.listen(ENGINE, "before_cursor_execute", note)
+        try:
+            delete()
+        finally:
+            event.remove(ENGINE, "before_cursor_execute", note)
+        self.assertEqual((_rows(share_sessions), _rows(share_questions)), (0, 0))
+        return seen
+
+    def test_the_link_then_its_chats_then_its_questions(self) -> None:
+        wanted = ["share_links", "share_sessions", "share_questions"]
+        self.assertEqual(self.order(lambda: purge_ended_share_chats(utc_now() + timedelta(days=30))), wanted)
+        self.assertEqual(self.order(lambda: clear_omi_data(OWNER)), wanted)
+        self.assertEqual(self.order(lambda: delete_user_private_data(OWNER)), wanted)
 
 
 class CountsRetentionTest(unittest.TestCase):

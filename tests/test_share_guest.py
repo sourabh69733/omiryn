@@ -397,6 +397,12 @@ class LimitsTest(GuestTestCase):
         draft.assert_not_called()
         self.assertEqual(len(list_share_sessions(OWNER, self.link["id"])[0]["turns"]), 1)
 
+    def test_a_first_question_over_a_limit_leaves_no_empty_chat(self) -> None:
+        with patch.dict(os.environ, {"SHARE_DAILY_TOTAL": "0"}):
+            for _ in range(3):
+                self._limited(self.client.post(f"/api/public/s/{self.token}/ask", json={"question": "What does she do?", "adult": True}))
+        self.assertEqual(list_share_sessions(OWNER, self.link["id"]), [])
+
     def test_the_chat_limit(self) -> None:
         self._second_question_is_limited("SHARE_PER_SESSION")
 
