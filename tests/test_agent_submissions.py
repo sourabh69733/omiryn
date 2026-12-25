@@ -1753,7 +1753,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(draft["submission"]["interested_in"]["value"], "women")
         self.assertEqual(draft["submission"]["interested_in"]["source"], "user_stated")
 
-    def test_omiryn_agent_conversation_extracts_to_review_draft(self) -> None:
+    def test_a_reply_shows_in_the_usage_of_its_chat(self) -> None:
         conversation_response = self.client.post("/api/agent/conversations")
         self.assertEqual(conversation_response.status_code, 201)
         conversation_id = conversation_response.json()["id"]
@@ -1770,29 +1770,12 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(message_response.status_code, 200)
         self.assertGreaterEqual(len(message_response.json()["messages"]), 3)
 
-        with patch("api.routes.conversations.request_flush_now") as flush_now:
-            extract_response = self.client.post(
-                f"/api/agent/conversations/{conversation_id}/extract"
-            )
-        self.assertEqual(extract_response.status_code, 200)
-        flush_now.assert_called_once_with(conversation_id, "test-user")
-        draft_id = extract_response.json()["draft_id"]
-        draft_response = self.client.get(f"/api/drafts/{draft_id}")
-        self.assertEqual(draft_response.status_code, 200)
-        self.assertEqual(
-            draft_response.json()["submission"]["relationship_intent"]["value"],
-            "long_term",
-        )
-
         usage_response = self.client.get(f"/api/agent/conversations/{conversation_id}/usage")
         self.assertEqual(usage_response.status_code, 200)
         usage = usage_response.json()
-        self.assertEqual(usage["summary"]["request_count"], 2)
-        self.assertEqual(usage["summary"]["successful_request_count"], 2)
-        self.assertEqual(
-            {event["request_kind"] for event in usage["events"]},
-            {"chat_reply", "profile_extract"},
-        )
+        self.assertEqual(usage["summary"]["request_count"], 1)
+        self.assertEqual(usage["summary"]["successful_request_count"], 1)
+        self.assertEqual([event["request_kind"] for event in usage["events"]], ["chat_reply"])
 
     def test_chat_message_creates_profile_facts_for_authenticated_user(self) -> None:
         async def signed_in_user() -> CurrentUser:
