@@ -116,6 +116,50 @@ class NumbersTest(unittest.TestCase):
         self.assertEqual(numbers_not_in("April is free in April.", ["Is free in May."], name="April"), ["april"])
         self.wrong("April is free in April.", "Is free in May.")
 
+    def test_one_unit_is_not_the_unit_of_a_price(self) -> None:
+        self.wrong("Has one year of experience.", "Earns ₹12L a year.")
+        self.wrong("Has been freelancing for one month.", "Charges ₹30,000 a month.")
+        self.wrong("Charges ₹2,000 an hour.", "Charges ₹2,000 for a 3 hour shoot.")
+        self.wrong("Charges ₹2,000 per reel.", "Charges ₹2,000 for 3 reels.")
+        self.wrong("Charges ₹5,000 per class.", "Teaches 10 classes for ₹5,000.")
+        self.wrong("Charges ₹500 a day.", "Charges ₹500, free one day a week.")
+        self.wrong("Charges ₹500 a week.", "Is free one day a week and charges ₹500.")
+        for right in ("500 rupaye ek ghante ke leti hai.", "500 रुपये एक घंटे के लेती है।", "One hour costs ₹500."):
+            self.ok(right, "Charges ₹500 an hour.")
+        self.ok("She charges ₹500 an hour.", "One hour costs ₹500.")
+
+    def test_ranges_say_it_once_for_both(self) -> None:
+        for line in ("Projects cost ₹5-6 lakh.", "Projects cost ₹5 to 6L.", "Projects cost 5 or 6 lakh rupees."):
+            self.wrong("Projects start at ₹5.", line)
+            self.ok("Projects cost ₹5 lakh to ₹6 lakh.", line)
+            self.ok("Projects start at ₹5 lakh.", line)
+        self.wrong("Raised $2.", "Raised $2-3M.")
+        self.ok("She charges ₹500.", "Charges ₹500 to 1 lakh.")
+        self.wrong("Works from 10 pm.", "Works 10 to 6 pm.")
+        self.ok("Works 10 am to 6 pm.", "Works 10 to 6 pm.")
+        self.ok("Works 12 pm to 5 pm.", "Works 12 to 5 pm.")
+
+    def test_things_go_by_many_names(self) -> None:
+        for said, line in (
+            ("Leads 5 people.", "Leads a team of 5."), ("5 logon ki team hai.", "Leads a team of 5."), ("Leads a team of 5.", "Manages 5 people."),
+            ("Has worked with 50 brands.", "Has 50 clients."), ("Has 50 clients.", "Has worked with 50 brands."),
+            ("Has written 3 books.", "Has written 3 novels."), ("Has 200 students.", "Has taught 200 kids."),
+            ("In 2021 she spent months in Goa.", "Spent months in Goa in 2021."), ("Works with b2b shops.", "Works with B2B shops."),
+        ):  # fmt: skip
+            self.ok(said, line)
+        self.wrong("Has 50 clients.", "Has 50 students.")
+        self.wrong("Has 2 billion users.", "Works with B2B shops.")
+
+    def test_amounts_without_a_number(self) -> None:
+        self.wrong("Has a couple of clients.", "Has 12 clients.")
+        self.wrong("Has dozens of clients.", "Has 12 clients.")
+        self.wrong("Has hundreds of clients.", "Has 100 clients.")
+        self.ok("Has hundreds of clients.", "Has worked with hundreds of clients.")
+
+    def test_a_number_nobody_can_count_with(self) -> None:
+        self.wrong("Has " + "9" + ",999" * 13 + " lakh two clients.", "Has 12 clients.")
+        self.wrong("Has " + "9" * 60 + " hundred five clients.", "Has 12 clients.")
+
     def test_words_that_only_look_like_numbers(self) -> None:
         card = "Builds data tools for small shops."
         self.ok("What does she do? She does do data tools.", card)

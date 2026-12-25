@@ -8,7 +8,8 @@ time units, months and weekdays. A word that is a number and also something else
 
 What a figure counts has to be the same too: ₹500 an hour is not ₹500 a session, not ₹500 alone
 and not 500 clients. The checker model still reads every sentence: this is a second look, for
-figures only. It does not see figures that changed places or "over 5" for "under 5".
+figures only. Left to the checker alone: figures that changed places, "over 5" for "under 5",
+things this file has no word for ("5 dogs" for "5 cats"), "half a marathon", "every other day".
 """
 
 from __future__ import annotations
@@ -91,6 +92,8 @@ _QUARTERS = {
     for name in group.split()
     for word in words(name)
 }
+# How many, without saying how many. The line has to use the same word.
+_VAGUE = {"dozens", "scores", "hundreds", "thousands", "millions", "billions"}
 _COUNTED = {"once": Decimal(1), "twice": Decimal(2), "thrice": Decimal(3)}
 
 _TIME_UNITS = _table(
@@ -114,6 +117,8 @@ _UNITS = {**_TIME_UNITS, **_THINGS, **_OTHER_UNITS}
 # "₹500 an hour", "500 rupaye ghanta".
 _EACH = {"a", "an", "per", "each", "every", "har", "prati", "हर", "प्रति"}
 _NOT_EACH = {"few", "lot", "bit", "little"}
+_ONE = {"a", "an", "one", "ek", "एक"}
+_OF_IT = {"ke", "ka", "ki", "mein", "me", "के", "का", "की", "में"}
 # A sentence with one of these speaks of money without naming a currency ("12 lakh se start").
 _PRICE = {
     word
@@ -163,7 +168,7 @@ _REWRITES = (
 # Digits (1,50,000 and 4.5 whole, 9:30 too), a short multiplier right after them, and the signs
 # that say what they count. Digits of other scripts are turned into 0-9 first.
 _PIECE = re.compile(r"(\d{1,2}:\d{2}(?!\d)|\d+(?:,\d{2,3})*(?!\d)(?:\.\d+)?)(?:\s?(LPA|lpa|Lpa|[LlMmBb])(?![^\W_]))?|([₹$€£¥%])")
-_LETTERS = {"l": Decimal(100000), "m": Decimal(1000000), "b": Decimal(1000000000)}
+_LETTERS = {"l": "lakh", "m": "million", "b": "billion"}
 
 
 @dataclass(frozen=True)
@@ -173,6 +178,8 @@ class _Figure:
     unit: str | None = None
     money: str | None = None
     each: str | None = None  # what a price or a count is for: an hour, a session
+    loose: bool = False  # it came as "for a cover", not as "per cover" or "a month"
+    times: Decimal = Decimal(1)  # the lakh of "5 lakh", already in the value
     at: int = 0  # its first token, and the one after it
     end: int = 0
 
@@ -186,36 +193,39 @@ class _Text:
 def numbers_not_in(sentence: str, lines: list[str], *, name: str = "") -> list[str]:
     """The figures of a sentence, as written, that none of these lines has. Empty when all are.
     `name` is the person the sentence is about: April and Sattar are names first."""
-    said = _read(sentence, sure=True, names=frozenset(words(name)))
-    known = [(line, figure) for line in (_read(text, sure=False) for text in lines) for figure in line.figures]
-    return [figure.said for figure in said.figures if not any(_same(figure, said, other, line) for line, other in known)]
+    try:
+        said = _read(sentence, sure=True, names=frozenset(words(name)))
+        known = [figure for text in lines for figure in _read(text, sure=False).figures]
+    except ArithmeticError:
+        # A number too long to count with is on no card.
+        return [sentence]
+    return [figure.said for figure in said.figures if not any(_same(figure, said, other) for other in known)]
 
 
-def _same(mine: _Figure, said: _Text, other: _Figure, line: _Text) -> bool:
-    """Whether the line has this figure, for the same thing. What only one of the two says about
-    it counts as a difference, unless the other text says it somewhere else in its words."""
+def _same(mine: _Figure, said: _Text, other: _Figure) -> bool:
+    """Whether a line's figure is this one, for the same thing. What only one of the two says
+    about it counts as a difference, unless the sentence says it somewhere else in its words. A
+    thing is no difference: there are more words for them than the table has."""
     if mine.value == 1 and mine.unit and mine.unit == other.each:
-        # "One hour is ₹500" says "₹500 an hour".
-        return True
+        # "One hour is ₹500" says "₹500 an hour": only beside that ₹500.
+        return any(one.value == other.value and one.money == other.money for one in said.figures)
     if mine.value != other.value:
         return False
     if mine.money != other.money and not (mine.money is None and mine.unit is None and said.said & _PRICE):
         # Without a currency only where the sentence is plainly about a price.
         return False
-    if mine.unit != other.unit:
-        if mine.unit == "oclock" and other.unit in ("am", "pm"):
-            pass
-        elif mine.unit is None and other.unit in {*_THINGS.values()}:
-            if other.unit not in said.said:
-                return False
-        elif not (other.unit is None and mine.unit in {*_THINGS.values(), "am", "pm"} and mine.unit in line.said):
+    if mine.unit != other.unit and not (mine.unit == "oclock" and other.unit in ("am", "pm")):
+        units = {mine.unit, other.unit}
+        things = {*_THINGS.values()}
+        if not units <= {None, *things} or None not in units and "people" not in units:
             return False
     if mine.each == other.each:
         return True
     if mine.each is None:
-        # Left out of a price it is another price. Left out of "5 days a week" it is only less said.
-        return other.each in said.said or not (other.money or other.unit == "times")
-    return other.each is None and mine.each in line.said
+        # Left out of a price it is another price. Left out of "5 days a week", or of "₹50,000 for
+        # a cover", it is only less said.
+        return other.each in said.said or other.loose or not (other.money or other.unit == "times")
+    return False
 
 
 def _name_of(word: str) -> str:
@@ -237,15 +247,17 @@ def _tokens(text: str) -> list[str | Decimal]:
             continue
         value = Decimal(digits.replace(",", "").replace(":", "."))
         money = bool(out) and (out[-1] in _SIGNS or out[-1] in _MONEY)
+        out.append(value)
         if letter is None:
-            out.append(value)
-        elif letter.casefold() == "lpa":
-            out += [value * _LETTERS["l"], "inr", "per", "year"]
-        elif letter.isupper() or money:
-            out.append(value * _LETTERS[letter.casefold()])
+            continue
+        in_a_word = plain[: match.start()][-1:].isalpha() and not money
+        if letter.casefold() == "lpa":
+            out += ["lakh", "inr", "per", "year"]
+        elif (letter.isupper() or money) and not in_a_word:
+            out.append(_LETTERS[letter.casefold()])
         else:
-            # "100 m", "2 l": metres and litres, whatever they are.
-            out += [value, letter]
+            # "100 m", "2 l": metres and litres, whatever they are. "B2B" is a word.
+            out.append(letter.casefold())
     return out + words(plain[at:])
 
 
@@ -270,8 +282,14 @@ def _read(text: str, *, sure: bool, names: frozenset[str] = frozenset()) -> _Tex
             here = tokens[at]
         if isinstance(here, Decimal):
             value, at = here, at + 1
+        elif here in _VAGUE or here in ("lakhs", "crores") and token(at + 1) == "of":
+            found.append(_Figure(str(here), str(here), at=at, end=at + 1))
+            at += 1
+            continue
+        elif here == "couple" and token(at + 1) == "of":
+            value, at = Decimal(2), at + 2
         elif here in _COUNTED and (not sure or here != "once" or token(at + 1) in _EACH or token(at + 1) == "in"):
-            found.append(_Figure(str(here), _COUNTED[here], "times", None, _each(tokens, at + 1, money=False), at, at + 1))
+            found.append(_Figure(str(here), _COUNTED[here], "times", None, _each(tokens, at + 1, money=False), at=at, end=at + 1))
             at += 1
             continue
         elif here in _NUMBERS or here in _MAYBE_NUMBERS:
@@ -284,7 +302,7 @@ def _read(text: str, *, sure: bool, names: frozenset[str] = frozenset()) -> _Tex
         elif here in _TIMES and here not in _SHORT_TIMES:
             value = Decimal(1)
         elif here in ("a", "an") and token(at + 1) in _TIME_UNITS and _is_one(token(at - 1), sure):
-            found.append(_Figure(f"{here} {tokens[at + 1]}", Decimal(1), _TIME_UNITS[tokens[at + 1]], None, None, at, at + 2))
+            found.append(_Figure(f"{here} {tokens[at + 1]}", Decimal(1), _TIME_UNITS[tokens[at + 1]], at=at, end=at + 2))
             at += 2
             continue
         elif (dates := _date_names(tokens, at, sure, names)) is not None:
@@ -298,8 +316,9 @@ def _read(text: str, *, sure: bool, names: frozenset[str] = frozenset()) -> _Tex
             value, maybe = value + part, False
         if token(at) == "and" and (token(at + 1) == "half" or token(at + 1) in ("a", "an") and token(at + 2) == "half"):
             value, maybe, at = value + Decimal("0.5"), False, at + (2 if token(at + 1) == "half" else 3)
+        times = Decimal(1)
         while token(at) in _TIMES:
-            value, maybe, at = value * _TIMES[tokens[at]], False, at + 1
+            value, times, maybe, at = value * _TIMES[tokens[at]], times * _TIMES[tokens[at]], False, at + 1
             # "two hundred and fifty"
             rest = at + 1 if token(at) == "and" else at
             if token(rest) in _NUMBERS and token(rest + 1) not in _TIMES and value % 100 == 0:
@@ -309,8 +328,11 @@ def _read(text: str, *, sure: bool, names: frozenset[str] = frozenset()) -> _Tex
                     more, at = more + _ONES[tokens[at]], at + 1
                 value += more
         before, after = token(start - 1), token(at)
+        if found and found[-1].money and found[-1].end == start - 1:
+            # The "rupaye" of "500 rupaye ek ghante ke" is spoken for.
+            before = None
         money = _SIGNS.get(before) or _MONEY.get(before) or _SIGNS.get(after) or _MONEY.get(after)
-        unit, unit_at = (None, at) if money else _unit(tokens, at)
+        unit, unit_at = (None, at) if money else _unit(tokens, at, value)
         if unit == "oclock" or (unit is None and not money):
             unit = _part_of_day(tokens, start, unit_at, value, unit)
         if unit in ("am", "pm", "oclock") and part is not None:
@@ -318,8 +340,9 @@ def _read(text: str, *, sure: bool, names: frozenset[str] = frozenset()) -> _Tex
             value = value // 1 + value % 1 * Decimal("0.6")
         if maybe and sure and not (money or unit):
             continue
+        each = _one_of_before(tokens, start) if money else None
         each_at = at + 1 if money and (after in _SIGNS or after in _MONEY) else unit_at if unit else at
-        found.append(_Figure(" ".join(str(one) for one in tokens[start:at]), value, unit, money, _each(tokens, each_at, money=bool(money)), start, at))
+        found.append(_Figure(" ".join(str(one) for one in tokens[start:at]), value, unit, money, _each(tokens, each_at, money=bool(money)) or each, _is_loose(tokens, each_at), times, start, at))
     figures = _share_what_they_count(tokens, found)
     return _Text(figures if sure else [*figures, *_days_between(tokens, figures)], frozenset(_name_of(one) for one in tokens if isinstance(one, str)))
 
@@ -328,12 +351,13 @@ def _is_one(before: str | Decimal | None, sure: bool) -> bool:
     """Whether "a year" is one year, not "₹500 a year"."""
     if sure:
         return before in {"has", "had", "have", "for", "in", "within", "about", "over", "almost", "nearly", "only", "just", "than", "takes", "take", "with", "under"}
-    return not isinstance(before, Decimal)
+    return not (isinstance(before, Decimal) or any(before in table for table in (_TIMES, _MONEY, _SIGNS, _UNITS, _COUNTED)))
 
 
-def _unit(tokens: list[str | Decimal], at: int) -> tuple[str | None, int]:
-    """What the number before `at` counts, and the token after that."""
-    for index in range(at, min(at + 3, len(tokens))):
+def _unit(tokens: list[str | Decimal], at: int, value: Decimal) -> tuple[str | None, int]:
+    """What the number before `at` counts, and the token after that. A year counts nothing that
+    stands further on ("in 2021 she spent months in Goa")."""
+    for index in range(at, min(at + (1 if 1900 <= value <= 2100 else 3), len(tokens))):
         one = tokens[index]
         if isinstance(one, Decimal) or one in _STOP and not (one == "per" and index + 1 < len(tokens) and tokens[index + 1] == "cent"):
             break
@@ -368,6 +392,12 @@ def _each(tokens: list[str | Decimal], at: int, *, money: bool) -> str | None:
     here = tokens[at] if at < len(tokens) else None
     if here in _EVERY:
         return _EVERY[here]
+    if money and here == "for" and at + 1 < len(tokens) and (tokens[at + 1] in _ONE or tokens[at + 1] in _EACH):
+        # "₹50,000 for a cover"
+        here, at = "per", at + 1
+    elif money and here in _ONE and tokens[at + 2 : at + 3] and tokens[at + 2] in _OF_IT:
+        # "500 rupaye ek ghante ke"
+        here = "per"
     said = here in _EACH
     after = tokens[at + 1] if said and at + 1 < len(tokens) else here
     if isinstance(after, Decimal) or after is None:
@@ -375,6 +405,18 @@ def _each(tokens: list[str | Decimal], at: int, *, money: bool) -> str | None:
     if after in _TIME_UNITS and (said or money):
         return _TIME_UNITS[after]
     return _name_of(after) if said and (money or here in ("per", "each", "every", "har", "prati")) and after not in _NOT_EACH else None
+
+
+def _is_loose(tokens: list[str | Decimal], at: int) -> bool:
+    return tokens[at : at + 1] == ["for"] and tokens[at + 1 : at + 2] != [] and tokens[at + 2 : at + 3] != [] and tokens[at + 2] not in _TIME_UNITS
+
+
+def _one_of_before(tokens: list[str | Decimal], start: int) -> str | None:
+    """The hour of "one hour costs ₹500" and "ek ghante ke ₹500"."""
+    for at in range(start - 1, max(start - 4, 1), -1):
+        if tokens[at] in _OF_IT or tokens[at] in ("cost", "costs", "is"):
+            return _name_of(tokens[at - 1]) if tokens[at - 2] in _ONE and isinstance(tokens[at - 1], str) else None
+    return None
 
 
 def _share_what_they_count(tokens: list[str | Decimal], figures: list[_Figure]) -> list[_Figure]:
@@ -386,12 +428,23 @@ def _share_what_they_count(tokens: list[str | Decimal], figures: list[_Figure]) 
         if isinstance(one.value, str) or isinstance(two.value, str) or len(between) > 1:
             continue
         a_range = not between or between[0] in _TO
-        if not a_range and between[0] not in ("or", "ya", "and", "aur"):
+        either = bool(between) and between[0] in ("or", "ya")
+        if not a_range and not either and between[0] not in ("and", "aur"):
             continue
-        if not one.money and not one.unit and (two.unit not in ("am", "pm") or one.value < two.value):
-            out[index] = replace(one, unit=two.unit, money=two.money, each=one.each or two.each)
+        if (a_range or either) and one.times == 1 and one.value < two.value / two.times:
+            # "₹5-6 lakh"
+            one = replace(one, value=one.value * two.times, times=two.times)
+        if not one.money and not one.unit:
+            unit = two.unit
+            if unit in ("am", "pm") and one.value % 12 > two.value % 12:
+                # "10 to 6 pm" starts in the morning.
+                unit = "am" if unit == "pm" else "pm"
+            one = replace(one, unit=unit, money=two.money)
         elif a_range and one.money and not two.money and not two.unit:
-            out[index + 1] = replace(two, money=one.money)
+            two = replace(two, money=one.money)
+        if one.money and one.money == two.money:
+            one, two = replace(one, each=one.each or two.each), replace(two, each=two.each or one.each)
+        out[index], out[index + 1] = one, two
     return out
 
 
