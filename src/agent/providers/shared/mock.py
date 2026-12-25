@@ -171,3 +171,55 @@ def _mock_llm_data_point_reviews(review_text: str) -> dict[str, Any]:
             }
         )
     return {"reviews": reviews}
+
+
+_GREETINGS = {"hi", "hello", "hey", "namaste", "thanks", "thank", "you", "shukriya", "bye"}
+_ABOUT_THE_ASSISTANT = {"ai", "bot", "human", "robot"}
+
+
+def _plain_words(text: Any) -> set[str]:
+    return {word.strip("?.,!:").casefold() for word in str(text or "").split()} - {""}
+
+
+def _mock_asks(question: Any) -> str:
+    asked = _plain_words(question)
+    if asked and asked <= _GREETINGS:
+        return "nothing"
+    return "assistant" if asked & _ABOUT_THE_ASSISTANT else "person"
+
+
+def mock_visitor_draft(sent: dict[str, Any]) -> dict[str, Any]:
+    """A draft for a visitor by word overlap: one sentence for each part of the question (parts
+    are joined by "and") that shares a longer word with a card line."""
+    asks = _mock_asks(sent.get("question"))
+    if asks == "nothing":
+        return {"sentences": [{"text": "Hello! Happy to help.", "kind": "talk", "from": []}], "missing": False}
+    if asks == "assistant":
+        fact = sent["assistant"][0]
+        return {"sentences": [{"text": fact["text"], "kind": "assistant", "from": [fact["id"]]}], "missing": False}
+    sentences: list[dict[str, Any]] = []
+    missing = False
+    for part in str(sent.get("question") or "").split(" and "):
+        asked = {word for word in _plain_words(part) if len(word) > 3}
+        line = next((line for line in sent.get("card") or [] if asked & _plain_words(line["text"])), None)
+        if line is None:
+            missing = True
+        else:
+            sentences.append({"text": f"{sent.get('name')}: {line['text']}", "kind": "person", "from": [line["id"]]})
+    return {"sentences": sentences, "missing": missing}
+
+
+def mock_visitor_check(sent: dict[str, Any]) -> dict[str, Any]:
+    """A check that finds nothing wrong: each sentence on the line it repeats, else on the first."""
+    asks = _mock_asks(sent.get("question"))
+    rulings = []
+    for sentence in sent.get("sentences") or []:
+        text = str(sentence.get("text") or "")
+        about, lines = "person", [line["id"] for line in sent.get("card") or [] if line["text"] in text] or [(sent.get("card") or [{}])[0].get("id")]
+        facts = [fact["id"] for fact in sent.get("assistant") or [] if fact["text"] in text]
+        if facts:
+            about, lines = "assistant", facts
+        elif asks == "nothing":
+            about, lines = "nothing", []
+        rulings.append({"n": sentence.get("n"), "means": text, "about": about, "lines": lines, "line_says": "", "extra": None, "needs": []})
+    return {"asks": asks, "sentences": rulings, "never": []}
