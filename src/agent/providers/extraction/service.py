@@ -34,8 +34,6 @@ from agent.context_engine.policy.lookup import LOOKUP_PLAN_SYSTEM_PROMPT
 from agent.context_engine.policy.promises import PROMISE_CHECK_SYSTEM_PROMPT
 from agent.context_engine.policy.requests import REQUEST_CHECK_SYSTEM_PROMPT
 from agent.safety.crisis_check import CRISIS_CHECK_SYSTEM_PROMPT
-from agent.outputs.profile_draft.models import normalize_extracted_profile
-from agent.outputs.profile_draft.prompts import EXTRACTION_REPAIR_PROMPT, EXTRACTION_SYSTEM_PROMPT
 from agent.observability.usage import (
     BACKGROUND_COGNITION,
     CRISIS_CHECK,
@@ -43,8 +41,6 @@ from agent.observability.usage import (
     MEMORY_SAME_KEY,
     MEMORY_SHADOW_EXTRACT,
     MEMORY_SOURCE_CHECK,
-    PROFILE_EXTRACT,
-    PROFILE_EXTRACT_REPAIR,
     PROFILE_FACT_EXTRACT,
     REPLY_REQUEST_CHECK,
     CARD_REBUILD,
@@ -75,8 +71,8 @@ from agent.providers.companion.service import reply_fallback_target
 from agent.providers.shared.config import _provider_name
 from agent.providers.shared.errors import AgentProviderError, AgentProviderTruncationError, NoReadableAnswerError
 from agent.providers.shared.json_utils import _parse_json_object
-from agent.providers.shared.messages import _conversation_and_context_text, _messages_for_profile_extraction, _user_message_count
-from agent.providers.shared.mock import _mock_deep_profile_facts, _mock_llm_data_point_reviews, _mock_llm_data_points, _mock_profile
+from agent.providers.shared.messages import _user_message_count
+from agent.providers.shared.mock import _mock_deep_profile_facts, _mock_llm_data_point_reviews, _mock_llm_data_points
 from .normalization import _deep_fact_extraction_text, _normalize_deep_profile_facts
 from agent.providers.gateway.claude import claude_key, is_claude
 from agent.providers.gateway.claude_chat import claude_chat
@@ -1192,59 +1188,6 @@ async def analyze_memory_batch(
     )
     return _parse_json_object(content)
 
-
-async def extract_profile(
-    messages: list[dict[str, str]],
-    conversation_id: str | None = None,
-    model: str | None = None,
-    context_sources: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    provider = _provider_name()
-    logger.info("agent.extract provider=%s user_messages=%s", provider, _user_message_count(messages))
-    if provider == "mock":
-        _record_usage_event(
-            conversation_id=conversation_id,
-            request_kind=PROFILE_EXTRACT,
-            provider=provider,
-            model=model or "mock",
-            success=True,
-            latency_ms=0,
-        )
-        return normalize_extracted_profile(_mock_profile(messages), provider)
-
-    profile_messages = _messages_for_profile_extraction(messages)
-    extraction_messages = [
-        {
-            "role": "user",
-            "content": _conversation_and_context_text(profile_messages, context_sources),
-        }
-    ]
-    content = await provider_chat(
-        provider=provider,
-        system_prompt=EXTRACTION_SYSTEM_PROMPT,
-        messages=extraction_messages,
-        temperature=0,
-        conversation_id=conversation_id,
-        request_kind=PROFILE_EXTRACT,
-        model=model,
-    )
-
-    try:
-        raw_profile = _parse_json_object(content)
-    except AgentProviderError:
-        repair_messages = extraction_messages + [{"role": "assistant", "content": content}]
-        content = await provider_chat(
-            provider=provider,
-            system_prompt=EXTRACTION_REPAIR_PROMPT,
-            messages=repair_messages,
-            temperature=0,
-            conversation_id=conversation_id,
-            request_kind=PROFILE_EXTRACT_REPAIR,
-            model=model,
-        )
-        raw_profile = _parse_json_object(content)
-
-    return normalize_extracted_profile(raw_profile, provider)
 
 async def extract_deep_profile_facts(
     messages: list[dict[str, str]],

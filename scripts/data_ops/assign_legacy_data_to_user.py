@@ -50,7 +50,6 @@ def main() -> None:
         agent_usage_events,
         conversation_context_sources,
         data_point_extraction_debug,
-        draft_profiles,
         init_db,
         whatsapp_chunks,
         whatsapp_imports,
@@ -62,7 +61,6 @@ def main() -> None:
     init_db()
 
     tables = (
-        draft_profiles,
         agent_conversations,
         agent_usage_events,
         agent_context_snapshots,

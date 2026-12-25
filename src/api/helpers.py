@@ -10,7 +10,6 @@ from fastapi import HTTPException
 
 from agent.context_engine.assembly import (
     STYLE_CONTEXT_SOURCE_TYPES,
-    build_profile_extraction_context_sources,
     build_reply_context_sources,
     selected_style_source_exists,
 )
@@ -18,7 +17,6 @@ from agent.shared.timeline import valid_timezone_name
 from security.auth import CurrentUser
 from storage import (
     get_conversation as storage_get_conversation,
-    get_draft as storage_get_draft,
     get_user_profile,
     get_user_timezone,
     list_profile_facts,
@@ -33,7 +31,7 @@ from .config import (
     PROFILE_UPLOAD_DIR,
     gcs_storage,
 )
-from .models import AgentConversation, AgentProfileSubmission, DraftProfile, SourcedString, WhatsappStyleKind
+from .models import AgentConversation, WhatsappStyleKind
 
 logger = logging.getLogger(__name__)
 
@@ -49,33 +47,6 @@ def _user_id(user: CurrentUser | None) -> str | None:
     return user.id if user else None
 
 
-def _apply_dating_basics(submission: AgentProfileSubmission, user: CurrentUser | None) -> None:
-    if not user:
-        return
-    profile = get_user_profile(user.id)
-    if not profile:
-        return
-    if profile.get("gender"):
-        submission.gender = SourcedString(
-            value=profile["gender"],
-            source="user_stated",
-            confidence=1,
-        )
-    if profile.get("interested_in"):
-        submission.interested_in = SourcedString(
-            value=profile["interested_in"],
-            source="user_stated",
-            confidence=1,
-        )
-
-
-def _get_existing_draft(draft_id: str, user: CurrentUser | None = None) -> DraftProfile:
-    draft = storage_get_draft(draft_id, _user_id(user))
-    if not draft or draft["status"] == "deleted":
-        raise HTTPException(status_code=404, detail="Draft profile not found.")
-    return DraftProfile.model_validate(draft)
-
-
 def _get_existing_conversation(
     conversation_id: str,
     user: CurrentUser | None = None,
@@ -84,13 +55,6 @@ def _get_existing_conversation(
     if not conversation:
         raise HTTPException(status_code=404, detail="Agent conversation not found.")
     return AgentConversation.model_validate(conversation)
-
-
-def _profile_extraction_context_sources(
-    conversation_id: str,
-    user_id: str | None = None,
-) -> list[dict[str, object]]:
-    return build_profile_extraction_context_sources(conversation_id, user_id)
 
 
 def _smart_reply_context_sources(

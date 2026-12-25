@@ -2,11 +2,13 @@
 
 Chats, memories, vibe lines and the profile stay until the user deletes them. What goes on its own:
 debug records of how a reply or background run was built, finished background jobs, stale
-temporary chats, visitor chats of an ended "ask my AI" link and, after a year, audit rows. Usage rows (tokens and cost, no text) stay for billing.
+temporary chats, visitor chats of an ended "ask my AI" link and, after a year, audit rows. Every draft
+profile goes too: nothing makes them any more. Usage rows (tokens and cost, no text) stay for billing.
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -31,8 +33,11 @@ from .schema import (
     channel_seen_messages,
     live_presence,
     data_point_extraction_debug,
+    draft_profiles,
     memory_batch_failures,
 )
+
+logger = logging.getLogger(__name__)
 
 # Reply traces and context snapshots (counts and pointers only; the last few feed memory rotation).
 DEBUG_DAYS = 30
@@ -47,12 +52,25 @@ REQUEST_STATS_DAYS = 30
 SHARE_CHAT_DAYS = 30
 
 
+def _purge_draft_profiles() -> int:
+    """Delete the profiles a model once wrote from chats, everyone's; returns how many. An old server
+    still running during a deploy can save more, so this stays. It skips a row that is held: servers
+    that start together do not wait for each other, and a held row goes with its holder or next time."""
+    free = select(draft_profiles.c.id).with_for_update(skip_locked=True)
+    with ENGINE.begin() as connection:
+        count = connection.execute(draft_profiles.delete().where(draft_profiles.c.id.in_(free))).rowcount or 0
+    # At once: the audit row of a cleanup is written only when all of it worked.
+    logger.info("storage.retention draft_profiles=%s", count)
+    return count
+
+
 def purge_expired_records() -> dict[str, int]:
     """Delete everything past its window; returns how many rows went from each place."""
     now = utc_now()
     debug_cutoff = now - timedelta(days=DEBUG_DAYS)
     job_cutoff = now - timedelta(days=JOB_DAYS)
-    deleted: dict[str, int] = {}
+    # First, so a later step that fails does not keep them.
+    deleted: dict[str, int] = {"draft_profiles": _purge_draft_profiles()}
     # One table at a time: a delete of the user's takes these tables in another order.
     for name, table, cutoff, extra in (
         ("trace_steps", agent_trace_steps, debug_cutoff, ()),

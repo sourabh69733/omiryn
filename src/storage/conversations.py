@@ -28,7 +28,6 @@ from .schema import (
     agent_trace_steps,
     agent_traces,
     agent_usage_events,
-    draft_profiles,
     memory_processing_leases,
     memory_processing_states,
     memory_operation_applications,
@@ -45,53 +44,6 @@ from .utils import (
     _require_user_id,
     _unprotect_messages,
 )
-
-def save_draft(draft: dict[str, Any], user_id: str | None = None, *, only_with_chat: str | None = None) -> bool:
-    """`only_with_chat` is the chat a model wrote the draft from: False, and nothing saved, when
-    that was deleted or cleared meanwhile."""
-    owner_id = _require_user_id(user_id, "draft")
-    payload = {
-        "id": draft["id"],
-        "user_id": owner_id,
-        "status": draft["status"],
-        "submission_json": draft["submission"],
-    }
-    with ENGINE.begin() as connection:
-        if only_with_chat is not None and lock_messages(connection, owner_id, only_with_chat) is None:
-            return False
-        existing = connection.execute(
-            select(draft_profiles.c.user_id).where(draft_profiles.c.id == draft["id"])
-        ).mappings().first()
-        if existing:
-            if existing["user_id"] != owner_id:
-                raise ValueError("draft belongs to a different user")
-            connection.execute(
-                draft_profiles.update()
-                .where(draft_profiles.c.id == draft["id"], draft_profiles.c.user_id == owner_id)
-                .values(**_owned_update_values(payload, "user_id"), updated_at=func.now())
-            )
-        else:
-            connection.execute(draft_profiles.insert().values(**payload))
-    return True
-
-
-def get_draft(draft_id: str, user_id: str | None = None) -> dict[str, Any] | None:
-    owner_id = _require_user_id(user_id, "draft")
-    statement = select(draft_profiles).where(
-        draft_profiles.c.id == draft_id,
-        draft_profiles.c.user_id == owner_id,
-    )
-
-    with ENGINE.begin() as connection:
-        row = connection.execute(statement).mappings().first()
-    if not row:
-        return None
-    return {
-        "id": row["id"],
-        "user_id": row["user_id"],
-        "status": row["status"],
-        "submission": row["submission_json"],
-    }
 
 
 def save_conversation(conversation: dict[str, Any], user_id: str | None = None) -> None:

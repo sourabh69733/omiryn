@@ -5,8 +5,6 @@ from __future__ import annotations
 
 CHAT_REPLY = "chat_reply"
 INPUT_GUARDRAIL = "input_guardrail"
-PROFILE_EXTRACT = "profile_extract"
-PROFILE_EXTRACT_REPAIR = "profile_extract_repair"
 PROFILE_FACT_EXTRACT = "profile_fact_extract"
 DATA_POINT_EXTRACT = "data_point_extract"
 MEMORY_SHADOW_EXTRACT = "memory_shadow_extract"

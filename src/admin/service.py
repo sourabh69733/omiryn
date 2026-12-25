@@ -21,7 +21,6 @@ from storage import (
     conversation_context_sources,
     data_requests,
     data_point_extraction_debug,
-    draft_profiles,
     feedback_submissions,
     profile_facts,
     public_events,
@@ -37,11 +36,10 @@ def admin_overview(limit: int = 30) -> dict[str, Any]:
     usage_events = [_usage_event_from_row(row) for row in snapshot["usage_rows"]]
     usage_summary = summarize_agent_usage(allow_app_wide=True)
     users = _admin_users(snapshot, usage_events)
-    health = _dashboard_health(users, snapshot["draft_rows"], usage_events)
+    health = _dashboard_health(users, usage_events)
     activity = _dashboard_activity(
         users,
         snapshot["conversation_rows"],
-        snapshot["draft_rows"],
         usage_events,
         snapshot["feedback_rows"],
         snapshot["context_snapshot_rows"],
@@ -63,10 +61,6 @@ def admin_overview(limit: int = 30) -> dict[str, Any]:
             "extracted_conversation_count": sum(
                 1 for row in snapshot["conversation_rows"] if row["status"] == "extracted"
             ),
-            "draft_count": len(snapshot["draft_rows"]),
-            "approved_draft_count": sum(
-                1 for row in snapshot["draft_rows"] if row["status"] == "approved"
-            ),
             "learned_fact_count": len(snapshot["fact_rows"]),
             "context_source_count": len(snapshot["context_rows"]),
             "context_snapshot_count": len(snapshot["context_snapshot_rows"]),
@@ -87,7 +81,6 @@ def admin_overview(limit: int = 30) -> dict[str, Any]:
             | _conversation_trace_summary(row, snapshot["trace_rows"], snapshot["trace_step_rows"])
             for row in snapshot["conversation_rows"][:limit]
         ],
-        "recent_drafts": [_draft_summary(row) for row in snapshot["draft_rows"][:limit]],
         "recent_usage_events": usage_events[:limit],
         "recent_feedback_submissions": [
             _feedback_submission_detail(row)
@@ -223,7 +216,6 @@ def admin_eval_runs(limit: int = 50) -> dict[str, Any]:
 def _dashboard_activity(
     users: list[dict[str, Any]],
     conversation_rows: list[Any],
-    draft_rows: list[Any],
     usage_events: list[dict[str, Any]],
     feedback_rows: list[Any],
     context_snapshot_rows: list[Any],
@@ -256,13 +248,6 @@ def _dashboard_activity(
         created_at = _date_from_value(row["created_at"])
         if created_at in buckets:
             buckets[created_at]["conversations"] += 1
-        updated_at = _date_from_value(row["updated_at"])
-        user_id = row["user_id"]
-        if updated_at in buckets and user_id:
-            buckets[updated_at]["_active_user_ids"].add(user_id)
-            active_user_ids_in_window.add(user_id)
-
-    for row in draft_rows:
         updated_at = _date_from_value(row["updated_at"])
         user_id = row["user_id"]
         if updated_at in buckets and user_id:
@@ -338,11 +323,6 @@ def admin_user_detail(user_id: str, limit: int = 100) -> dict[str, Any] | None:
         for row in snapshot["conversation_rows"]
         if row["user_id"] == user_id
     ]
-    drafts = [
-        _draft_summary(row)
-        for row in snapshot["draft_rows"]
-        if row["user_id"] == user_id
-    ]
     facts = [
         _fact_summary(row)
         for row in snapshot["fact_rows"]
@@ -382,7 +362,6 @@ def admin_user_detail(user_id: str, limit: int = 100) -> dict[str, Any] | None:
         "profile": user["profile"],
         "facts": facts[:limit],
         "conversations": conversations[:limit],
-        "drafts": drafts[:limit],
         "usage_events": events[:limit],
         "feedback": feedback[:limit],
         "feedback_summary": _summarize_feedback(feedback),
@@ -404,9 +383,6 @@ def _load_admin_snapshot() -> dict[str, list[Any]]:
                 select(agent_conversations)
                 .where(agent_conversations.c.import_source_id.is_(None))
                 .order_by(agent_conversations.c.updated_at.desc())
-            ).mappings().all(),
-            "draft_rows": connection.execute(
-                select(draft_profiles).order_by(draft_profiles.c.updated_at.desc())
             ).mappings().all(),
             "fact_rows": connection.execute(select(profile_facts)).mappings().all(),
             "context_rows": connection.execute(select(conversation_context_sources)).mappings().all(),
@@ -462,7 +438,6 @@ def _load_admin_snapshot() -> dict[str, list[Any]]:
 
 def _dashboard_health(
     users: list[dict[str, Any]],
-    draft_rows: list[Any],
     usage_events: list[dict[str, Any]],
 ) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
@@ -471,12 +446,7 @@ def _dashboard_health(
     inactive_cutoff = now - timedelta(days=14)
 
     onboarding_started = [user for user in users if user["conversation_count"] > 0]
-    onboarding_completed = [
-        user
-        for user in users
-        if user["extracted_conversation_count"] > 0 or user["draft_count"] > 0
-    ]
-    approved_profile_users = [user for user in users if user["approved_draft_count"] > 0]
+    onboarding_completed = [user for user in users if user["extracted_conversation_count"] > 0]
     missing_basics_users = [
         user
         for user in users
@@ -509,7 +479,6 @@ def _dashboard_health(
         if _parse_iso_datetime(user.get("first_seen_at"), datetime.min.replace(tzinfo=timezone.utc))
         >= active_cutoff
     ]
-    open_drafts = [row for row in draft_rows if row["status"] == "draft"]
     agent_failures_today = [
         event
         for event in usage_events
@@ -524,12 +493,10 @@ def _dashboard_health(
         "active_user_7d_count": len(active_users),
         "onboarding_started_user_count": len(onboarding_started),
         "onboarding_completed_user_count": len(onboarding_completed),
-        "approved_profile_user_count": len(approved_profile_users),
         "missing_profile_basics_user_count": len(missing_basics_users),
         "new_user_today_count": len(new_today),
         "new_user_7d_count": len(new_7d),
         "inactive_user_count": len(inactive_users),
-        "open_draft_count": len(open_drafts),
         "agent_failure_today_count": len(agent_failures_today),
     }
 
@@ -562,7 +529,6 @@ def _admin_users(snapshot: dict[str, list[Any]], usage_events: list[dict[str, An
         for key in (
             "profile_rows",
             "conversation_rows",
-            "draft_rows",
             "fact_rows",
             "context_rows",
             "feedback_rows",
@@ -580,7 +546,6 @@ def _admin_users(snapshot: dict[str, list[Any]], usage_events: list[dict[str, An
             user_id,
             snapshot["profile_rows"],
             snapshot["conversation_rows"],
-            snapshot["draft_rows"],
             snapshot["fact_rows"],
             snapshot["context_rows"],
             snapshot["feedback_rows"],
@@ -598,7 +563,6 @@ def _user_summary(
     user_id: str,
     profile_rows: list[Any],
     conversation_rows: list[Any],
-    draft_rows: list[Any],
     fact_rows: list[Any],
     context_rows: list[Any],
     feedback_rows: list[Any],
@@ -609,7 +573,6 @@ def _user_summary(
 ) -> dict[str, Any]:
     profile = next((row for row in profile_rows if row["user_id"] == user_id), None)
     conversations = [row for row in conversation_rows if row["user_id"] == user_id]
-    drafts = [row for row in draft_rows if row["user_id"] == user_id]
     facts = [row for row in fact_rows if row["user_id"] == user_id]
     sources = [row for row in context_rows if row["user_id"] == user_id]
     feedback = [row for row in feedback_rows if row["user_id"] == user_id]
@@ -618,10 +581,9 @@ def _user_summary(
     data_point_reviews = [row for row in data_point_review_rows if row["user_id"] == user_id]
     events = [event for event in usage_events if event.get("user_id") == user_id]
     feedback_summary = _summarize_feedback(feedback)
-    profile_summary = _profile_summary(profile, drafts)
+    profile_summary = _profile_summary(profile)
     activity_dates = [
         *[row["updated_at"] for row in conversations],
-        *[row["updated_at"] for row in drafts],
         *[row["updated_at"] for row in facts],
         *[row["created_at"] for row in sources],
         *[row["created_at"] for row in feedback],
@@ -633,7 +595,6 @@ def _user_summary(
     first_seen_dates = [
         profile["created_at"] if profile else None,
         *[row["created_at"] for row in conversations],
-        *[row["created_at"] for row in drafts],
         *[row["created_at"] for row in sources],
         *[row["created_at"] for row in feedback],
         *[row["created_at"] for row in context_snapshots],
@@ -655,8 +616,6 @@ def _user_summary(
             1 for row in conversations if row["status"] == "extracted"
         ),
         "context_source_count": len(sources),
-        "draft_count": len(drafts),
-        "approved_draft_count": sum(1 for row in drafts if row["status"] == "approved"),
         "learned_fact_count": len(facts),
         "feedback_count": len(feedback),
         "context_snapshot_count": len(context_snapshots),
@@ -672,8 +631,8 @@ def _user_summary(
     }
 
 
-def _profile_summary(profile: Any | None, drafts: list[Any] | None = None) -> dict[str, Any]:
-    summary = {
+def _profile_summary(profile: Any | None) -> dict[str, Any]:
+    return {
         "display_name": profile["display_name"] if profile else None,
         "gender": profile["gender"] if profile else None,
         "interested_in": profile["interested_in"] if profile else None,
@@ -681,36 +640,6 @@ def _profile_summary(profile: Any | None, drafts: list[Any] | None = None) -> di
         "created_at": _isoformat_utc(profile["created_at"]) if profile else None,
         "updated_at": _isoformat_utc(profile["updated_at"]) if profile else None,
     }
-    if summary["display_name"] and summary["gender"] and summary["interested_in"]:
-        return summary
-
-    for draft in drafts or []:
-        submission = draft["submission_json"] or {}
-        has_draft_value = False
-        for key in ("display_name", "gender", "interested_in"):
-            value = _submission_value(submission.get(key))
-            if not summary[key] and value:
-                summary[key] = value
-                has_draft_value = True
-        if has_draft_value:
-            summary["source"] = "profile + draft" if profile else "draft"
-            summary["updated_at"] = summary["updated_at"] or _isoformat_utc(draft["updated_at"])
-            summary["created_at"] = summary["created_at"] or _isoformat_utc(draft["created_at"])
-        if summary["display_name"] and summary["gender"] and summary["interested_in"]:
-            break
-
-    return summary
-
-
-def _submission_value(value: Any) -> str | None:
-    if isinstance(value, dict):
-        value = value.get("value")
-    if value is None:
-        return None
-    normalized = str(value).strip()
-    if not normalized or normalized.lower() == "unknown":
-        return None
-    return normalized
 
 
 def _conversation_summary(
@@ -956,20 +885,6 @@ def _fact_summary(row: Any) -> dict[str, Any]:
         "confidence": row["confidence"],
         "status": row["status"],
         "used_for_matching": row["used_for_matching"],
-        "updated_at": _isoformat_utc(row["updated_at"]),
-    }
-
-
-def _draft_summary(row: Any) -> dict[str, Any]:
-    submission = row["submission_json"] or {}
-    return {
-        "id": row["id"],
-        "user_id": row["user_id"],
-        "status": row["status"],
-        "display_name": submission.get("display_name"),
-        "agent_provider": submission.get("agent_provider"),
-        "warning_count": len(submission.get("extraction_warnings") or []),
-        "created_at": _isoformat_utc(row["created_at"]),
         "updated_at": _isoformat_utc(row["updated_at"]),
     }
 

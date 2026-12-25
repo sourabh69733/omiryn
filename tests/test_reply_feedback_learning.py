@@ -80,7 +80,7 @@ class SaveRequestsTest(unittest.TestCase):
 
     def _send(self, text: str):
         with patch("api.main.run_agent_turn", run_agent_turn), patch(
-            "api.routes.conversations.request_flush_now"
+            "agent.cognition.background.idle.request_flush_now"
         ) as flush:
             self.client.post(f"/api/agent/conversations/{self.conversation_id}/messages", json={"message": text})
         return flush

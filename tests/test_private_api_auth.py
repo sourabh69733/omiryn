@@ -18,7 +18,6 @@ from storage import (
     save_context_source,
     save_conversation,
     save_data_point_extraction_debug,
-    save_draft,
     reset_db,
 )
 
@@ -37,7 +36,6 @@ class PrivateApiAuthTest(unittest.TestCase):
             responses = [
                 self.client.post("/api/agent/conversations"),
                 self.client.get("/api/agent/conversations"),
-                self.client.post("/api/agent-submissions/profile", json={}),
                 self.client.get("/api/agent/usage"),
                 self.client.get("/api/me/profile"),
             ]
@@ -55,9 +53,6 @@ class PrivateApiAuthTest(unittest.TestCase):
         self.assertIn("prompt", response.json())
 
     def test_private_storage_requires_explicit_user_ownership(self) -> None:
-        with self.assertRaises(ValueError):
-            save_draft({"id": "draft-a", "status": "draft", "submission": {}})
-
         with self.assertRaises(ValueError):
             save_conversation({"id": "conversation-a", "status": "active", "messages": []})
 
@@ -120,12 +115,6 @@ class PrivateApiAuthTest(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             save_conversation(conversation, "user-b")
-
-        draft = {"id": "draft-a", "status": "draft", "submission": {}}
-        save_draft(draft, "user-a")
-
-        with self.assertRaises(ValueError):
-            save_draft(draft, "user-b")
 
     def test_private_user_owned_tables_have_non_nullable_user_id(self) -> None:
         inspector = inspect(ENGINE)

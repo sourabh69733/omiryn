@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 import logging
-from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 
 from agent.feedback import normalize_message_feedback
-from agent.cognition.background.idle import rebuild_after_forgetting, request_flush_now
+from agent.cognition.background.idle import rebuild_after_forgetting
 from agent.context_engine.policy.replies import is_one_emoji
 from agent.feedback.rating_memory import sync_rating_memories
-from agent.providers import AgentProviderError, agent_runtime_status, extract_profile
+from agent.providers import agent_runtime_status
 from agent.safety import is_helpline_note
 from agent.shared.clock import utc_now
 from security.auth import CurrentUser, require_user
@@ -29,7 +28,6 @@ from storage import (
     list_user_context_sources,
     clear_agent_message_feedback,
     replace_agent_message_feedback,
-    save_draft,
     set_conversation_archived,
     signal_typing,
     stop_typing,
@@ -38,12 +36,10 @@ from storage import (
 from ..helpers import (
     _agent_persona_for_profile,
     _agent_user_context,
-    _apply_dating_basics,
     _attached_context_sources,
     _get_existing_conversation,
     _normalize_agent_name,
     _normalize_selected_model,
-    _profile_extraction_context_sources,
     _remember_user_timezone,
     _reusable_context_sources,
     _user_id,
@@ -57,8 +53,6 @@ from ..models import (
     AgentConversationSummary,
     AgentMessageFeedbackCreate,
     AgentMessageReaction,
-    AgentProfileSubmission,
-    DraftProfile,
     MessageSelection,
     TypingSignal,
     UserMessage,
@@ -441,40 +435,3 @@ async def get_agent_message_feedback(
     _get_existing_conversation(conversation_id, user)
     feedback = list_agent_message_feedback(conversation_id, _user_id(user))
     return {"count": len(feedback), "feedback": feedback}
-
-
-@router.post("/api/agent/conversations/{conversation_id}/extract")
-async def extract_agent_conversation(
-    conversation_id: str,
-    user: CurrentUser = Depends(require_user),
-) -> dict[str, str]:
-    conversation = _get_existing_conversation(conversation_id, user)
-    if conversation.temporary:
-        raise HTTPException(status_code=400, detail="Temporary chats are not used for your profile.")
-    try:
-        raw_profile = await extract_profile(
-            conversation.messages,
-            conversation_id=conversation.id,
-            model=conversation.agent_model,
-            context_sources=_profile_extraction_context_sources(conversation.id, _user_id(user)),
-        )
-        submission = AgentProfileSubmission.model_validate(raw_profile)
-        _apply_dating_basics(submission, user)
-    except (AgentProviderError, ValueError, TypeError) as error:
-        raise HTTPException(status_code=502, detail=str(error)) from error
-
-    draft_id = str(uuid4())
-    saved = save_draft(
-        DraftProfile(id=draft_id, status="draft", submission=submission).model_dump(mode="json"),
-        _user_id(user),
-        only_with_chat=conversation.id,
-    )
-    if not saved:
-        raise HTTPException(status_code=409, detail="This chat was deleted meanwhile.")
-    _change_messages(conversation, user, None, fields={"status": "extracted"})
-    request_flush_now(conversation.id, _user_id(user))
-    return {
-        "draft_id": draft_id,
-        "status": "draft",
-        "review_url": f"/drafts/{draft_id}",
-    }

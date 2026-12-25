@@ -46,8 +46,10 @@ from ingestion.whatsapp import (
     prepare_whatsapp_export_text,
 )
 from storage import (
+    ENGINE,
     _normalize_database_url,
     _reset_db_allowed,
+    agent_conversations,
     create_agent_memory,
     get_agent_memory,
     get_conversation,
@@ -121,18 +123,6 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.photo_storage_patch.stop()
         self.env.stop()
         app.dependency_overrides.clear()
-
-    def test_agent_submission_creates_reviewable_draft(self) -> None:
-        response = self.client.post("/api/agent-submissions/profile", json=sample_submission())
-
-        self.assertEqual(response.status_code, 201)
-        data = response.json()
-        self.assertEqual(data["status"], "draft")
-        self.assertTrue(data["review_url"].startswith("/drafts/"))
-
-        draft_response = self.client.get(f"/api/drafts/{data['draft_id']}")
-        self.assertEqual(draft_response.status_code, 200)
-        self.assertEqual(draft_response.json()["submission"]["display_name"], "Aarav")
 
     def test_database_url_normalizes_postgres_driver(self) -> None:
         self.assertEqual(
@@ -262,39 +252,6 @@ class AgentSubmissionApiTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 429)
         self.assertEqual(response.json()["detail"], "Too many requests. Please try again soon.")
-
-    def test_user_can_edit_then_approve_draft(self) -> None:
-        draft_id = self._create_draft()
-
-        update_response = self.client.patch(
-            f"/api/drafts/{draft_id}",
-            json={
-                "gender": "woman",
-                "interested_in": "men",
-                "city": "Mumbai",
-                "values": ["family", "kindness"],
-                "summary": "Updated by user review.",
-            },
-        )
-
-        self.assertEqual(update_response.status_code, 200)
-        updated = update_response.json()
-        self.assertEqual(updated["submission"]["gender"]["value"], "woman")
-        self.assertEqual(updated["submission"]["interested_in"]["value"], "men")
-        self.assertEqual(updated["submission"]["city"]["value"], "Mumbai")
-        self.assertEqual(updated["submission"]["city"]["source"], "user_stated")
-
-        approve_response = self.client.post(f"/api/drafts/{draft_id}/approve")
-        self.assertEqual(approve_response.status_code, 200)
-        self.assertEqual(approve_response.json()["status"], "approved")
-
-    def test_deleted_draft_is_not_readable(self) -> None:
-        draft_id = self._create_draft()
-
-        delete_response = self.client.delete(f"/api/drafts/{draft_id}")
-
-        self.assertEqual(delete_response.status_code, 200)
-        self.assertEqual(self.client.get(f"/api/drafts/{draft_id}").status_code, 404)
 
     def test_conversation_delete_keeps_context_memory(self) -> None:
         conversation_response = self.client.post("/api/agent/conversations")
@@ -1727,31 +1684,7 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(raw_points[0]["key"], "tone_preference")
         self.assertEqual(raw_points[0]["evidence_count"], 1)
 
-    def test_draft_profile_includes_user_dating_basics(self) -> None:
-        async def signed_in_user() -> CurrentUser:
-            return CurrentUser(id="user-a", email="a@example.com")
-
-        app.dependency_overrides[current_user] = signed_in_user
-        self.client.put(
-            "/api/me/dating-basics",
-            json={
-                "display_name": "Aarav",
-                "age": 29,
-                "gender": "man",
-                "interested_in": "women",
-                "city": "Bengaluru",
-            },
-        )
-
-        draft_id = self._create_draft()
-        draft = self.client.get(f"/api/drafts/{draft_id}").json()
-
-        self.assertEqual(draft["submission"]["gender"]["value"], "man")
-        self.assertEqual(draft["submission"]["gender"]["source"], "user_stated")
-        self.assertEqual(draft["submission"]["interested_in"]["value"], "women")
-        self.assertEqual(draft["submission"]["interested_in"]["source"], "user_stated")
-
-    def test_omiryn_agent_conversation_extracts_to_review_draft(self) -> None:
+    def test_a_reply_shows_in_the_usage_of_its_chat(self) -> None:
         conversation_response = self.client.post("/api/agent/conversations")
         self.assertEqual(conversation_response.status_code, 201)
         conversation_id = conversation_response.json()["id"]
@@ -1768,29 +1701,12 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(message_response.status_code, 200)
         self.assertGreaterEqual(len(message_response.json()["messages"]), 3)
 
-        with patch("api.routes.conversations.request_flush_now") as flush_now:
-            extract_response = self.client.post(
-                f"/api/agent/conversations/{conversation_id}/extract"
-            )
-        self.assertEqual(extract_response.status_code, 200)
-        flush_now.assert_called_once_with(conversation_id, "test-user")
-        draft_id = extract_response.json()["draft_id"]
-        draft_response = self.client.get(f"/api/drafts/{draft_id}")
-        self.assertEqual(draft_response.status_code, 200)
-        self.assertEqual(
-            draft_response.json()["submission"]["relationship_intent"]["value"],
-            "long_term",
-        )
-
         usage_response = self.client.get(f"/api/agent/conversations/{conversation_id}/usage")
         self.assertEqual(usage_response.status_code, 200)
         usage = usage_response.json()
-        self.assertEqual(usage["summary"]["request_count"], 2)
-        self.assertEqual(usage["summary"]["successful_request_count"], 2)
-        self.assertEqual(
-            {event["request_kind"] for event in usage["events"]},
-            {"chat_reply", "profile_extract"},
-        )
+        self.assertEqual(usage["summary"]["request_count"], 1)
+        self.assertEqual(usage["summary"]["successful_request_count"], 1)
+        self.assertEqual([event["request_kind"] for event in usage["events"]], ["chat_reply"])
 
     def test_chat_message_creates_profile_facts_for_authenticated_user(self) -> None:
         async def signed_in_user() -> CurrentUser:
@@ -2553,7 +2469,6 @@ class AgentSubmissionApiTest(unittest.TestCase):
                 "content": "The user prefers kind communication and calm plans.",
             },
         )
-        self.client.post("/api/agent-submissions/profile", json=sample_submission())
         upsert_profile_fact(
             {
                 "user_id": "user-a",
@@ -2606,6 +2521,8 @@ class AgentSubmissionApiTest(unittest.TestCase):
                 "comment": "Felt too sharp.",
             }
         )
+        with ENGINE.begin() as connection:  # a chat the old profile extraction was run on
+            connection.execute(agent_conversations.update().values(status="extracted"))
         app.dependency_overrides.clear()
 
         response = self.client.get("/api/admin/overview")
@@ -2614,17 +2531,14 @@ class AgentSubmissionApiTest(unittest.TestCase):
         data = response.json()
         self.assertEqual(data["summary"]["user_count"], 1)
         self.assertEqual(data["summary"]["conversation_count"], 1)
-        self.assertEqual(data["summary"]["draft_count"], 1)
         self.assertEqual(data["summary"]["learned_fact_count"], 1)
         self.assertEqual(data["summary"]["context_source_count"], 1)
         self.assertEqual(data["summary"]["feedback_count"], 1)
         self.assertEqual(data["summary"]["active_user_7d_count"], 1)
         self.assertEqual(data["summary"]["onboarding_started_user_count"], 1)
         self.assertEqual(data["summary"]["onboarding_completed_user_count"], 1)
-        self.assertEqual(data["summary"]["approved_profile_user_count"], 0)
         self.assertEqual(data["summary"]["missing_profile_basics_user_count"], 0)
         self.assertEqual(data["summary"]["new_user_7d_count"], 1)
-        self.assertEqual(data["summary"]["open_draft_count"], 1)
         self.assertEqual(data["summary"]["agent_failure_today_count"], 0)
         self.assertEqual(data["summary"]["usage"]["request_count"], 2)
         self.assertEqual(data["summary"]["usage"]["total_tokens"], 480)
@@ -2902,9 +2816,10 @@ class AgentSubmissionApiTest(unittest.TestCase):
 
         app.dependency_overrides[current_user] = user_a
         conversation_a = self.client.post("/api/agent/conversations").json()["id"]
-        draft_a = self.client.post(
-            "/api/agent-submissions/profile", json=sample_submission()
-        ).json()
+        self.client.put(
+            "/api/me/profile",
+            json={"display_name": "Aarav", "gender": "man", "interested_in": "women"},
+        )
         _upload("source-a", "user-a")
         upsert_profile_fact(
             {
@@ -3009,13 +2924,12 @@ class AgentSubmissionApiTest(unittest.TestCase):
         data = response.json()
         self.assertEqual(data["user"]["user_id"], "user-a")
         self.assertEqual(data["user"]["display_name"], "Aarav")
-        self.assertEqual(data["user"]["display_name_source"], "draft")
+        self.assertEqual(data["user"]["display_name_source"], "profile")
         self.assertEqual(data["profile"]["display_name"], "Aarav")
-        self.assertEqual(data["profile"]["source"], "draft")
+        self.assertEqual(data["profile"]["source"], "profile")
         self.assertEqual(
             [conversation["id"] for conversation in data["conversations"]], [conversation_a]
         )
-        self.assertEqual([draft["id"] for draft in data["drafts"]], [draft_a["draft_id"]])
         self.assertEqual([fact["label"] for fact in data["facts"]], ["Values kindness"])
         self.assertEqual(data["usage_events"][0]["user_id"], "user-a")
         self.assertEqual(data["usage_events"][0]["total_tokens"], 50)
@@ -4593,60 +4507,6 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(
             {person.sender for person in structured.people}, {"Sourabh sahu", "abhishek"}
         )
-
-    def _create_draft(self) -> str:
-        response = self.client.post("/api/agent-submissions/profile", json=sample_submission())
-        return response.json()["draft_id"]
-
-
-def sample_submission() -> dict[str, object]:
-    return {
-        "agent_provider": "chatgpt",
-        "display_name": "Aarav",
-        "age": 29,
-        "city": {"value": "Bengaluru", "source": "user_stated", "confidence": 0.95},
-        "relationship_intent": {
-            "value": "long_term",
-            "source": "user_stated",
-            "confidence": 0.92,
-        },
-        "values": {
-            "values": ["family", "ambition"],
-            "source": "user_stated",
-            "confidence": 0.86,
-        },
-        "lifestyle": {
-            "values": ["fitness", "travel"],
-            "source": "inferred",
-            "confidence": 0.72,
-        },
-        "communication_style": {
-            "value": "direct",
-            "source": "user_stated",
-            "confidence": 0.82,
-        },
-        "family_expectations": {
-            "value": "medium involvement",
-            "source": "user_stated",
-            "confidence": 0.8,
-        },
-        "children_preference": {
-            "value": "wants_children",
-            "source": "inferred",
-            "confidence": 0.62,
-        },
-        "dealbreakers": {
-            "values": ["smoking"],
-            "source": "user_stated",
-            "confidence": 0.91,
-        },
-        "soft_preferences": {
-            "values": ["Bengaluru", "emotionally steady"],
-            "source": "inferred",
-            "confidence": 0.7,
-        },
-        "summary": "Looking for a serious relationship.",
-    }
 
 
 def sample_profile_photo_bytes(*, with_exif: bool = False) -> bytes:

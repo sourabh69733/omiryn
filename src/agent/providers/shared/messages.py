@@ -21,7 +21,7 @@ from .config import (
     PREVIOUS_SESSION_TAIL,
     RECENT_CHAT_MESSAGE_LIMIT,
 )
-from agent.providers.companion.prompts import _context_sources_text, _truncate_for_context
+from agent.providers.companion.prompts import _truncate_for_context
 from agent.providers.companion.quality import _normalized_user_text
 from agent.safety.unchecked import is_helpline_note
 from agent.shared.forgotten import is_forgotten
@@ -345,18 +345,6 @@ def _summary_worthy(content: str, role: str) -> bool:
         return False
     return True
 
-
-def _conversation_and_context_text(
-    messages: list[dict[str, str]],
-    context_sources: list[dict[str, Any]] | None,
-) -> str:
-    conversation_text = "\n".join(
-        f"{message['role']}: {message['content']}" for message in messages
-    )
-    context_text = _context_sources_text(context_sources)
-    if not context_text:
-        return conversation_text
-    return f"{context_text}\n\nConversation:\n{conversation_text}"
 
 def reply_without_thinking(content: str) -> str:
     """The reply without any thinking the model wrote into it. When the thinking cannot be cut out
