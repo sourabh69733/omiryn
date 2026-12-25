@@ -15,10 +15,14 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, func, select
 
+from admin.auth import require_admin_user
 from agent.jobs.worker import JobWorker
-from storage import list_audit_events, purge_expired_records, reset_db, save_conversation, schema
+from api.main import app
+from security.auth import CurrentUser
+from storage import list_audit_events, purge_expired_records, reset_db, save_conversation, save_user_profile, schema
 from storage.database import ENGINE
 
 USER, OTHER = "owner-a", "owner-b"
@@ -59,6 +63,25 @@ class DraftsCase(unittest.TestCase):
     def setUp(self) -> None:
         reset_db()
         save_conversation({"id": "chat", "status": "active", "messages": [{"role": "user", "content": "hi"}]}, USER)
+        self.addCleanup(app.dependency_overrides.clear)
+
+
+class RoutesTest(DraftsCase):
+    def test_the_admin_pages_show_nothing_from_a_draft(self) -> None:
+        save_user_profile(USER, "woman", "men", "Asha")
+        save_conversation({"id": "theirs", "status": "active", "messages": []}, OTHER)
+        _save(_row("d1", USER, "approved"), _row("d2", OTHER), _row("d3", "nobody-else"))
+        app.dependency_overrides[require_admin_user] = lambda: CurrentUser(id="admin", email="admin@example.com")
+        client = TestClient(app)
+        overview = client.get("/api/admin/overview")
+        users = client.get("/api/admin/users").json()["users"]
+        detail = client.get(f"/api/admin/users/{OTHER}")
+        self.assertEqual((overview.status_code, detail.status_code), (200, 200))
+        self.assertEqual({user["user_id"]: user["display_name"] for user in users}, {USER: "Asha", OTHER: None})
+        self.assertEqual(client.get("/api/admin/users/nobody-else").status_code, 404)
+        for answer in (overview, detail):
+            self.assertNotIn("draft", answer.text)
+            self.assertNotIn("Zubin", answer.text)
 
 
 class CleanupTest(DraftsCase):

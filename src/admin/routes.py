@@ -54,16 +54,6 @@ async def admin_conversations_endpoint(
     return {"conversations": overview["recent_conversations"]}
 
 
-@router.get("/api/admin/drafts")
-async def admin_drafts_endpoint(
-    limit: int = 100,
-    admin: CurrentUser = Depends(require_admin_user),
-) -> dict[str, object]:
-    record_audit_event("admin.view_drafts", actor_id=admin.id, actor_role="admin")
-    overview = admin_overview(limit=limit)
-    return {"drafts": overview["recent_drafts"]}
-
-
 @router.get("/api/admin/usage")
 async def admin_usage_endpoint(
     limit: int = 100,
