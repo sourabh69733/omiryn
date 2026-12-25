@@ -134,8 +134,9 @@ _STOP = {
 _MORNING = {"morning", "subah", "savere", "subha", "सुबह"}
 _EVENING = {"evening", "afternoon", "shaam", "sham", "dopahar", "dopehar", "शाम", "दोपहर"}
 _NIGHT = {"night", "raat", "रात"}
-_UP_TO_HOUR = {"before", "after", "till", "until"}
-_BEFORE_HOUR = {"before", "after", "by", "around", "about", "at", "from", "till", "until"}
+# What stands between a part of the day and its hour. Not "until" or "from": "at night until 7" ends
+# in the morning. Not "about" or "by": those stand before a count too.
+_BEFORE_HOUR = {"before", "at"}
 
 _MONTHS = _table(
     "january: jan janvari janwari जनवरी | february: feb farvari फरवरी फ़रवरी | april: apr aprail अप्रैल | june: joon जून"
@@ -379,7 +380,9 @@ def _part_of_day(tokens: list[str | Decimal], start: int, end: int, value: Decim
         near = [*tokens[max(0, start - 3) : start], *tokens[end : end + 3]]
     else:
         near = tokens[end + 2 : end + 3] if tokens[end : end + 2] == ["in", "the"] else tokens[end + 1 : end + 2] if tokens[end : end + 1] == ["at"] else []
-        if not near and start >= 2 and tokens[start - 1] in _BEFORE_HOUR:
+        # With nothing after it that it could count: not "in the evening at 2 venues".
+        alone = value <= 12 and (end >= len(tokens) or tokens[end] in _STOP - _TO)
+        if not near and alone and start >= 2 and tokens[start - 1] in _BEFORE_HOUR:
             near = tokens[start - 2 : start - 1]
     for one in near:
         if one in _MORNING:
@@ -388,8 +391,8 @@ def _part_of_day(tokens: list[str | Decimal], start: int, end: int, value: Decim
             return "pm"
         if one in _NIGHT:
             return "am" if value < 6 or value >= 12 else "pm"
-    if unit is None and value <= 12 and start and tokens[start - 1] in _UP_TO_HOUR and (end >= len(tokens) or tokens[end] in _STOP - _TO):
-        # "before nine", with nothing after it that it could count.
+    if unit is None and alone and start and tokens[start - 1] == "before":
+        # "before nine"
         return "oclock"
     return unit
 
