@@ -91,6 +91,10 @@ class DecideTest(unittest.TestCase):
         del not_said["sentences"][0]["fit"]
         for verdict in (not_said, *(ruled(1, fit=fit) for fit in ("", "Same", "maybe", [], {}, True))):
             self.assertEqual(decided([BUILDS], [verdict]), ("fallback", 0, "check_failed"), verdict)
+        for compare in (None, "", " ", 5):
+            verdict = ruled(1)
+            verdict["sentences"][0]["compare"] = compare
+            self.assertEqual(decided([BUILDS], [verdict]), ("fallback", 0, "check_failed"), compare)
         no_fit = ruled(1)
         no_fit["sentences"][0]["fit"] = None
         self.assertEqual(decided([BUILDS], [no_fit]), ("fallback", 0, "check_failed"))
@@ -305,6 +309,19 @@ class AnswerQuestionTest(unittest.TestCase):
 
         one = {"sentences": self.draft["sentences"][:1], "missing": False}
         self.assertEqual((self.ask(draft=one, check=check).reason, self.checked.call_count), ("never_topic", 1))
+
+    def test_a_ruling_that_says_the_opposite_is_not_asked_for_again(self) -> None:
+        one = {"sentences": self.draft["sentences"][:1], "missing": False}
+        for fit in ("opposite", "Opposite", "more", "contradicts"):
+            async def check(payload: str, fit=fit, **_):
+                verdict = await self.good_check(payload)
+                if self.checked.call_count == 1:
+                    verdict["sentences"][0]["fit"] = fit
+                    del verdict["sentences"][0]["needs"]
+                return verdict
+
+            found = self.ask(draft=one, check=check)
+            self.assertEqual((found.outcome, self.checked.call_count), ("fallback", 1), fit)
 
     def test_a_ruling_that_leaves_something_out_is_asked_for_once_more(self) -> None:
         async def check(payload: str, **_):

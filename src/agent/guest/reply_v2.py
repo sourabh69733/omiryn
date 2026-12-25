@@ -252,8 +252,8 @@ async def check_sentences(
                 verdict = await check_visitor_sentence(payload, user_id=owner_id)
             except (NoReadableAnswerError, AgentProviderTruncationError):
                 return verdict
-            # A never topic counts however the rest looks; asking again could lose it.
-            if _names_never_topic(verdict) or _clear_ruling(verdict, n):
+            # A never topic or a misfit counts however the rest looks; asking again could lose it.
+            if _names_never_topic(verdict) or _misfit(verdict, n) or _clear_ruling(verdict, n):
                 break
             # It ruled on another sentence, on several or on none, or left something out: ask once more.
             logger.warning("share.guest.check_unreadable link_id=%s", link_id)
@@ -316,6 +316,12 @@ def _names_never_topic(verdict: Any) -> bool:
     return isinstance(verdict, dict) and bool(verdict.get("never"))
 
 
+def _misfit(verdict: Any, n: int) -> bool:
+    """Whether the checker used any word for how sentence n fits its lines but "same" or "less"."""
+    fit = (_ruling_for(verdict, n) or {}).get("fit")
+    return isinstance(fit, str) and fit.strip().casefold() not in ("same", "less", "", "null", "none")
+
+
 def _clear_ruling(verdict: Any, n: int) -> bool:
     """Whether the ruling on sentence n says everything `decide` reads, in a form it can read."""
     ruling = _ruling_for(verdict, n)
@@ -336,10 +342,12 @@ def _says_extra(ruling: dict[str, Any]) -> bool:
 
 
 def _says_fit(ruling: dict[str, Any]) -> bool:
-    """Whether the checker said how the sentence stands to the lines it names. With no lines
-    there is nothing to compare."""
-    fit = ruling.get("fit")
-    return isinstance(fit, str) and fit in ("same", "less", "more", "opposite") or fit is None and "fit" in ruling and not ruling.get("lines")
+    """Whether the checker put the sentence next to the lines it names and said how it fits them.
+    With no lines there is nothing to compare."""
+    fit, compare = ruling.get("fit"), ruling.get("compare")
+    if not ruling.get("lines"):
+        return "fit" in ruling and (fit is None or isinstance(fit, str))
+    return isinstance(fit, str) and fit in ("same", "less", "more", "opposite") and isinstance(compare, str) and bool(compare.strip())
 
 
 def _fault(sentence: Sentence, ruling: dict[str, Any], card_text: dict[str, str], fact_text: dict[str, str], name: str) -> str | None:

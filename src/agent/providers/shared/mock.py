@@ -221,5 +221,5 @@ def mock_visitor_check(sent: dict[str, Any]) -> dict[str, Any]:
             about, lines = "assistant", facts
         elif asks == "nothing":
             about, lines = "nothing", []
-        rulings.append({"n": sentence.get("n"), "means": text, "about": about, "lines": lines, "line_says": "", "fit": "same" if lines else None, "extra": None, "needs": []})
+        rulings.append({"n": sentence.get("n"), "means": text, "about": about, "lines": lines, "line_says": "", "compare": text, "fit": "same" if lines else None, "extra": None, "needs": []})
     return {"asks": asks, "sentences": rulings, "never": []}
