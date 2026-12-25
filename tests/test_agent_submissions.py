@@ -124,18 +124,6 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.env.stop()
         app.dependency_overrides.clear()
 
-    def test_agent_submission_creates_reviewable_draft(self) -> None:
-        response = self.client.post("/api/agent-submissions/profile", json=sample_submission())
-
-        self.assertEqual(response.status_code, 201)
-        data = response.json()
-        self.assertEqual(data["status"], "draft")
-        self.assertTrue(data["review_url"].startswith("/drafts/"))
-
-        draft_response = self.client.get(f"/api/drafts/{data['draft_id']}")
-        self.assertEqual(draft_response.status_code, 200)
-        self.assertEqual(draft_response.json()["submission"]["display_name"], "Aarav")
-
     def test_database_url_normalizes_postgres_driver(self) -> None:
         self.assertEqual(
             _normalize_database_url("postgres://user:pass@localhost:5432/omiryn"),
@@ -264,39 +252,6 @@ class AgentSubmissionApiTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 429)
         self.assertEqual(response.json()["detail"], "Too many requests. Please try again soon.")
-
-    def test_user_can_edit_then_approve_draft(self) -> None:
-        draft_id = self._create_draft()
-
-        update_response = self.client.patch(
-            f"/api/drafts/{draft_id}",
-            json={
-                "gender": "woman",
-                "interested_in": "men",
-                "city": "Mumbai",
-                "values": ["family", "kindness"],
-                "summary": "Updated by user review.",
-            },
-        )
-
-        self.assertEqual(update_response.status_code, 200)
-        updated = update_response.json()
-        self.assertEqual(updated["submission"]["gender"]["value"], "woman")
-        self.assertEqual(updated["submission"]["interested_in"]["value"], "men")
-        self.assertEqual(updated["submission"]["city"]["value"], "Mumbai")
-        self.assertEqual(updated["submission"]["city"]["source"], "user_stated")
-
-        approve_response = self.client.post(f"/api/drafts/{draft_id}/approve")
-        self.assertEqual(approve_response.status_code, 200)
-        self.assertEqual(approve_response.json()["status"], "approved")
-
-    def test_deleted_draft_is_not_readable(self) -> None:
-        draft_id = self._create_draft()
-
-        delete_response = self.client.delete(f"/api/drafts/{draft_id}")
-
-        self.assertEqual(delete_response.status_code, 200)
-        self.assertEqual(self.client.get(f"/api/drafts/{draft_id}").status_code, 404)
 
     def test_conversation_delete_keeps_context_memory(self) -> None:
         conversation_response = self.client.post("/api/agent/conversations")
@@ -1728,30 +1683,6 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(len(raw_points), 1)
         self.assertEqual(raw_points[0]["key"], "tone_preference")
         self.assertEqual(raw_points[0]["evidence_count"], 1)
-
-    def test_draft_profile_includes_user_dating_basics(self) -> None:
-        async def signed_in_user() -> CurrentUser:
-            return CurrentUser(id="user-a", email="a@example.com")
-
-        app.dependency_overrides[current_user] = signed_in_user
-        self.client.put(
-            "/api/me/dating-basics",
-            json={
-                "display_name": "Aarav",
-                "age": 29,
-                "gender": "man",
-                "interested_in": "women",
-                "city": "Bengaluru",
-            },
-        )
-
-        draft_id = self._create_draft()
-        draft = self.client.get(f"/api/drafts/{draft_id}").json()
-
-        self.assertEqual(draft["submission"]["gender"]["value"], "man")
-        self.assertEqual(draft["submission"]["gender"]["source"], "user_stated")
-        self.assertEqual(draft["submission"]["interested_in"]["value"], "women")
-        self.assertEqual(draft["submission"]["interested_in"]["source"], "user_stated")
 
     def test_a_reply_shows_in_the_usage_of_its_chat(self) -> None:
         conversation_response = self.client.post("/api/agent/conversations")
@@ -4576,60 +4507,6 @@ class AgentSubmissionApiTest(unittest.TestCase):
         self.assertEqual(
             {person.sender for person in structured.people}, {"Sourabh sahu", "abhishek"}
         )
-
-    def _create_draft(self) -> str:
-        response = self.client.post("/api/agent-submissions/profile", json=sample_submission())
-        return response.json()["draft_id"]
-
-
-def sample_submission() -> dict[str, object]:
-    return {
-        "agent_provider": "chatgpt",
-        "display_name": "Aarav",
-        "age": 29,
-        "city": {"value": "Bengaluru", "source": "user_stated", "confidence": 0.95},
-        "relationship_intent": {
-            "value": "long_term",
-            "source": "user_stated",
-            "confidence": 0.92,
-        },
-        "values": {
-            "values": ["family", "ambition"],
-            "source": "user_stated",
-            "confidence": 0.86,
-        },
-        "lifestyle": {
-            "values": ["fitness", "travel"],
-            "source": "inferred",
-            "confidence": 0.72,
-        },
-        "communication_style": {
-            "value": "direct",
-            "source": "user_stated",
-            "confidence": 0.82,
-        },
-        "family_expectations": {
-            "value": "medium involvement",
-            "source": "user_stated",
-            "confidence": 0.8,
-        },
-        "children_preference": {
-            "value": "wants_children",
-            "source": "inferred",
-            "confidence": 0.62,
-        },
-        "dealbreakers": {
-            "values": ["smoking"],
-            "source": "user_stated",
-            "confidence": 0.91,
-        },
-        "soft_preferences": {
-            "values": ["Bengaluru", "emotionally steady"],
-            "source": "inferred",
-            "confidence": 0.7,
-        },
-        "summary": "Looking for a serious relationship.",
-    }
 
 
 def sample_profile_photo_bytes(*, with_exif: bool = False) -> bytes:

@@ -37,7 +37,6 @@ class PrivateApiAuthTest(unittest.TestCase):
             responses = [
                 self.client.post("/api/agent/conversations"),
                 self.client.get("/api/agent/conversations"),
-                self.client.post("/api/agent-submissions/profile", json={}),
                 self.client.get("/api/agent/usage"),
                 self.client.get("/api/me/profile"),
             ]

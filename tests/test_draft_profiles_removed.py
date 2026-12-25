@@ -20,7 +20,7 @@ from sqlalchemy import create_engine, func, select
 
 from admin.auth import require_admin_user
 from agent.jobs.worker import JobWorker
-from api.main import app
+from api.main import app, current_user
 from security.auth import CurrentUser
 from storage import list_audit_events, purge_expired_records, reset_db, save_conversation, save_user_profile, schema
 from storage.database import ENGINE
@@ -67,6 +67,29 @@ class DraftsCase(unittest.TestCase):
 
 
 class RoutesTest(DraftsCase):
+    def test_the_routes_are_gone(self) -> None:
+        _save(_row("d", USER))
+        user = CurrentUser(id=USER, email="a@example.com", display_name="Asha")
+        for signed_in in (True, False):
+            app.dependency_overrides.clear()
+            if signed_in:
+                app.dependency_overrides[current_user] = lambda: user
+                app.dependency_overrides[require_admin_user] = lambda: user
+            client = TestClient(app)
+            for method, path in (
+                ("POST", "/api/agent/conversations/chat/extract"),
+                ("POST", "/api/agent-submissions/profile"),
+                ("GET", "/api/drafts/d"),
+                ("PATCH", "/api/drafts/d"),
+                ("DELETE", "/api/drafts/d"),
+                ("POST", "/api/drafts/d/approve"),
+                ("GET", "/api/admin/drafts"),
+            ):
+                with self.subTest(path, method=method, signed_in=signed_in):
+                    body = {} if method in ("POST", "PATCH") else None
+                    self.assertEqual(client.request(method, path, json=body).status_code, 404)
+        self.assertEqual(_counts()["draft_profiles"], 1)
+
     def test_the_admin_pages_show_nothing_from_a_draft(self) -> None:
         save_user_profile(USER, "woman", "men", "Asha")
         save_conversation({"id": "theirs", "status": "active", "messages": []}, OTHER)

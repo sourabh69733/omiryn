@@ -9,7 +9,6 @@ from . import (
     conversations,
     core,
     demo,
-    drafts,
     memories,
     match_chat,
     matches,
@@ -37,7 +36,6 @@ router.include_router(context.router)
 router.include_router(conversations.router)
 router.include_router(agent_settings.router)
 router.include_router(realtime.router)
-router.include_router(drafts.router)
 router.include_router(demo.router)
 router.include_router(vibe.router)
 router.include_router(pools.router)
