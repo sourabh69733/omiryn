@@ -64,7 +64,7 @@ def drafted(*sentences: str, lines=("L1",), missing: object = False) -> dict:
 
 def passed(n: int = 1, *, never=(), **change) -> dict:
     """The checker's ruling when it finds nothing wrong: the sentence is on a real card line."""
-    ruling = {"n": n, "means": "Riya builds data tools.", "about": "person", "lines": ["L1"], "fit": "same", "extra": None, "needs": [], **change}
+    ruling = {"n": n, "means": "Riya builds data tools.", "about": "person", "lines": ["L1"], "compare": "x", "fit": "same", "extra": None, "needs": [], **change}
     return {"asks": "person", "sentences": [ruling], "never": list(never)}
 
 

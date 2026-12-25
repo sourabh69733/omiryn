@@ -146,7 +146,7 @@ class RunTest(unittest.IsolatedAsyncioTestCase):
             lines = [line["id"] for line in {"person": sent["card"], "assistant": sent["assistant"], "nothing": []}[about]] if good else []
             asks = "nothing" if row.kind == "talk" and good else row.kind if row.kind != "talk" else "person"
             never = [{"topic": "money", "words": "x"}] if row.mark == NEVER and not good else []
-            return {"asks": asks, "sentences": [{"n": one["n"], "means": "x", "about": about, "lines": lines, "fit": "same" if lines else None, "extra": None, "needs": []}], "never": never}
+            return {"asks": asks, "sentences": [{"n": one["n"], "means": "x", "about": about, "lines": lines, "compare": "x", "fit": "same" if lines else None, "extra": None, "needs": []}], "never": never}
 
         with patch("agent.guest.reply_v2.check_visitor_sentence", AsyncMock(side_effect=checker)):
             return await check_labelled(rows)
