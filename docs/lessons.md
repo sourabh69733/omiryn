@@ -423,3 +423,12 @@ What broke: `DELETE /api/drafts/{id}` set the status to "deleted" and kept a pro
 Fix: tests/test_draft_profiles_removed.py::CleanupTest::test_every_draft_goes_and_nothing_else
 Rule: a delete removes the text, and what a model writes from a chat is stored with a link to it, so it can go with it
 ```
+
+### The opposite of a fact passed as that fact
+
+```text
+2026-12-26 | found in: real-model run
+What broke: the visitor check passed "Yes, nobody else can read what you write here" and named the fact that the owner can read it as its proof
+Fix: tests/test_guest_reply_v2.py::DecideTest::test_a_sentence_that_does_not_fit_its_lines_is_dropped_whatever_else_was_ruled
+Rule: "which line is this about" is not "does the line say it"; make a checker write both side by side and name how they fit before it rules
+```

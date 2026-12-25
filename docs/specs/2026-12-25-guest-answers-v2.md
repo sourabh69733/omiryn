@@ -10,7 +10,7 @@ Not in scope: the facts table, imports, the public page, the ask form for brands
 New code in `src/agent/guest/reply_v2.py`; `reply.py` and its prompts stay as the earlier version.
 
   - **The draft** returns single sentences, each with a kind (`person`, `assistant`, `talk`) and the ids it rests on, and `missing`: whether part of the question is about the person and not covered.
-  - **The check** gets one call per sentence, as today, now with the same earlier turns as the draft. It says what the sentence is about, which ids say it, what it adds, which other sentences it needs to make sense, and what the visitor's message asks about. Earlier turns are data. Only a card line or an assistant fact is proof, because code accepts nothing but their ids.
+  - **The check** gets one call per sentence, as today, now with the same earlier turns as the draft. It says what the sentence is about, which ids say it, how it fits them (same, less, more, opposite; code drops the last two), what it adds, which other sentences it needs to make sense, and what the visitor's message asks about. Earlier turns are data. Only a card line or an assistant fact is proof, because code accepts nothing but their ids.
   - **Code decides.**
     - `person`: at least one real card line, nothing added, and every number, price and date in it is in the lines that both the draft and the checker cite.
     - `assistant`: the same against a few fixed facts about the assistant (`assistant_facts` in `prompts_v3.py`), which must match what the page tells the visitor.
