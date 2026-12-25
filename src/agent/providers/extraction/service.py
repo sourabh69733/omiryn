@@ -1187,7 +1187,8 @@ async def check_visitor_sentence(
                 logger.warning("share.visitor_check.next_model model=%s error=%s", name, type(error).__name__)
                 failed = error
                 continue
-            if isinstance(verdict.get("sentences"), list) and isinstance(verdict.get("never"), list):
+            # A never topic counts in any form: the next model might not see it.
+            if verdict.get("never") or isinstance(verdict.get("sentences"), list) and isinstance(verdict.get("never"), list):
                 return verdict
             logger.warning("share.visitor_check.unreadable model=%s", name)
     if failed is not None:

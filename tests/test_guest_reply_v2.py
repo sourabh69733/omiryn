@@ -317,6 +317,13 @@ class ProviderCallTest(unittest.TestCase):
             verdict = asyncio.run(service.check_visitor_sentence("{}", user_id=OWNER))
         return verdict, [call.kwargs["model"] for call in chat.call_args_list]
 
+    def test_a_never_topic_in_any_form_is_not_asked_away(self) -> None:
+        for never in ({"topic": "religion"}, "religion", [{"topic": "religion"}]):
+            for sentences in ({}, None, ruled(1)["sentences"]):
+                verdict, models = self.check(json.dumps({"asks": "person", "sentences": sentences, "never": never}), json.dumps(ruled(1)))
+                self.assertEqual(models, ["first"])
+                self.assertEqual(decided([BUILDS], [verdict]), ("fallback", 0, "never_topic"))
+
     def test_an_answer_that_breaks_the_parser_is_an_answer(self) -> None:
         for broken in ('{"n": ' + "9" * 5000 + "}", '{"a":' + "[" * 200000 + "]" * 200000 + "}"):
             with self.assertRaises(NoReadableAnswerError):

@@ -19,6 +19,15 @@ Rule: <a one-line rule, or "none needed">
 
 ## Entries
 
+### Asking the next check model lost what the first one found
+
+```text
+2026-12-25 | found in: review
+What broke: a check that named a private topic in an unexpected shape was called unreadable, the next model saw nothing, and the sentence was shown (src/agent/providers/extraction/service.py)
+Fix: tests/test_guest_reply_v2.py::ProviderCallTest::test_a_never_topic_in_any_form_is_not_asked_away
+Rule: a retry may fill in what is missing, never replace a finding
+```
+
 ### A checker that forgot one field passed the sentence
 
 ```text
