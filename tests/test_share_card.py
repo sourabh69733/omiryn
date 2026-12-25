@@ -899,6 +899,8 @@ class CardRoutesTest(unittest.TestCase):
         from security.auth import CurrentUser, require_user
 
         self.user = OWNER
+        # The app asks for a name before anything else, so an owner always has a profile.
+        save_setup_basics(OWNER, "Riya Sen")
         app.dependency_overrides[require_user] = lambda: CurrentUser(id=self.user, email="owner@example.com", display_name="Riya Sen")
         self.app = app
         self.client = TestClient(app)

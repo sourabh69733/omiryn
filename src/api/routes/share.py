@@ -22,6 +22,7 @@ from agent.guest.card import (
     MAX_OWN_WORDS_CHARS,
     CardFull,
     LineRefused,
+    OwnerGone,
     add_owner_line,
     card_gaps,
     change_line,
@@ -36,6 +37,7 @@ from agent.guest.card import (
 from agent.guest.never import NeverCheckFailed, refusal_text, topic_labels
 from security.auth import CurrentUser, require_user
 from storage import (
+    LineChanged,
     answer_share_question,
     approved_card_lines,
     count_open_share_questions,
@@ -245,6 +247,8 @@ async def add_line(payload: NewLine, user: CurrentUser = Depends(require_user)) 
         raise HTTPException(status_code=409, detail=f"A card holds {MAX_LINES_PER_CONTEXT} lines. Remove one first.") from error
     except NeverCheckFailed as error:
         raise _could_not_check(owner.id, error) from error
+    except OwnerGone as error:
+        raise HTTPException(status_code=404, detail="Not found.") from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail="Write a line first.") from error
     return {"line": line}
@@ -266,6 +270,8 @@ async def change_line_route(line_id: str, payload: LineChange, user: CurrentUser
         raise _could_not_check(owner.id, error) from error
     except TitleNotAllowed as error:
         raise HTTPException(status_code=422, detail="Only a section has a title.") from error
+    except LineChanged as error:
+        raise HTTPException(status_code=409, detail="This changed while you were editing, so it was not saved. Reload the page and look at it again.") from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=f"Write something first. A line holds {MAX_LINE_CHARS} characters, a section {MAX_SECTION_CHARS}.") from error
     if line is None:
