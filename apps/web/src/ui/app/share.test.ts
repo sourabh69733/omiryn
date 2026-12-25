@@ -105,6 +105,8 @@ test("asking: an answer, the fallback, the limit, the 18+ tick, a dead link, a f
   assert.deepEqual(await askQuestion(TOKEN, "q", chat, fake(200, { session: "s1", answer: "Riya builds tools.", fallback: false }).fetcher), { kind: "answer", session: "s1", answer: "Riya builds tools.", fallback: false, passOn: false });
   assert.equal((await askQuestion(TOKEN, "q", chat, fake(200, { session: "s1", answer: "I don't know that one.", fallback: true }).fetcher) as { fallback: boolean }).fallback, true);
   assert.equal((await askQuestion(TOKEN, "q", chat, fake(429, { detail: "This link has had its questions for now." }).fetcher)).kind, "limited");
+  // Too fast is not used up: the page stays open and the question goes back in the box.
+  assert.equal((await askQuestion(TOKEN, "q", chat, fake(429, { detail: "Too many requests. Please try again soon." }).fetcher)).kind, "error");
   assert.equal((await askQuestion(TOKEN, "q", chat, fake(422, { detail: { code: "confirm_adult", message: "Please confirm you are 18 or older." } }).fetcher)).kind, "confirm_adult");
   assert.equal((await askQuestion(TOKEN, "q", chat, fake(422, { detail: [{ msg: "too long" }] }).fetcher)).kind, "error");
   assert.equal((await askQuestion(TOKEN, "q", chat, fake(404, { detail: "Not found." }).fetcher)).kind, "gone");

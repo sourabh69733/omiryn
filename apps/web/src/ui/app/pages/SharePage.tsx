@@ -122,7 +122,8 @@ export function SharePage({ token }: Props) {
     });
   }
 
-  async function ask(text: string) {
+  /** `again`: a question from the chat, not from the box, so what is typed there stays. */
+  async function ask(text: string, again = false) {
     const question = text.replace(/\s+/g, " ").trim();
     if (!token || !link || !question || asking || limited) return;
     if (!chat.adult) {
@@ -132,7 +133,7 @@ export function SharePage({ token }: Props) {
     setFailed(false);
     setUnanswered(null);
     setAsking(question);
-    setDraft("");
+    if (!again) setDraft("");
     const result = await askQuestion(token, question.slice(0, link.maxQuestionChars), chat);
     setAsking(null);
     if (result.kind === "answer") {
@@ -143,13 +144,15 @@ export function SharePage({ token }: Props) {
       setUnanswered({ question, message: result.message });
     } else if (result.kind === "limited") {
       setLimited(true);
+      setUnanswered({ question, message: "This question wasn't answered." });
     } else if (result.kind === "gone") {
       gone();
     } else {
-      // Not sent: the question goes back in the box.
+      // Not sent: the question goes back to where it came from.
       if (result.kind === "confirm_adult") setNeedTick(true);
       else setFailed(true);
-      setDraft(question);
+      if (again) setUnanswered({ question, message: "That didn't send." });
+      else setDraft(question);
     }
     inputRef.current?.focus();
   }
@@ -269,7 +272,7 @@ export function SharePage({ token }: Props) {
           <div className="sp-turn">
             <p className="sp-bubble is-visitor">{unanswered.question}</p>
             <p className="sp-error" role="alert">{unanswered.message}</p>
-            {full ? null : <button className="sp-button is-quiet" type="button" onClick={() => void ask(unanswered.question)}>Try again</button>}
+            {full ? null : <button className="sp-button is-quiet" type="button" onClick={() => void ask(unanswered.question, true)}>Try again</button>}
           </div>
         ) : null}
         {asking ? (

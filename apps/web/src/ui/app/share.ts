@@ -46,6 +46,7 @@ export type Asked =
   | { kind: "error" };
 export type PassedOn = "passed" | "limited" | "gone" | "error";
 
+/** Word for word what the server says for every limit (limited_text in agent/guest/reply.py). */
 export const LIMITED_TEXT = "This link has had its questions for now.";
 
 /** Why a question did not reach the owner, in words. Null when it did, or when the link is gone. */
@@ -117,7 +118,12 @@ export async function askQuestion(token: string, question: string, chat: Pick<He
       body: JSON.stringify({ question, session: chat.session, adult: chat.adult }),
     });
     if (response.status === 404) return { kind: "gone" };
-    if (response.status === 429) return { kind: "limited", message: LIMITED_TEXT };
+    if (response.status === 429) {
+      // Only the server's line for a used-up limit closes the page. Any other 429 is "too fast":
+      // the same question works again in a minute.
+      const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+      return body?.detail === LIMITED_TEXT ? { kind: "limited", message: LIMITED_TEXT } : { kind: "error" };
+    }
     if (response.status === 422) {
       const body = (await response.json().catch(() => null)) as { detail?: { code?: string } } | null;
       return body?.detail?.code === "confirm_adult" ? { kind: "confirm_adult" } : { kind: "error" };
