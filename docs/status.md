@@ -43,7 +43,7 @@ its own doc, linked from the item.
 - Android app on `mobile/android` (own worktree): not merged or pushed; iOS parked.
 
 ## Need you
-- Bio page and assistant plan (`docs/bio-assistant-plan.md`, local only, 2026-12-25; takes over from `docs/creator-bio-plan.md`): your calls are the first group (people who sell their time, or creators), third person or first person, a separate domain for public pages, who asks 12 people for their last 30 days of enquiries (step 0, no code), and whether this or the 30-day test goes first.
+- Bio page and assistant plan (`docs/bio-assistant-plan.md`, local only, 2026-12-25; takes over from `docs/creator-bio-plan.md`): first group decided: creators (you, 2026-12-25). Still your calls: starting step 1 (better answers, also needed by "ask my AI"), third person or first person, a separate domain for public pages, which 12 creators to ask about their last 30 days of messages (step 0, no code), and whether this or the 30-day test goes first.
 - Outreach drafts in `docs/growth/reach-queue.md` (local only): about 12 post drafts still say Omi follows up or checks in on plans and finds places nearby. Have them reworded too, before any post goes out?
 - Privacy and Terms: the worker changed their wording (places, introductions, Telegram and WhatsApp "may not be available to you yet") and dated both December 19, 2026. Legal text, so read it.
 - Safety page: it still has a Consent section about "deeper connection" and meeting in person. Keep it, or reword it?
