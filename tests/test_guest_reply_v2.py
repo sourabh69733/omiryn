@@ -67,6 +67,24 @@ class DecideTest(unittest.TestCase):
         for extra in (None, "", " ", "null", "None"):
             self.assertEqual(decided([BUILDS], [ruled(1, extra=extra)])[0], "answered", extra)
 
+    def test_a_ruling_that_leaves_something_out_counts_against_the_sentence(self) -> None:
+        no_extra = ruled(1)
+        del no_extra["sentences"][0]["extra"]
+        for verdict in (no_extra, *(ruled(1, extra=extra) for extra in (False, 0, [], {}, ["award"]))):
+            self.assertEqual(decided([BUILDS], [verdict]), ("fallback", 0, "check_failed"), verdict)
+        # What sentence 1 needs is not said: it may need the dropped one after it.
+        no_needs = ruled(1)
+        del no_needs["sentences"][0]["needs"]
+        self.assertEqual(decided([BUILDS, CHARGES], [no_needs, ruled(2, lines=[])])[0], "fallback")
+        # What was asked is not said: maybe the owner was asked about.
+        for asks in (None, "Person", ""):
+            self.assertEqual(decided([AN_AI], [ruled(1, "assistant", ["A1"], asks=asks)])[0], "fallback", asks)
+
+    def test_an_owner_whose_name_is_a_month(self) -> None:
+        april = Sentence("April builds data tools for small shops.", "person", ("L1",))
+        found = decide([april], [ruled(1)], card=CARD, facts=FACTS, missing=False, name="April")
+        self.assertEqual(found.outcome, "answered")
+
     def test_a_never_topic_in_any_sentence_stops_the_whole_answer(self) -> None:
         topic = [{"topic": "money", "words": "shops"}]
         self.assertEqual(decided([BUILDS, CHARGES], [ruled(1), ruled(2, lines=["L2"], never=topic)]), ("fallback", 0, "never_topic"))
@@ -112,7 +130,10 @@ class DecideTest(unittest.TestCase):
         hello, builds = ruled(1, "nothing", []), ruled(2)
         self.assertEqual(decided([HELLO, BUILDS], [hello, builds]), ("answered", 2, None))
         # A dropped hello leaves nothing unanswered.
-        self.assertEqual(decided([HELLO, BUILDS], [ruled(1, lines=[]), builds]), ("answered", 1, None))
+        self.assertEqual(decided([HELLO, BUILDS], [ruled(1, "nothing", [], extra="a joke"), builds]), ("answered", 1, None))
+        # What the draft calls small talk and the checker does not was an answer to something.
+        yes_to_a_date = Sentence("Ha, she would say yes to a date!", "talk", ())
+        self.assertEqual(decided([BUILDS, yes_to_a_date], [ruled(1), ruled(2, lines=[])]), ("partial", 1, "not_on_card"))
 
     def test_a_question_about_the_assistant_is_answered_from_its_facts_only(self) -> None:
         about = lambda **change: ruled(1, "assistant", change.pop("lines", ["A1"]), **{"asks": "assistant", **change})  # noqa: E731
@@ -142,6 +163,9 @@ class ReadDraftTest(unittest.TestCase):
 
     def test_code_cuts_the_sentences_again(self) -> None:
         self.assertEqual(self.draft("Riya builds data tools. She is single and rich.")[0], ["Riya builds data tools.", "She is single and rich."])
+
+    def test_text_that_cannot_be_sent_or_stored_is_cleaned(self) -> None:
+        self.assertEqual(self.draft("Riya builds \ud83d data\x00tools.")[0], ["Riya builds data tools."])
 
     def test_only_a_plain_no_means_nothing_is_missing(self) -> None:
         self.assertFalse(self.draft("Riya builds data tools.")[1])
@@ -258,6 +282,25 @@ class AnswerQuestionTest(unittest.TestCase):
         result = self.ask(check=after(2))
         self.assertEqual((result.outcome, result.reason, self.checked.call_count), ("partial", "check_failed", 3))
 
+    def test_a_ruling_that_names_a_never_topic_is_not_asked_for_again(self) -> None:
+        answers = [{"asks": "person", "sentences": [], "never": [{"topic": "religion", "words": "x"}]}]
+
+        async def check(payload: str, **_):
+            return answers.pop() if answers else await self.good_check(payload)
+
+        one = {"sentences": self.draft["sentences"][:1], "missing": False}
+        self.assertEqual((self.ask(draft=one, check=check).reason, self.checked.call_count), ("never_topic", 1))
+
+    def test_a_ruling_that_leaves_something_out_is_asked_for_once_more(self) -> None:
+        async def check(payload: str, **_):
+            verdict = await self.good_check(payload)
+            if self.checked.call_count == 1:
+                del verdict["sentences"][0]["extra"]
+            return verdict
+
+        one = {"sentences": self.draft["sentences"][:1], "missing": False}
+        self.assertEqual((self.ask(draft=one, check=check).outcome, self.checked.call_count), ("answered", 2))
+
     def test_the_assistants_facts_are_told_as_facts_with_ids_apart_from_the_card(self) -> None:
         self.ask("Are you a person?")
         sent = json.loads(self.drafted.call_args.args[0])
@@ -273,6 +316,11 @@ class ProviderCallTest(unittest.TestCase):
         with patch.object(service, "_provider_name", return_value="deepinfra"), patch.object(service, "fact_check_models", return_value=["first", "second"]), patch.object(service, "provider_chat", chat):
             verdict = asyncio.run(service.check_visitor_sentence("{}", user_id=OWNER))
         return verdict, [call.kwargs["model"] for call in chat.call_args_list]
+
+    def test_an_answer_that_breaks_the_parser_is_an_answer(self) -> None:
+        for broken in ('{"n": ' + "9" * 5000 + "}", '{"a":' + "[" * 200000 + "]" * 200000 + "}"):
+            with self.assertRaises(NoReadableAnswerError):
+                self.check(broken, broken)
 
     def test_the_next_model_is_asked_and_the_outage_wins(self) -> None:
         fine = json.dumps(ruled(1))

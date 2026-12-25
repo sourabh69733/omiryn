@@ -26,6 +26,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
+from agent.cognition.background.uploads.sealed_read import keyed_mark
 from agent.providers import check_visitor_sentence, draft_visitor_answer
 from agent.providers.shared.errors import AgentProviderTruncationError, NoReadableAnswerError
 from agent.shared.clock import utc_now
@@ -112,6 +113,12 @@ def failed_text() -> str:
     return "Something went wrong on our side, so I couldn't answer that. Please try again in a moment."
 
 
+def plain_line(text: str) -> str:
+    """The text on one line, as every later step can hold it: without half a surrogate pair or a
+    NUL, which cannot be encoded or stored."""
+    return " ".join(text.encode("utf-8", "ignore").decode("utf-8").replace("\x00", " ").split())
+
+
 async def answer_question(link: dict[str, Any], session_id: str, question: str) -> GuestAnswer:
     """Answer one message of one visitor chat on one link. The caller has already found the link
     by its token and the chat by its id."""
@@ -126,6 +133,7 @@ async def answer_question(link: dict[str, Any], session_id: str, question: str) 
         owner_limit=_env_int("SHARE_PER_OWNER_DAILY", PER_OWNER_DAILY),
         address_limit=_env_int("SHARE_PER_ADDRESS_DAILY", PER_ADDRESS_DAILY),
         session_limit=_env_int("SHARE_PER_SESSION", PER_SESSION),
+        owner_mark=keyed_mark(owner_id, "share-owner"),
         asked_id=asked_id,
     )
     if refused:
@@ -133,7 +141,7 @@ async def answer_question(link: dict[str, Any], session_id: str, question: str) 
         return GuestAnswer(LIMITED, limited_text(), refused)
 
     name = owner_first_name(owner_id)
-    question = " ".join(question.split())[:MAX_QUESTION_CHARS]
+    question = plain_line(question)[:MAX_QUESTION_CHARS]
     try:
         decision = await _decide_from_card(owner_id, name, str(link["context"]), session_id, link_id, question)
     except ProviderDown as error:
@@ -198,7 +206,7 @@ def read_draft(draft: Any) -> tuple[list[Sentence], bool, str | None]:
         if not isinstance(text, str) or not isinstance(sources, list) or item.get("kind") not in (PERSON, ASSISTANT, "talk"):
             return [], True, "bad_draft"
         # Cut again by code, so the check has to rule on each sentence and cannot leave one out.
-        sentences += [Sentence(piece, item["kind"], tuple(map(str, sources))) for piece in answer_sentences(" ".join(text.split()))]
+        sentences += [Sentence(piece, item["kind"], tuple(map(str, sources))) for piece in answer_sentences(plain_line(text))]
     if not sentences:
         return [], missing, "not_known" if missing else "bad_draft"
     whole = " ".join(sentence.text for sentence in sentences)
@@ -244,9 +252,10 @@ async def check_sentences(
                 verdict = await check_visitor_sentence(payload, user_id=owner_id)
             except (NoReadableAnswerError, AgentProviderTruncationError):
                 return verdict
-            if _ruling_for(verdict, n) is not None:
+            # A never topic counts however the rest looks; asking again could lose it.
+            if _names_never_topic(verdict) or _clear_ruling(verdict, n):
                 break
-            # It ruled on another sentence, on several or on none: ask once more.
+            # It ruled on another sentence, on several or on none, or left something out: ask once more.
             logger.warning("share.guest.check_unreadable link_id=%s", link_id)
         return verdict
 
@@ -255,13 +264,16 @@ async def check_sentences(
     if down is not None:
         logger.warning("share.guest.check_failed link_id=%s error=%s", link_id, type(down).__name__)
         raise ProviderDown("check_failed") from down
-    return decide(sentences, verdicts, card=card, facts=facts, missing=missing)
+    return decide(sentences, verdicts, card=card, facts=facts, missing=missing, name=name)
 
 
-def decide(sentences: list[Sentence], verdicts: list[Any], *, card: list[dict[str, str]], facts: list[dict[str, str]], missing: bool) -> Decision:
+def decide(
+    sentences: list[Sentence], verdicts: list[Any], *, card: list[dict[str, str]], facts: list[dict[str, str]], missing: bool, name: str = ""
+) -> Decision:
     """What of a draft a visitor may read. Verdict n is about sentence n. Code decides here, from
-    what the checker reports; anything it did not report clearly counts against the sentence."""
-    if any(isinstance(verdict, dict) and verdict.get("never") for verdict in verdicts):
+    what the checker reports; anything it did not report clearly counts against the sentence.
+    `name`: the owner's, which can be a month or a number too (April, Sattar)."""
+    if any(map(_names_never_topic, verdicts)):
         return Decision(FALLBACK, reason="never_topic")
     card_text = {line["id"]: line["text"] for line in card}
     fact_text = {fact["id"]: fact["text"] for fact in facts}
@@ -274,7 +286,7 @@ def decide(sentences: list[Sentence], verdicts: list[Any], *, card: list[dict[st
             faults[n] = "check_failed"
             continue
         about[n] = str(ruling.get("about"))
-        fault = _fault(sentence, ruling, card_text, fact_text)
+        fault = _fault(sentence, ruling, card_text, fact_text, name)
         if fault:
             faults[n] = fault
         needs[n] = _needs(ruling, n, len(sentences))
@@ -285,31 +297,54 @@ def decide(sentences: list[Sentence], verdicts: list[Any], *, card: list[dict[st
     kept = [n for n in range(1, len(sentences) + 1) if n not in faults]
     asks = [verdict.get("asks") if isinstance(verdict, dict) else None for verdict in verdicts]
     said = {about[n] for n in kept}
-    # Small talk that was dropped leaves nothing unanswered.
-    dropped = next((reason for n, reason in sorted(faults.items()) if sentences[n - 1].kind != "talk"), None)
+    # Small talk that was dropped leaves nothing unanswered, when the checker calls it that too.
+    dropped = next((reason for n, reason in sorted(faults.items()) if sentences[n - 1].kind != "talk" or about.get(n) != NOBODY), None)
     why_not = "not_known" if missing else dropped
     if said <= {NOBODY}:
         # Shown alone only when nothing was asked, so a joke is never the answer to a question.
         if kept and not why_not and all(ask == NOBODY for ask in asks):
             return Decision(TALK, tuple(sentences[n - 1].text for n in kept))
         return Decision(FALLBACK, reason=why_not or next(iter(faults.values()), "not_known"))
-    if PERSON not in said and PERSON in asks:
-        # They asked about the owner and only something about the assistant is left.
+    if PERSON not in said and any(ask not in (ASSISTANT, NOBODY) for ask in asks):
+        # They asked about the owner, as far as anyone can tell, and only something about the
+        # assistant is left.
         return Decision(FALLBACK, reason=why_not or "not_known")
     return Decision(PARTIAL if why_not else ANSWERED, tuple(sentences[n - 1].text for n in kept), why_not)
 
 
-def _fault(sentence: Sentence, ruling: dict[str, Any], card_text: dict[str, str], fact_text: dict[str, str]) -> str | None:
+def _names_never_topic(verdict: Any) -> bool:
+    return isinstance(verdict, dict) and bool(verdict.get("never"))
+
+
+def _clear_ruling(verdict: Any, n: int) -> bool:
+    """Whether the ruling on sentence n says everything `decide` reads, in a form it can read."""
+    ruling = _ruling_for(verdict, n)
+    return (
+        ruling is not None
+        and verdict.get("asks") in (PERSON, ASSISTANT, NOBODY)
+        and ruling.get("about") in (PERSON, ASSISTANT, NOBODY)
+        and isinstance(ruling.get("lines"), list)
+        and isinstance(ruling.get("needs"), list)
+        and _says_extra(ruling)
+    )
+
+
+def _says_extra(ruling: dict[str, Any]) -> bool:
+    """Whether the checker said what the sentence adds, null when nothing."""
+    return "extra" in ruling and (ruling["extra"] is None or isinstance(ruling["extra"], str))
+
+
+def _fault(sentence: Sentence, ruling: dict[str, Any], card_text: dict[str, str], fact_text: dict[str, str], name: str) -> str | None:
     """Why one sentence cannot be shown, None when it may."""
     lines, about = ruling.get("lines"), ruling.get("about")
-    if not isinstance(lines, list) or about not in (PERSON, ASSISTANT, NOBODY):
+    if not isinstance(lines, list) or about not in (PERSON, ASSISTANT, NOBODY) or not _says_extra(ruling):
         return "check_failed"
-    if str(ruling.get("extra") or "").strip().casefold() not in ("", "null", "none"):
+    if (ruling["extra"] or "").strip().casefold() not in ("", "null", "none"):
         # Says more than the lines do.
         return "not_on_card"
     if about == NOBODY:
         # Both have to call it small talk, and a figure is never that.
-        return "not_on_card" if sentence.kind != "talk" or lines or numbers_not_in(sentence.text, []) else None
+        return "not_on_card" if sentence.kind != "talk" or lines or numbers_not_in(sentence.text, [], name=name) else None
     known = card_text if about == PERSON else fact_text
     if not lines or any(str(line) not in known for line in lines):
         return "not_on_card"
@@ -318,16 +353,16 @@ def _fault(sentence: Sentence, ruling: dict[str, Any], card_text: dict[str, str]
         return "no_card_line"
     either = {**card_text, **fact_text}
     # The figures have to be in what the draft names and in what the checker names.
-    if any(numbers_not_in(sentence.text, [either[str(line)] for line in cited]) for cited in (lines, sentence.sources)):
+    if any(numbers_not_in(sentence.text, [either[str(line)] for line in cited], name=name) for cited in (lines, sentence.sources)):
         return "wrong_number"
     return None
 
 
 def _needs(ruling: dict[str, Any], n: int, count: int) -> set[int]:
-    """The other sentences this one makes no sense without. Not said clearly: all before it."""
+    """The other sentences this one makes no sense without. Not said clearly: all of them."""
     needs = ruling.get("needs")
     if not isinstance(needs, list) or any(isinstance(one, bool) or not isinstance(one, int) or not 1 <= one <= count for one in needs):
-        return set(range(1, n))
+        return set(range(1, count + 1)) - {n}
     return set(needs) - {n}
 
 
@@ -357,5 +392,6 @@ __all__ = [
     "limited_text",
     "owner_first_name",
     "partial_text",
+    "plain_line",
     "read_draft",
 ]

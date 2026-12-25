@@ -24,5 +24,6 @@ def _parse_json_object(content: str | None) -> dict[str, Any]:
         raise NoReadableAnswerError("Model did not return a JSON object.")
     try:
         return json.loads(cleaned[start : end + 1])
-    except json.JSONDecodeError as error:
+    except (ValueError, RecursionError) as error:
+        # Also a number of thousands of digits, or lists nested without end: answered, badly.
         raise NoReadableAnswerError("Model did not return valid JSON.") from error

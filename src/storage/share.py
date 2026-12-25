@@ -511,6 +511,12 @@ def start_share_session(link: dict[str, Any], visitor_mark: str, *, adult_ok: bo
     return _session(row)
 
 
+def drop_unused_share_session(session_id: str) -> None:
+    """A chat whose first question met a limit: the visitor never got its id."""
+    with ENGINE.begin() as connection:
+        connection.execute(share_sessions.delete().where(share_sessions.c.id == session_id, share_sessions.c.question_count == 0))
+
+
 def get_share_session(session_id: str, link_id: str) -> dict[str, Any] | None:
     """A visitor's chat, only when it belongs to this link."""
     if not session_id:
@@ -533,6 +539,7 @@ def reserve_share_question(
     address_limit: int,
     session_limit: int,
     owner_limit: int | None = None,
+    owner_mark: str | None = None,
     asked_id: str | None = None,
 ) -> str | None:
     """Count one more question, unless a limit is used up. Returns None when it was counted, or
@@ -540,24 +547,25 @@ def reserve_share_question(
     `since`), "address" (this visitor since `since`), "session" (this chat) or "link" (the link's
     cap, or it just ended). Counted and written in one transaction, one question at a time, so
     questions sent at once cannot pass a limit together and a refused one costs nobody a count.
-    `asked_id` names the count, for give_back_share_question."""
+    The owner is counted by `owner_mark`, a keyed mark like the visitor's: their links go with
+    Clear Omi, and the day's count has to outlive them. `asked_id` names the count, for
+    give_back_share_question."""
     now = utc_now()
     with ENGINE.begin() as connection:
         _one_question_at_a_time(connection, link_id)
         session = connection.execute(
-            select(share_sessions.c.visitor_mark, share_sessions.c.question_count, share_sessions.c.user_id).where(
+            select(share_sessions.c.visitor_mark, share_sessions.c.question_count).where(
                 share_sessions.c.id == session_id, share_sessions.c.link_id == link_id
             )
         ).first()
         if session is None:
             return "session"
-        visitor_mark, asked, owner_id = session
+        visitor_mark, asked = session
 
         if _events_since(connection, SHARE_ASKED_EVENT, since) >= total_limit:
             return "total"
-        if owner_limit is not None:
-            own_links = connection.execute(select(share_links.c.id).where(share_links.c.user_id == owner_id)).scalars().all()
-            if _events_since(connection, SHARE_ASKED_EVENT, since, public_events.c.metadata_json["link_id"].as_string().in_(own_links)) >= owner_limit:
+        if owner_limit is not None and owner_mark:
+            if _events_since(connection, SHARE_ASKED_EVENT, since, public_events.c.metadata_json["owner"].as_string() == owner_mark) >= owner_limit:
                 return "owner"
         if _events_since(connection, SHARE_ASKED_EVENT, since, public_events.c.session_id == visitor_mark) >= address_limit:
             return "address"
@@ -587,7 +595,7 @@ def reserve_share_question(
                 event_name=SHARE_ASKED_EVENT,
                 path="/s",
                 referrer=None,
-                metadata_json={"link_id": link_id},
+                metadata_json={"link_id": link_id, **({"owner": owner_mark} if owner_mark else {})},
             )
         )
     return None
@@ -888,13 +896,22 @@ def share_replies_for_session(session_id: str, link_id: str) -> list[dict[str, A
 def purge_ended_share_chats(cutoff: datetime) -> int:
     """Delete visitor chats and passed-on questions of links that ended before `cutoff`. The link
     row itself stays: it holds no visitor data."""
+    # Links that still have some of it.
+    left = [select(table.c.link_id) for table in (share_sessions, share_questions)]
     with ENGINE.begin() as connection:
-        ended = select(share_links.c.id).where(
-            or_(share_links.c.expires_at < cutoff, share_links.c.revoked_at < cutoff)
-        )
-        deleted = 0
-        for table in (share_questions, share_sessions):
-            deleted += connection.execute(table.delete().where(table.c.link_id.in_(ended))).rowcount or 0
+        ended = connection.execute(
+            select(share_links.c.id).where(
+                or_(share_links.c.expires_at < cutoff, share_links.c.revoked_at < cutoff), or_(*(share_links.c.id.in_(ids) for ids in left))
+            )
+        ).scalars().all()
+    deleted = 0
+    for link_id in ended:
+        # One link at a time, in the order every delete of these rows takes them: an account that
+        # is deleted meanwhile waits for one link, or this finds nothing left of it.
+        with ENGINE.begin() as connection:
+            _hold(connection, share_links, share_links.c.id == link_id)
+            for table in (share_sessions, share_questions):
+                deleted += connection.execute(table.delete().where(table.c.link_id == link_id)).rowcount or 0
     return int(deleted)
 
 
@@ -1085,6 +1102,7 @@ __all__ = [
     "LINE_SOURCES",
     "drop_card_lines_from_notes",
     "drop_card_proof_from_conversation",
+    "drop_unused_share_session",
     "drop_omi_drafts",
     "replace_omi_drafts",
     "OMI_DRAFT_SOURCES",
