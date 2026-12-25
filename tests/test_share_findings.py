@@ -81,6 +81,7 @@ class NamesLikeLinksTest(unittest.TestCase):
         for text in (
             "Has a B.Com from Pune.", "Did an M.Com and then CA.", "Has a B.Com/M.Com.", "Builds with ASP.NET and Socket.io.",
             "Knows asp.net well.", "Lives in Pune.In 2021 moved there.", "Has a B.Com",
+            "Has a B.Com/MBA.", "Builds with ASP.NET/MVC and Socket.io/Redis.",
         ):
             self.assertEqual(code_findings(text), [], text)
             self.assertEqual(without_contact_details(text), text)
@@ -89,7 +90,7 @@ class NamesLikeLinksTest(unittest.TestCase):
         for text in (
             "See riya.in for more.", "Find me on x.com/riya.", "It is at https://Riya.Com today.", "Go to www.Riya.Com now.", "RIYA.COM has it.",
             "Write to riya@example.com.", "I am @riya there.", "socket.io/riya is mine.", "Try riya.b.com for it.", "Go to riya.link.",
-            "See Instagram.Com/riya for more.", "Her page is riya.In", "ASP.NET/riya has it.",
+            "See Instagram.Com/riya for more.", "Her page is riya.In", "Find her at riya.Me today.", "ASP.NET/riya has it.",
         ):
             self.assertEqual(code_findings(text), ["contacts"], text)
             self.assertIn("[contact]", without_contact_details(text))

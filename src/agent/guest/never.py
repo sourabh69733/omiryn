@@ -73,8 +73,9 @@ def _is_site(match: re.Match[str]) -> bool:
         # "riya.b.com": the end of a longer address.
         return True
     if f"{name}.{ending}".casefold() in _NAMES_LIKE_SITES:
-        return bool(path) and path[1:].rstrip(".,;:!?)").casefold() not in _NAMES_LIKE_SITES
-    starts_a_sentence = ending in _ENDINGS_LIKE_WORDS and re.match(r"\s+\w", match.string[match.end() :])
+        # "B.Com/MBA" and "Socket.io/Redis" are two names; "socket.io/riya" is a page.
+        return bool(path) and not (path[1:2].isupper() and match.group()[: match.group().index("/")] != f"{name}.{ending}".casefold())
+    starts_a_sentence = name[0].isupper() and ending in _ENDINGS_LIKE_WORDS and re.match(r"\s+\w", match.string[match.end() :])
     return bool(path) or not starts_a_sentence
 
 
