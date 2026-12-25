@@ -19,7 +19,7 @@ from agent.providers.gateway.registry import (
     provider_model,
 )
 from agent.providers.shared.errors import AgentProviderError, AgentProviderTruncationError
-from agent.providers.extraction.service import extract_profile
+from agent.providers.extraction.service import extract_deep_profile_facts
 from agent.providers.gateway.router import provider_chat
 from agent.outputs.companion_response import structured_companion_reply, textual_tool_arguments
 
@@ -572,18 +572,19 @@ class ProviderRoleReuseTest(unittest.IsolatedAsyncioTestCase):
             patch(
                 "agent.providers.extraction.service.provider_chat",
                 new_callable=AsyncMock,
-                return_value='{"display_name":"Aarav"}',
+                return_value='{"facts":[{"category":"goals","key":"career_growth","label":"Values career growth","confidence":0.8,"evidence":"I care about growth"}]}',
             ) as call,
         ):
-            result = await extract_profile(
-                [{"role": "user", "content": "My name is Aarav."}],
+            result = await extract_deep_profile_facts(
+                [{"role": "user", "content": "I care about growth in my career."}],
+                "user",
                 conversation_id="conversation",
             )
 
-        self.assertEqual(result["display_name"], "Aarav")
+        self.assertEqual([fact["key"] for fact in result], ["career_growth"])
         self.assertEqual(call.await_args.kwargs["provider"], "fireworks")
         self.assertEqual(call.await_args.kwargs["temperature"], 0)
-        self.assertEqual(call.await_args.kwargs["request_kind"], "profile_extract")
+        self.assertEqual(call.await_args.kwargs["request_kind"], "profile_fact_extract")
 
     async def test_judge_and_ai_user_wrappers_share_the_router(self) -> None:
         for module, factory, request_kind in (

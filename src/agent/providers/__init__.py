@@ -68,13 +68,11 @@ from .extraction.service import (
     card_lines_from_own_words,
     find_card_gaps,
     extract_llm_data_point_candidates,
-    extract_profile,
     review_llm_data_point_candidates,
 )
 from .shared.json_utils import _parse_json_object
 from .shared.messages import (
     _compact_chat_reply,
-    _conversation_and_context_text,
     _conversation_summary_message,
     _is_greeting_only,
     _latest_user_text,
@@ -87,7 +85,6 @@ from .shared.mock import (
     _mock_deep_profile_facts,
     _mock_llm_data_point_reviews,
     _mock_llm_data_points,
-    _mock_profile,
     _mock_reply,
 )
 from .extraction.normalization import (
@@ -140,7 +137,6 @@ __all__ = [
     "compare_memories",
     "extract_deep_profile_facts",
     "extract_llm_data_point_candidates",
-    "extract_profile",
     "generate_agent_reply",
     "provider_chat",
     "rebuild_user_card_text",

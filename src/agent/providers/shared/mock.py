@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from .config import _provider_name
 from .json_utils import _parse_json_object
 from .messages import _is_greeting_only, _messages_for_profile_extraction
 from agent.providers.extraction.normalization import _normalize_deep_profile_facts
@@ -172,56 +171,3 @@ def _mock_llm_data_point_reviews(review_text: str) -> dict[str, Any]:
             }
         )
     return {"reviews": reviews}
-
-def _mock_profile(messages: list[dict[str, str]]) -> dict[str, Any]:
-    profile_messages = _messages_for_profile_extraction(messages)
-    text = " ".join(
-        message["content"].lower()
-        for message in profile_messages
-        if message["role"] == "user"
-    )
-    city = "Bengaluru" if "bengaluru" in text or "bangalore" in text else "unknown"
-    intent = "marriage" if "marriage" in text else "long_term" if "long" in text else "unknown"
-    dealbreakers = []
-    if "smoking" in text or "smoker" in text:
-        dealbreakers.append("smoking")
-
-    return {
-        "agent_provider": _provider_name(),
-        "display_name": None,
-        "age": None,
-        "city": {"value": city, "source": "user_stated" if city != "unknown" else "unknown", "confidence": 0.7},
-        "relationship_intent": {
-            "value": intent,
-            "source": "user_stated" if intent != "unknown" else "unknown",
-            "confidence": 0.75,
-        },
-        "values": {
-            "values": ["family", "emotional_stability"],
-            "source": "inferred",
-            "confidence": 0.55,
-        },
-        "lifestyle": {"values": [], "source": "unknown", "confidence": 0.4},
-        "communication_style": {
-            "value": "direct",
-            "source": "inferred",
-            "confidence": 0.5,
-        },
-        "family_expectations": {
-            "value": "unknown",
-            "source": "unknown",
-            "confidence": 0.4,
-        },
-        "children_preference": {
-            "value": "unknown",
-            "source": "unknown",
-            "confidence": 0.4,
-        },
-        "dealbreakers": {
-            "values": dealbreakers,
-            "source": "user_stated" if dealbreakers else "unknown",
-            "confidence": 0.65,
-        },
-        "soft_preferences": {"values": [], "source": "unknown", "confidence": 0.4},
-        "summary": "Draft profile extracted from the Omiryn onboarding conversation.",
-    }
