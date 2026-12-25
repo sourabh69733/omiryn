@@ -49,6 +49,7 @@ export function view(data) {
   const range = `<div class="range" role="group" aria-label="Range">${RANGES.map(
     (value) => `<button type="button" class="chip" data-days="${value}" aria-pressed="${value === data.days}">${value} days</button>`,
   ).join("")}</div>`;
+  const daily = (data.daily || []).map((day) => ({ ...day, said: (day.answered || 0) + (day.partial || 0) + (day.talk || 0) }));
   const used = Boolean(t.opens || t.questions || t.links_made);
   return `
     <div class="page-tools">${range}</div>
@@ -105,7 +106,7 @@ export function view(data) {
       ${panel({
         title: "Questions per day",
         kicker: `Last ${data.days} days`,
-        body: barChart(data.daily || [], [{ key: "answered", label: "Answered" }, { key: "partial", label: "In part" }, { key: "talk", label: "Greetings" }, { key: "fallback", label: "Not answered", tone: "alt" }, { key: "failed", label: "Failed on our side", tone: "bad" }, { key: "limited", label: "Over a limit", tone: "bad" }]),
+        body: barChart(daily, [{ key: "said", label: "Answered, whole or in part" }, { key: "fallback", label: "Not answered", tone: "alt" }, { key: "limited", label: "Over a limit", tone: "bad" }]),
       })}
       ${panel({ title: "Spend per day", kicker: `${num(t.model_calls)} model calls`, body: barChart(data.daily || [], [{ key: "cost_usd", label: "Cost", tone: "alt" }], { format: usd }) })}
     </div>
