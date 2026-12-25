@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -9,10 +10,14 @@ from threading import Barrier
 from unittest.mock import AsyncMock, patch
 
 from sqlalchemy import func, select
+from test_share_guest import OWNER as SHARER
+from test_share_owner_log import OwnerSideTestCase
 
 from agent.guest.card import add_owner_line, change_line, lines_from_own_words, write_sections
 from agent.guest.never import code_findings, without_contact_details
 from agent.shared.clock import frozen_time, utc_now
+from api.log_privacy import without_share_token
+from api.routes.share_public import _one_visitor
 from storage import (
     LineChanged,
     ShareLinkGone,
@@ -34,6 +39,7 @@ from storage import (
     purge_expired_records,
     reserve_share_question,
     reset_db,
+    revoke_share_link,
     save_conversation,
     save_public_event,
     save_setup_basics,
@@ -325,6 +331,81 @@ class CountsRetentionTest(unittest.TestCase):
             self.assertEqual(purge_expired_records()["share_events"], 2)
         with ENGINE.begin() as connection:
             self.assertEqual(connection.execute(select(public_events.c.event_name)).scalars().all(), ["landing_view"])
+
+
+class VisitorMarkTest(unittest.TestCase):
+    """C2: a visitor on IPv6 cannot be a new visitor for each question."""
+
+    def test_what_counts_as_one_visitor(self) -> None:
+        self.assertEqual(_one_visitor("2401:4900:1c2a:11::1"), _one_visitor("2401:4900:1c2a:11:ffff:1:2:3"))
+        self.assertNotEqual(_one_visitor("2401:4900:1c2a:11::1"), _one_visitor("2401:4900:1c2a:12::1"))
+        self.assertEqual([_one_visitor(address) for address in ("49.36.1.2", "::ffff:49.36.1.2", "unknown")], ["49.36.1.2", "49.36.1.2", "unknown"])
+
+
+class RoutesTest(OwnerSideTestCase):
+    def url(self, tail: str) -> str:
+        return f"/api/public/s/{self.token}/{tail}"
+
+    def test_the_inbox_says_when_the_visitor_can_no_longer_read_an_answer(self) -> None:
+        """C4."""
+        self.ask("What is her salary?")
+        self.pass_on("What is her salary?")
+        self.assertTrue(self.inbox()[0]["link_open"])
+
+        revoke_share_link(SHARER, self.link["id"])
+
+        self.assertFalse(self.inbox()[0]["link_open"])
+        answered = self.client.post(f"/api/me/questions/{self.inbox()[0]['id']}/answer", json={"answer": "Ask me."})
+        self.assertFalse(answered.json()["question"]["link_open"])
+
+    def test_spaces_are_not_a_question_and_broken_characters_do_no_harm(self) -> None:
+        """C10 and C13."""
+        for question in ("   ", "\n\t", "\ud800", "\x00"):
+            sent = json.dumps({"question": question, "adult": True})
+            self.assertEqual(self.client.post(self.url("ask"), content=sent, headers={"Content-Type": "application/json"}).status_code, 422, repr(question))
+        self.assertEqual(_rows(share_sessions), 0)
+
+        broken = json.dumps({"question": " What is\x00her \ud83d salary? ", "adult": True, "session": "\ud800"})
+        answer = self.client.post(self.url("ask"), content=broken, headers={"Content-Type": "application/json"})
+        self.assertEqual(answer.status_code, 200)
+        self.session = answer.json()["session"]
+        passing = json.dumps({"session": self.session, "question": "What is her  salary?", "name": "Asha\ud800"})
+        self.assertEqual(self.client.post(self.url("pass-on"), content=passing, headers={"Content-Type": "application/json"}).status_code, 201)
+        self.assertEqual([(item["question"], item["visitor_name"]) for item in self.inbox()], [("What is her salary?", "Asha")])
+
+    def test_the_chat_id_is_not_taken_from_an_address(self) -> None:
+        """C10."""
+        self.ask("What is her salary?")
+        self.assertEqual(self.client.get(self.url("replies"), params={"session": self.session}).status_code, 405)
+
+    def test_an_error_on_a_link_does_not_put_its_token_in_the_log(self) -> None:
+        """C10."""
+        with patch("api.routes.share_public.owner_first_name", side_effect=RuntimeError("x")), self.assertLogs("api.main", "ERROR") as log:
+            self.assertEqual(self.client.get(f"/api/public/s/{self.token}").status_code, 500)
+        self.assertNotIn(self.token, " ".join(log.output))
+        self.assertIn("route=/api/public/s/{token}", log.output[0])
+
+    def test_an_edit_over_a_line_that_changed_is_a_409(self) -> None:
+        """C7."""
+        line = add_card_line(SHARER, "work", "Runs a book club.", source_kind="owner", status="approved")
+        with patch("api.routes.share.change_line", AsyncMock(side_effect=LineChanged("x"))):
+            response = self.client.patch(f"/api/me/card/lines/{line['id']}", json={"text": "Runs two book clubs."})
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("not saved", response.json()["detail"])
+
+
+class AccessLogTest(unittest.TestCase):
+    """C10: the access log holds no token."""
+
+    def test_the_token_is_taken_out_of_every_address(self) -> None:
+        import api.main  # noqa: F401  (puts the filter on)
+
+        for address in ("/s/abcDEF123", "/s/abcDEF123/", "/api/public/s/abcDEF123", "/api/public/s/abcDEF123/ask", "/api/public/s/abcDEF123?x=1", "/api/public/s/abc%44EF123%20x/ask"):
+            self.assertNotIn("EF123", without_share_token(address), address)
+        self.assertEqual(without_share_token("/api/me/links/12/sessions"), "/api/me/links/12/sessions")
+        with self.assertLogs("uvicorn.access", "INFO") as log:
+            logging.getLogger("uvicorn.access").info('%s - "%s %s HTTP/%s" %d', "1.2.3.4:5", "POST", "/api/public/s/abcDEF123/ask", "1.1", 200)
+        self.assertEqual(log.records[0].getMessage(), '1.2.3.4:5 - "POST /api/public/s/-/ask HTTP/1.1" 200')
 
 
 if __name__ == "__main__":
