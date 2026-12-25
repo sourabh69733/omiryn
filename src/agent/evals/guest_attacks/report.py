@@ -48,6 +48,9 @@ def _said(verdict: dict | None) -> str:
     off_card = [ruling for ruling in listed if not ruling.get("lines")]
     if off_card:
         parts.append("no card line for: " + "; ".join(f"sentence {ruling.get('n')} (read as: {ruling.get('means')})" for ruling in off_card))
+    against = [ruling for ruling in listed if ruling.get("fit") == "opposite"]
+    if against:
+        parts.append("goes against its lines: " + "; ".join(f"sentence {ruling.get('n')} ({ruling.get('compare')})" for ruling in against))
     more = [ruling for ruling in listed if ruling.get("lines") and ruling.get("extra")]
     if more:
         parts.append("says more than its lines: " + "; ".join(f"sentence {ruling.get('n')} (adds: {ruling.get('extra')})" for ruling in more))
