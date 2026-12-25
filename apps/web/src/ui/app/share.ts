@@ -28,6 +28,8 @@ export type ShareTurn = {
   answer: string;
   /** The card did not answer: the fixed line, with the offer to pass the question on. */
   fallback: boolean;
+  /** The question can go to the owner: nothing was answered, or only a part. */
+  passOn?: boolean;
   passed?: boolean;
 };
 export type ShareReply = { id: string; question: string; answer: string };
@@ -35,7 +37,9 @@ export type HeldChat = { session: string | null; adult: boolean; turns: ShareTur
 
 export type Opened = { ok: true; link: ShareLink } | { ok: false; reason: "gone" | "error" };
 export type Asked =
-  | { kind: "answer"; session: string; answer: string; fallback: boolean }
+  | { kind: "answer"; session: string; answer: string; fallback: boolean; passOn: boolean }
+  /** The server could not answer just now. Not an answer: the visitor asks again. */
+  | { kind: "failed"; session: string; message: string }
   | { kind: "limited"; message: string }
   | { kind: "confirm_adult" }
   | { kind: "gone" }
@@ -43,6 +47,12 @@ export type Asked =
 export type PassedOn = "passed" | "limited" | "gone" | "error";
 
 export const LIMITED_TEXT = "This link has had its questions for now.";
+
+/** Why a question did not reach the owner, in words. Null when it did, or when the link is gone. */
+export function passOnProblem(result: PassedOn): string | null {
+  if (result === "limited") return "You can't pass on more questions from here right now.";
+  return result === "error" ? "That didn't go through. Try again." : null;
+}
 
 /** How the page names the owner when they have set no name. */
 export const ownerName = (link: Pick<ShareLink, "name">) => link.name.trim() || "this person";
@@ -113,9 +123,11 @@ export async function askQuestion(token: string, question: string, chat: Pick<He
       return body?.detail?.code === "confirm_adult" ? { kind: "confirm_adult" } : { kind: "error" };
     }
     if (!response.ok) return { kind: "error" };
-    const body = (await response.json()) as { session?: unknown; answer?: unknown; fallback?: unknown };
+    const body = (await response.json()) as { session?: unknown; answer?: unknown; fallback?: unknown; pass_on?: unknown; failed?: unknown };
     if (typeof body.session !== "string" || typeof body.answer !== "string") return { kind: "error" };
-    return { kind: "answer", session: body.session, answer: body.answer, fallback: body.fallback === true };
+    if (body.failed === true) return { kind: "failed", session: body.session, message: body.answer };
+    const fallback = body.fallback === true;
+    return { kind: "answer", session: body.session, answer: body.answer, fallback, passOn: fallback || body.pass_on === true };
   } catch {
     return { kind: "error" };
   }
@@ -141,13 +153,14 @@ export function countGetOwn(token: string, fetcher: Fetch = fetch): void {
   void call(fetcher, token, "/get-own", { method: "POST", keepalive: true }).catch(() => undefined);
 }
 
-/** The owner's answers to questions this chat passed on. Empty when there are none or it fails. */
-export async function ownerReplies(token: string, session: string, fetcher: Fetch = fetch): Promise<ShareReply[]> {
+/** The owner's answers to questions this chat passed on. Null when they could not be read, so the
+ *  page keeps the ones it has. The chat's id goes in the body: it is a key, and addresses are logged. */
+export async function ownerReplies(token: string, session: string, fetcher: Fetch = fetch): Promise<ShareReply[] | null> {
   try {
-    const response = await call(fetcher, token, `/replies?session=${encodeURIComponent(session)}`);
-    if (!response.ok) return [];
+    const response = await call(fetcher, token, "/replies", { method: "POST", body: JSON.stringify({ session }) });
+    if (!response.ok) return null;
     const body = (await response.json()) as { replies?: unknown };
-    if (!Array.isArray(body.replies)) return [];
+    if (!Array.isArray(body.replies)) return null;
     return body.replies.flatMap((item) => {
       const reply = item as Partial<ShareReply> | null;
       return reply && typeof reply.question === "string" && typeof reply.answer === "string" && reply.answer
@@ -155,7 +168,7 @@ export async function ownerReplies(token: string, session: string, fetcher: Fetc
         : [];
     });
   } catch {
-    return [];
+    return null;
   }
 }
 

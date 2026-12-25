@@ -10,6 +10,7 @@ import {
   openLink,
   ownerName,
   ownerReplies,
+  passOnProblem,
   passOnQuestion,
   shareTokenFromPath,
   nextQuestions,
@@ -65,7 +66,7 @@ test("a visitor's calls carry no sign-in, no cookies and no referrer", async () 
     `/api/public/s/${TOKEN}`,
     `/api/public/s/${TOKEN}/ask`,
     `/api/public/s/${TOKEN}/pass-on`,
-    `/api/public/s/${TOKEN}/replies?session=s%201`,
+    `/api/public/s/${TOKEN}/replies`,
   ]);
   for (const call of sent) {
     assert.equal(call.init.credentials, "omit");
@@ -73,6 +74,8 @@ test("a visitor's calls carry no sign-in, no cookies and no referrer", async () 
     assert.equal(new Headers(call.init.headers).has("Authorization"), false);
   }
   assert.deepEqual(JSON.parse(String(sent[1].init.body)), { question: "What does she do?", session: null, adult: true });
+  // The chat's id is a key, so it is never in an address.
+  assert.deepEqual(JSON.parse(String(sent[3].init.body)), { session: "s 1" });
   assert.deepEqual(JSON.parse(String(sent[2].init.body)), { session: "s1", question: "What is her salary?", name: "Kabir" });
 });
 
@@ -99,13 +102,17 @@ test("opening a link: what the page shows, and a dead link is told apart from a 
 
 test("asking: an answer, the fallback, the limit, the 18+ tick, a dead link, a failure", async () => {
   const chat = { session: "s1", adult: true };
-  assert.deepEqual(await askQuestion(TOKEN, "q", chat, fake(200, { session: "s1", answer: "Riya builds tools.", fallback: false }).fetcher), { kind: "answer", session: "s1", answer: "Riya builds tools.", fallback: false });
+  assert.deepEqual(await askQuestion(TOKEN, "q", chat, fake(200, { session: "s1", answer: "Riya builds tools.", fallback: false }).fetcher), { kind: "answer", session: "s1", answer: "Riya builds tools.", fallback: false, passOn: false });
   assert.equal((await askQuestion(TOKEN, "q", chat, fake(200, { session: "s1", answer: "I don't know that one.", fallback: true }).fetcher) as { fallback: boolean }).fallback, true);
   assert.equal((await askQuestion(TOKEN, "q", chat, fake(429, { detail: "This link has had its questions for now." }).fetcher)).kind, "limited");
   assert.equal((await askQuestion(TOKEN, "q", chat, fake(422, { detail: { code: "confirm_adult", message: "Please confirm you are 18 or older." } }).fetcher)).kind, "confirm_adult");
   assert.equal((await askQuestion(TOKEN, "q", chat, fake(422, { detail: [{ msg: "too long" }] }).fetcher)).kind, "error");
   assert.equal((await askQuestion(TOKEN, "q", chat, fake(404, { detail: "Not found." }).fetcher)).kind, "gone");
   assert.equal((await askQuestion(TOKEN, "q", chat, fake(500).fetcher)).kind, "error");
+  // Part of it was answered: not the fallback, and it can still be passed on.
+  assert.deepEqual(await askQuestion(TOKEN, "q", chat, fake(200, { session: "s1", answer: "Riya builds tools.", fallback: false, pass_on: true, failed: false }).fetcher), { kind: "answer", session: "s1", answer: "Riya builds tools.", fallback: false, passOn: true });
+  // The server could not answer: said in its words, and not shown as an answer.
+  assert.deepEqual(await askQuestion(TOKEN, "q", chat, fake(200, { session: "s1", answer: "Please try again.", fallback: false, pass_on: false, failed: true }).fetcher), { kind: "failed", session: "s1", message: "Please try again." });
   // An answer with no chat id or no text is not shown as an answer.
   assert.equal((await askQuestion(TOKEN, "q", chat, fake(200, { answer: "x" }).fetcher)).kind, "error");
 });
@@ -117,7 +124,18 @@ test("passing on and reading the owner's answers", async () => {
   assert.equal(await passOnQuestion(TOKEN, "s1", "q", "", fake(422).fetcher), "error");
   const found = await ownerReplies(TOKEN, "s1", fake(200, { replies: [{ id: "a", question: "q", answer: "yes", answered_at: "x" }, { id: "b", question: "q2", answer: "" }, null] }).fetcher);
   assert.deepEqual(found, [{ id: "a", question: "q", answer: "yes" }]);
-  assert.deepEqual(await ownerReplies(TOKEN, "s1", fake(404).fetcher), []);
+  // Nothing there is not the same as could not be read: then the page keeps what it shows.
+  assert.deepEqual(await ownerReplies(TOKEN, "s1", fake(200, { replies: [] }).fetcher), []);
+  for (const failing of [fake(404).fetcher, fake(500).fetcher, fake(200, {}).fetcher, (async () => { throw new TypeError("offline"); }) as unknown as typeof fetch]) {
+    assert.equal(await ownerReplies(TOKEN, "s1", failing), null);
+  }
+});
+
+test("a visitor who passed on too many is told so, not to try again", () => {
+  assert.doesNotMatch(passOnProblem("limited") ?? "", /try again/i);
+  assert.match(passOnProblem("limited") ?? "", /can't pass on more/);
+  assert.match(passOnProblem("error") ?? "", /Try again/);
+  assert.deepEqual([passOnProblem("passed"), passOnProblem("gone")], [null, null]);
 });
 
 test("first questions and the owner's name, also when no name is set", () => {
