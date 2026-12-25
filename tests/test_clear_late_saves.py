@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
+from sqlalchemy import select
 
 from agent.cognition.background.vibe.backfill import backfill_user_vibe, recheck_user_vibe
 from agent.matching.compatibility import MatchCheck
@@ -30,7 +31,6 @@ from storage import (
     create_match_pool,
     delete_conversation,
     delete_user_private_data,
-    get_draft,
     get_match_pair,
     get_vibe_card,
     join_match_pool,
@@ -45,7 +45,6 @@ from storage import (
     save_agent_trace_step,
     save_context_source,
     save_data_point_extraction_debug,
-    save_draft,
     save_match_pair,
     save_setup_basics,
     set_match_pair_plan,
@@ -54,7 +53,9 @@ from storage import (
     upsert_agent_behavior_rule,
     upsert_profile_fact,
 )
+from storage.database import ENGINE
 from storage.context_sources import delete_user_context_source
+from storage.schema import draft_profiles
 from storage.user_cards import read_user_card
 from tests.test_deleted_account import OTHER, SECOND, _proof, _rows_of, _usage
 from tests.test_forgetting import CHAT, SMOKING, USER, _chat
@@ -197,13 +198,17 @@ class LateRowsTest(ClearCase):
 
 
 class DraftProfileTest(ClearCase):
-    def test_a_clear_deletes_the_users_drafts_only(self) -> None:
-        for status in ("draft", "approved", "deleted"):
-            save_draft({"id": status, "status": status, "submission": {"summary": "Smokes a pack a day"}}, USER)
-        save_draft({"id": "theirs", "status": "draft", "submission": {}}, OTHER)
-        clear_omi_data(USER)
-        self.assertNotIn("draft_profiles", _rows_of(USER))
-        self.assertIsNotNone(get_draft("theirs", OTHER))
+    def test_a_clear_or_an_account_delete_takes_the_users_drafts_only(self) -> None:
+        """Nothing makes drafts any more; a server from before that can, until the deploy is over."""
+        for gone in (clear_omi_data, delete_user_private_data):
+            with self.subTest(gone.__name__), ENGINE.begin() as connection:
+                connection.execute(draft_profiles.delete())
+                for name, user_id in (("draft", USER), ("approved", USER), ("deleted", USER), ("theirs", OTHER)):
+                    connection.execute(draft_profiles.insert().values(id=name, user_id=user_id, status=name, submission_json={"summary": "Smokes"}))
+            gone(USER)
+            self.assertNotIn("draft_profiles", _rows_of(USER))
+            with ENGINE.begin() as connection:
+                self.assertEqual(connection.execute(select(draft_profiles.c.id)).scalars().all(), ["theirs"])
 
 
 class LateExtractionTest(ClearCase):
