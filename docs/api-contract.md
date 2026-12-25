@@ -68,10 +68,12 @@ Adds a user message and returns the agent response.
 }
 ```
 
-### `POST /agent/conversations/{conversationId}/extract`
-
-Starts structured profile extraction from the transcript. 409 when the chat was deleted meanwhile;
-nothing is saved then. A clear (`POST /api/me/omi/clear`) deletes the drafts too.
+Removed on 2026-12-25 (branch `claude/remove-drafts`, not merged), no app called them; they answer
+404: `POST /api/agent/conversations/{id}/extract`, `POST /api/agent-submissions/profile`,
+`GET`, `PATCH` and `DELETE /api/drafts/{id}`, `POST /api/drafts/{id}/approve` and
+`GET /api/admin/drafts`. `GET /api/admin/overview`, `/users` and `/users/{id}` no longer have
+`draft_count`, `approved_draft_count`, `open_draft_count`, `approved_profile_user_count`,
+`recent_drafts` or `drafts`, and a name, gender or `interested_in` there comes from the profile only.
 
 ## Matches
 

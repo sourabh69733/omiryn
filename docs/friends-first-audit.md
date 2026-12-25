@@ -44,7 +44,7 @@ Proposed friend compatibility areas, to replace the partner dimensions:
 | Piece | Where | Today | Friends-first |
 |---|---|---|---|
 | First message | `api/helpers.py` (`_initial_agent_message`) | "Hey {name}, I'm {Annie/Kabir}." | Part of Phase 5 in `agent-onboarding-plan.md`: honest intro as an AI that finds friends you'd get along with |
-| Profile drafts | `outputs/profile_draft/` (`ExtractedDatingProfile`, "Extract a structured dating profile"), `api/routes/drafts.py`, admin "approved profiles" | A dating profile built from chats | A friend profile: the compatibility areas above plus a short "about me" |
+| Profile drafts | Removed on 2026-12-25 (`docs/specs/2026-12-25-remove-draft-profiles.md`) | A dating profile built from chats; no app used it | A friend profile: the compatibility areas above plus a short "about me" |
 | Onboarding plan | `docs/agent-onboarding-plan.md` | Built around the 5 dating basics | Rewrite around the friend basics above |
 
 ## 4. Legacy pipelines v1 and v2: low priority, but check production
