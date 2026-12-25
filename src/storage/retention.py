@@ -8,6 +8,7 @@ profile goes too: nothing makes them any more. Usage rows (tokens and cost, no t
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -36,6 +37,8 @@ from .schema import (
     memory_batch_failures,
 )
 
+logger = logging.getLogger(__name__)
+
 # Reply traces and context snapshots (counts and pointers only; the last few feed memory rotation).
 DEBUG_DAYS = 30
 # Background run records; free text in them is already scrubbed after 7 days.
@@ -55,7 +58,10 @@ def _purge_draft_profiles() -> int:
     that start together do not wait for each other, and a held row goes with its holder or next time."""
     free = select(draft_profiles.c.id).with_for_update(skip_locked=True)
     with ENGINE.begin() as connection:
-        return connection.execute(draft_profiles.delete().where(draft_profiles.c.id.in_(free))).rowcount or 0
+        count = connection.execute(draft_profiles.delete().where(draft_profiles.c.id.in_(free))).rowcount or 0
+    # At once: the audit row of a cleanup is written only when all of it worked.
+    logger.info("storage.retention draft_profiles=%s", count)
+    return count
 
 
 def purge_expired_records() -> dict[str, int]:

@@ -34,6 +34,8 @@ MAX_ATTEMPTS = 3
 RETRY_BASE_SECONDS = 60.0
 # Expired debug rows, finished jobs and stale temporary chats are deleted this often.
 RETENTION_EVERY = timedelta(hours=24)
+# After a cleanup that failed part way.
+RETENTION_RETRY = timedelta(minutes=10)
 
 
 def _job_handlers() -> dict[str, JobHandler]:
@@ -105,7 +107,7 @@ class JobWorker:
         self._lease = lease_seconds or DEFAULT_LEASE_SECONDS
         self._handlers = handlers
         self._task: asyncio.Task[None] | None = None
-        self._last_retention: datetime | None = None
+        self._next_retention: datetime | None = None
 
     def start(self) -> None:
         if self._task is None and jobs_enabled():
@@ -125,12 +127,14 @@ class JobWorker:
         return len(jobs)
 
     async def run_retention_if_due(self) -> dict[str, int] | None:
-        """Run the retention cleanup at startup and then once a day; returns what it deleted."""
+        """Run the retention cleanup at startup and then once a day, or again soon after it failed;
+        returns what it deleted."""
         now = utc_now()
-        if self._last_retention is not None and now - self._last_retention < RETENTION_EVERY:
+        if self._next_retention is not None and now < self._next_retention:
             return None
-        self._last_retention = now
+        self._next_retention = now + RETENTION_RETRY
         deleted = await asyncio.to_thread(purge_expired_records)
+        self._next_retention = now + RETENTION_EVERY
         record_audit_event("retention.purge", actor_id=None, actor_role="system", detail=deleted)
         logger.info("agent.retention %s", " ".join(f"{key}={value}" for key, value in deleted.items()))
         return deleted

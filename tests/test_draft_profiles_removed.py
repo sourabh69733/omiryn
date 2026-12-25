@@ -11,15 +11,18 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from datetime import timedelta
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import Delete, create_engine, event, func, select
+from sqlalchemy.dialects import postgresql
 
 from admin.auth import require_admin_user
 from agent.jobs.worker import JobWorker
+from agent.shared.clock import utc_now
 from api.main import app, current_user
 from security.auth import CurrentUser
 from storage import list_audit_events, purge_expired_records, reset_db, save_conversation, save_user_profile, schema
@@ -125,6 +128,38 @@ class CleanupTest(DraftsCase):
             purge_expired_records()
         self.assertEqual(_counts()["draft_profiles"], 0)
 
+    def test_a_failed_cleanup_is_tried_again_soon_and_the_count_is_logged(self) -> None:
+        worker, start = JobWorker(), utc_now()
+
+        def run_at(minutes: float) -> dict[str, int] | None:
+            with patch("agent.jobs.worker.utc_now", return_value=start + timedelta(minutes=minutes)):
+                return asyncio.run(worker.run_retention_if_due())
+
+        _save(_row("d", USER))
+        with patch("storage.retention.purge_realtime_events", side_effect=RuntimeError("down")):
+            with self.assertLogs("storage.retention", "INFO") as said, self.assertRaises(RuntimeError):
+                run_at(0)
+        self.assertIn("draft_profiles=1", said.output[0])
+        _save(_row("late", USER))
+        self.assertIsNone(run_at(5))
+        self.assertEqual(run_at(11)["draft_profiles"], 1)
+        self.assertIsNone(run_at(23 * 60))
+        self.assertIsNotNone(run_at(24 * 60 + 12))
+
+    def test_it_waits_for_no_other_transaction(self) -> None:
+        """SQLite has no row locks, so this looks at what Postgres is sent."""
+        sent: list[str] = []
+
+        def note(connection, statement, *_: object) -> None:
+            if isinstance(statement, Delete) and statement.table is DRAFTS:
+                sent.append(str(statement.compile(dialect=postgresql.dialect())))
+
+        event.listen(ENGINE, "before_execute", note)
+        self.addCleanup(event.remove, ENGINE, "before_execute", note)
+        purge_expired_records()
+        [query] = sent
+        self.assertIn("FOR UPDATE SKIP LOCKED", query)
+
     def test_the_job_worker_does_it_when_it_starts(self) -> None:
         async def start() -> None:
             worker = JobWorker(poll_seconds=60, handlers={})
@@ -139,8 +174,8 @@ class CleanupTest(DraftsCase):
         with patch.dict(os.environ, {"AGENT_JOBS_ENABLED": "true"}):
             asyncio.run(start())
         self.assertEqual(_counts()["draft_profiles"], 0)
-        [event] = list_audit_events()
-        self.assertEqual((event["action"], event["detail"]["draft_profiles"]), ("retention.purge", 1))
+        [row] = list_audit_events()
+        self.assertEqual((row["action"], row["detail"]["draft_profiles"]), ("retention.purge", 1))
 
 
 class DataScriptsTest(DraftsCase):
