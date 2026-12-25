@@ -17,6 +17,7 @@ from .agent_jobs import JOB_DONE, JOB_FAILED
 from .conversations import TEMPORARY_CHAT_HOURS, delete_stale_temporary_conversations
 from .database import ENGINE
 from .debug_scrub import scrub_debug_records
+from .realtime_events import purge_realtime_events
 from .share import drop_card_lines_with_dead_sources, purge_ended_share_chats
 from .schema import (
     agent_context_snapshots,
@@ -29,7 +30,6 @@ from .schema import (
     channel_bursts,
     channel_seen_messages,
     live_presence,
-    realtime_events,
     data_point_extraction_debug,
     memory_batch_failures,
 )
@@ -71,12 +71,13 @@ def purge_expired_records() -> dict[str, int]:
         ("channel_bursts", channel_bursts, now - timedelta(days=1), ()),
         ("channel_seen_messages", channel_seen_messages, now - timedelta(days=2), ()),
         ("live_presence", live_presence, now - timedelta(days=1), ()),
-        ("realtime_events", realtime_events, now - timedelta(hours=1), ()),
     ):
         with ENGINE.begin() as connection:
             deleted[name] = connection.execute(
                 table.delete().where(table.c.created_at < cutoff, *extra)
             ).rowcount or 0
+    # The realtime reader does this every few minutes; here for a server that runs without one.
+    deleted["realtime_events"] = purge_realtime_events()
     with ENGINE.begin() as connection:
         deleted["batch_failures"] = connection.execute(
             memory_batch_failures.delete().where(memory_batch_failures.c.updated_at < job_cutoff)

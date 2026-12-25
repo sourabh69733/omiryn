@@ -48,7 +48,7 @@ How it works:
     - *The vibe scripts* say "changed meanwhile", not "written", when the proof was gone and nothing was saved.
     - *Draft profiles* (2026-12-25, the user's choice) go with a clear, in every status: a model writes them from a chat (the old `/extract` route), and nothing in the row reliably tells those from one that was sent in. The route saves its draft only while the chat is there, and answers 409 when it was deleted meanwhile. *Not covered:* a draft does not know its chat, so deleting only that chat, or a message or upload the draft was made from, leaves the draft, also when that happens while the model writes it. It goes with a clear or the account.
     - *After a clear* everything works as for a new user: a chat started right after it is a source like any other.
-    - *Not covered:* pairs that were saved before the clear stay, as before, with what they quote. One that was only judged and never proposed can still be used for a week, if the user is ready to match again by then. A clear also leaves, for about an hour, `realtime_events`, which carry new messages between servers.
+    - *Not covered:* pairs that were saved before the clear stay, as before, with what they quote. One that was only judged and never proposed can still be used for a week, if the user is ready to match again by then. `realtime_events`, which carry new messages between servers, hold no text: see docs/specs/2026-12-25-realtime-events-without-text.md.
 Checks (each is pass or fail):
   1. After deleting a memory, rejecting it, deleting its message, deleting its chat, or switching off "In chats", the card a reply reads no longer holds it, and a rebuild is queued.
   2. A card written by a rebuild or run that began before the forget is not saved.

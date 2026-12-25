@@ -64,6 +64,33 @@ def conversation_event(
     )
 
 
+def message_created_event(conversation_id: str, message_index: int, message: dict[str, Any]) -> RealtimeEvent:
+    """A message of a chat, as the app shows it. Built here for the instance that saved it and for
+    the ones that load it from the chat, so both push the same."""
+    return conversation_event(
+        "message.created",
+        conversation_id,
+        sequence=message_index,
+        payload={
+            "conversation_id": conversation_id,
+            "message_index": message_index,
+            "message": {
+                **{key: message.get(key) for key in ("role", "content", "created_at", "delivery_status")},
+                **{key: message[key] for key in ("client_id", "reply_to", "reaction", "open_page") if message.get(key)},
+            },
+        },
+    )
+
+
+def user_reaction_event(conversation_id: str, message_index: int, message: dict[str, Any]) -> RealtimeEvent:
+    """The user's emoji on this message of Omi's, or that there is none any more."""
+    return conversation_event(
+        "message.user_reaction",
+        conversation_id,
+        payload={"conversation_id": conversation_id, "message_index": message_index, "user_reaction": message.get("user_reaction")},
+    )
+
+
 def user_event(
     event_type: str,
     user_id: str,

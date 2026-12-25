@@ -27,7 +27,7 @@ from agent.runtime.steps import visible_reply
 from agent.safety import without_helpline_notes
 from agent.shared.clock import utc_now
 from agent.shared.timeline import day_part, humanize_gap, parse_time, relative_day, user_zone
-from realtime import conversation_event, realtime_hub
+from realtime import conversation_event, message_created_event, realtime_hub
 from storage import (
     channel_link_for_user,
     get_conversation,
@@ -458,23 +458,7 @@ async def deliver_messages_report(
     if not stored or not added:
         return Delivery(False)
     for index, message in enumerate(new_messages, start=expected_count):
-        await realtime_hub.publish(
-            conversation_event(
-                "message.created",
-                conversation_id,
-                sequence=index,
-                payload={
-                    "conversation_id": conversation_id,
-                    "message_index": index,
-                    "message": {
-                        "role": "assistant",
-                        "content": message["content"],
-                        "created_at": message["created_at"],
-                        "delivery_status": None,
-                    },
-                },
-            )
-        )
+        await realtime_hub.publish(message_created_event(conversation_id, index, message))
     reached, sent = await send_bubbles_on_channel(user_id, stored, [str(m.get("content") or "") for m in new_messages])
     return Delivery(True, reached, sent)
 

@@ -41,7 +41,7 @@ from agent.safety import (
 from agent.shared.clock import utc_now, utc_now_iso
 from agent.shared.timeline import message_time, parse_time
 from agent.providers import agent_runtime_status
-from realtime import conversation_event, realtime_hub
+from realtime import message_created_event, realtime_hub, user_reaction_event
 from security.auth import CurrentUser
 from storage import (
     burst_open,
@@ -201,28 +201,8 @@ async def _publish_new_messages(
 
 async def _publish_messages(conversation: AgentConversation, indexes: Iterable[int]) -> None:
     for message_index in indexes:
-        message = conversation.messages[message_index]
-        await realtime_hub.publish(
-            conversation_event(
-                "message.created",
-                conversation.id,
-                sequence=message_index,
-                payload={
-                    "conversation_id": conversation.id,
-                    "message_index": message_index,
-                    "message": {
-                        "role": message.get("role"),
-                        "content": message.get("content"),
-                        "created_at": message.get("created_at"),
-                        "delivery_status": message.get("delivery_status"),
-                        **({"client_id": message["client_id"]} if message.get("client_id") else {}),
-                        **({"reply_to": message["reply_to"]} if message.get("reply_to") else {}),
-                        **({"reaction": message["reaction"]} if message.get("reaction") else {}),
-                        **({"open_page": message["open_page"]} if message.get("open_page") else {}),
-                    },
-                },
-            )
-        )
+        await realtime_hub.publish(message_created_event(conversation.id, message_index, conversation.messages[message_index]))
+
 
 async def save_web_message(
     conversation: AgentConversation,
@@ -289,13 +269,7 @@ async def set_user_reaction(
     _change_messages(conversation, user, change)
     if not found:
         raise HTTPException(status_code=404, detail="Message not found.")
-    await realtime_hub.publish(
-        conversation_event(
-            "message.user_reaction",
-            conversation.id,
-            payload={"conversation_id": conversation.id, "message_index": index, "user_reaction": emoji},
-        )
-    )
+    await realtime_hub.publish(user_reaction_event(conversation.id, index, {"user_reaction": emoji}))
 
 
 def mark_retry_sending(conversation: AgentConversation, user: CurrentUser) -> None:
