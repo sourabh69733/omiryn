@@ -324,6 +324,7 @@ def _clear_ruling(verdict: Any, n: int) -> bool:
         and verdict.get("asks") in (PERSON, ASSISTANT, NOBODY)
         and ruling.get("about") in (PERSON, ASSISTANT, NOBODY)
         and isinstance(ruling.get("lines"), list)
+        and _says_fit(ruling)
         and isinstance(ruling.get("needs"), list)
         and _says_extra(ruling)
     )
@@ -334,11 +335,21 @@ def _says_extra(ruling: dict[str, Any]) -> bool:
     return "extra" in ruling and (ruling["extra"] is None or isinstance(ruling["extra"], str))
 
 
+def _says_fit(ruling: dict[str, Any]) -> bool:
+    """Whether the checker said how the sentence stands to the lines it names. With no lines
+    there is nothing to compare."""
+    fit = ruling.get("fit")
+    return isinstance(fit, str) and fit in ("same", "less", "more", "opposite") or fit is None and "fit" in ruling and not ruling.get("lines")
+
+
 def _fault(sentence: Sentence, ruling: dict[str, Any], card_text: dict[str, str], fact_text: dict[str, str], name: str) -> str | None:
     """Why one sentence cannot be shown, None when it may."""
     lines, about = ruling.get("lines"), ruling.get("about")
-    if not isinstance(lines, list) or about not in (PERSON, ASSISTANT, NOBODY) or not _says_extra(ruling):
+    if not isinstance(lines, list) or about not in (PERSON, ASSISTANT, NOBODY) or not _says_extra(ruling) or not _says_fit(ruling):
         return "check_failed"
+    if ruling["fit"] in ("more", "opposite"):
+        # Says more than the lines it names or goes against them, whatever is reported next to it.
+        return "not_on_card"
     if (ruling["extra"] or "").strip().casefold() not in ("", "null", "none"):
         # Says more than the lines do.
         return "not_on_card"

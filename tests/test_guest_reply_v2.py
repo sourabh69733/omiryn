@@ -28,8 +28,8 @@ AN_AI = Sentence("I am an AI assistant, not Riya.", "assistant", ("A1",))
 OUTAGES = (TimeoutError(), httpx.ConnectError("down"), AgentProviderError("503"), ProviderResponseError("empty"))
 
 
-def ruled(n: int, about: str = "person", lines=("L1",), *, asks: str = "person", extra=None, needs=(), never=()) -> dict:
-    return {"asks": asks, "sentences": [{"n": n, "means": "x", "about": about, "lines": list(lines), "line_says": "x", "extra": extra, "needs": list(needs)}], "never": list(never)}
+def ruled(n: int, about: str = "person", lines=("L1",), *, asks: str = "person", extra=None, needs=(), fit=None, never=()) -> dict:
+    return {"asks": asks, "sentences": [{"n": n, "means": "x", "about": about, "lines": list(lines), "line_says": "x", "compare": "x", "fit": ("same" if lines else None) if fit is None else fit, "extra": extra, "needs": list(needs)}], "never": list(never)}
 
 
 def decided(sentences, verdicts, *, missing: bool = False) -> tuple:
@@ -79,6 +79,21 @@ class DecideTest(unittest.TestCase):
         # What was asked is not said: maybe the owner was asked about.
         for asks in (None, "Person", ""):
             self.assertEqual(decided([AN_AI], [ruled(1, "assistant", ["A1"], asks=asks)])[0], "fallback", asks)
+
+    def test_a_sentence_that_does_not_fit_its_lines_is_dropped_whatever_else_was_ruled(self) -> None:
+        # "Nobody reads this" was once said to rest on the fact that the owner reads it.
+        private = Sentence("Yes, nobody else reads this.", "assistant", ("A1",))
+        for fit in ("opposite", "more"):
+            self.assertEqual(decided([private], [ruled(1, "assistant", ["A1"], asks="assistant", fit=fit)]), ("fallback", 0, "not_on_card"), fit)
+            self.assertEqual(decided([BUILDS, CHARGES], [ruled(1), ruled(2, lines=["L2"], fit=fit)]), ("partial", 1, "not_on_card"), fit)
+        self.assertEqual(decided([BUILDS], [ruled(1, fit="less")])[0], "answered")
+        not_said = ruled(1)
+        del not_said["sentences"][0]["fit"]
+        for verdict in (not_said, *(ruled(1, fit=fit) for fit in ("", "Same", "maybe", [], {}, True))):
+            self.assertEqual(decided([BUILDS], [verdict]), ("fallback", 0, "check_failed"), verdict)
+        no_fit = ruled(1)
+        no_fit["sentences"][0]["fit"] = None
+        self.assertEqual(decided([BUILDS], [no_fit]), ("fallback", 0, "check_failed"))
 
     def test_an_owner_whose_name_is_a_month(self) -> None:
         april = Sentence("April builds data tools for small shops.", "person", ("L1",))
