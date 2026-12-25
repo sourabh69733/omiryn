@@ -334,8 +334,11 @@ async def link_log(link_id: str, user: CurrentUser = Depends(require_user)) -> d
                 "n": index,
                 "question": turn.get("question"),
                 "answer": turn.get("answer"),
-                "answered": turn.get("outcome") == "answered",
-                # Why the card did not answer. The visitor never sees this.
+                # Small talk is answered too, but says nothing about the owner: nothing to mark.
+                "answered": turn.get("outcome") in ("answered", "partial", "talk"),
+                "partial": turn.get("outcome") == "partial",
+                "can_flag": turn.get("outcome") in ("answered", "partial"),
+                # Why the card did not answer, or not all of it. The visitor never sees this.
                 "reason": turn.get("reason"),
                 "at": turn.get("at"),
                 "flagged": bool(turn.get("flagged")),
@@ -405,6 +408,8 @@ def _question_payloads(user_id: str, questions: list[dict[str, object]]) -> list
             **{key: value for key, value in question.items() if key != "session_id"},
             "link_label": links.get(question["link_id"], {}).get("label"),
             "context": links.get(question["link_id"], {}).get("context"),
+            # Whether the visitor can still open the link and read an answer.
+            "link_open": links.get(question["link_id"], {}).get("state") in ("active", "full"),
             # The card line written from this answer, if the owner added one.
             "card_line_id": on_card.get(question["id"]),
         }
