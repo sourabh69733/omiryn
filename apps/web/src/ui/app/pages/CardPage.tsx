@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronLeft, Copy, ExternalLink, MessagesSquare, Pencil, Search, Sparkles } from "lucide-react";
 import { apiFetch } from "../../../lib/api";
 import { Notice, StateView } from "../StateView";
@@ -106,11 +106,31 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
   }
   useEffect(load, []);
 
+  // Links end and questions arrive while the page is open. They are read again when the owner
+  // comes back to the tab; what was read before something was changed here is not used, and a
+  // failed read leaves what is on screen.
+  const changes = useRef(0);
+  async function refresh() {
+    const before = changes.current;
+    const [owned, passed] = await Promise.all([loadLinks(apiFetch), loadQuestions(apiFetch)]);
+    if (changes.current !== before) return;
+    if (owned.ok) setLinks(owned.value.links);
+    if (passed.ok) setQuestions(passed.value);
+  }
+  useEffect(() => {
+    if (view !== "ready") return;
+    const back = () => { if (document.visibilityState === "visible") void refresh(); };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [view]);
+
   async function run<T>(key: string, work: Promise<Result<T>>, done: (value: T) => void) {
+    changes.current += 1;
     setBusy(key);
     setNote(null);
     setAsking(null);
     const result = await work;
+    changes.current += 1;
     setBusy(null);
     if (result.ok) done(result.value);
     else setNote({ at: key, tone: "error", text: result.message });
@@ -199,8 +219,12 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
     });
   }
   const stopped = (link: OwnerLink): OwnerLink => ({ ...link, state: link.state === "expired" ? "expired" : "revoked", path: null });
-  const stop = (link: OwnerLink) =>
-    run(`link:${link.id}`, stopLink(apiFetch, link.id), () => setLinks((current) => current.map((item) => (item.id === link.id ? stopped(item) : item))));
+  const stop = async (link: OwnerLink) => {
+    const work = stopLink(apiFetch, link.id);
+    await run(`link:${link.id}`, work, () => setLinks((current) => current.map((item) => (item.id === link.id ? stopped(item) : item))));
+    // Most likely it had ended already: show how it stands now.
+    if (!(await work).ok) await refresh();
+  };
   const stopAll = () => run("links", stopAllLinks(apiFetch), () => setLinks((current) => current.map((item) => (item.path ? stopped(item) : item))));
 
   async function copy(link: OwnerLink, address: string) {
@@ -437,7 +461,7 @@ export function CardPage({ onProfile }: { onProfile: () => void }) {
 
       <CardInbox
         questions={questions}
-        onChange={setQuestions}
+        onChange={(change) => { changes.current += 1; setQuestions(change); }}
         onLine={(line) => setLines((current) => [...current, line])}
         maxChars={limits.maxChars}
         fallbackContext={tab}

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Flag } from "lucide-react";
 import { apiFetch } from "../../../lib/api";
 import { Notice } from "../StateView";
-import { agoText, chatSummary, flagAnswer, loadLog, passedOnNote, unansweredNote, type LogChat, type LogTurn, type OwnerLink } from "../card";
+import { agoText, chatSummary, flagAnswer, loadLog, partialNote, passedOnNote, unansweredNote, type LogChat, type LogTurn, type OwnerLink } from "../card";
 
 // What visitors asked on one link and what the AI told them. The owner can mark an answer as
 // wrong; that changes nothing for the visitor, it is the owner's own note that the card needs
@@ -55,13 +55,16 @@ export function CardLog({ link }: { link: Pick<OwnerLink, "id" | "label"> }) {
                   {turn.answered ? (
                     <>
                       <p className="cd-turn-a">{turn.answer}</p>
+                      {turn.partial ? <p className="cd-turn-note">{[partialNote(turn), passed].filter(Boolean).join(" ")}</p> : null}
                       <div className="cd-line-foot">
                         <span className="cd-source">{turn.flagged ? "You marked this as wrong." : agoText(turn.at, now)}</span>
-                        <span className="cd-actions">
-                          <button type="button" className="cd-btn is-quiet" aria-pressed={turn.flagged} onClick={() => void mark(chat, turn, !turn.flagged)} disabled={busy === key}>
-                            {turn.flagged ? "Undo" : <><Flag aria-hidden="true" />Mark as wrong</>}
-                          </button>
-                        </span>
+                        {turn.can_flag ? (
+                          <span className="cd-actions">
+                            <button type="button" className="cd-btn is-quiet" aria-pressed={turn.flagged} onClick={() => void mark(chat, turn, !turn.flagged)} disabled={busy === key}>
+                              {turn.flagged ? "Undo" : <><Flag aria-hidden="true" />Mark as wrong</>}
+                            </button>
+                          </span>
+                        ) : null}
                       </div>
                       {turn.flagged ? <p className="cd-hint">If a line on your card led to this, edit or remove that line.</p> : null}
                     </>

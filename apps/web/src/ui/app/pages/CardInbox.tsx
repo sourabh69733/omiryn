@@ -5,6 +5,7 @@ import { Notice } from "../StateView";
 import {
   MAX_ANSWER,
   addLine,
+  answerReach,
   agoText,
   answerQuestion,
   askedBy,
@@ -19,7 +20,8 @@ import {
 
 type Props = {
   questions: InboxQuestion[];
-  onChange: (questions: InboxQuestion[]) => void;
+  /** Change the questions as they are now, not as they were when a call was sent. */
+  onChange: (change: (current: InboxQuestion[]) => InboxQuestion[]) => void;
   /** A card line was written from an answer. */
   onLine: (line: CardLine) => void;
   maxChars: number;
@@ -42,7 +44,7 @@ export function CardInbox({ questions, onChange, onLine, maxChars, fallbackConte
   if (!open.length && !answered.length) return null;
   const now = new Date();
   const noteAt = (id: string) => (note?.at === id ? <Notice tone={note.tone}>{note.text}</Notice> : null);
-  const replace = (next: InboxQuestion) => onChange(questions.map((question) => (question.id === next.id ? next : question)));
+  const replace = (next: InboxQuestion) => onChange((current) => current.map((question) => (question.id === next.id ? next : question)));
 
   async function send(event: FormEvent, question: InboxQuestion) {
     event.preventDefault();
@@ -56,7 +58,7 @@ export function CardInbox({ questions, onChange, onLine, maxChars, fallbackConte
     if (!result.ok) { setNote({ at: question.id, tone: "error", text: result.message }); return; }
     replace(result.value);
     setShowAnswered(true);
-    setNote({ at: question.id, tone: "success", text: "Sent. They see it when they open your link again." });
+    setNote({ at: question.id, tone: "success", text: answerReach(result.value).after });
   }
 
   async function drop(question: InboxQuestion) {
@@ -91,7 +93,7 @@ export function CardInbox({ questions, onChange, onLine, maxChars, fallbackConte
         <h2 id="cd-inbox-title">Questions for you</h2>
         {open.length ? <span className="cd-badge">{open.length} waiting</span> : null}
       </div>
-      <p className="cd-hint">A visitor asked something your card does not cover and passed it on. Your answer goes to that visitor only. They see it when they open your link again.</p>
+      <p className="cd-hint">A visitor asked something your card does not cover and passed it on. Your answer goes to that visitor only. They can read it if they open your link again in the same browser, while it runs.</p>
 
       {open.length ? (
         <ul className="cd-lines">
@@ -102,6 +104,7 @@ export function CardInbox({ questions, onChange, onLine, maxChars, fallbackConte
               <li key={question.id} className="cd-line">
                 <span className="cd-source">{meta(question)}</span>
                 <p className="cd-line-text">{question.question}</p>
+                {answerReach(question).before ? <p className="cd-hint">{answerReach(question).before}</p> : null}
                 <form className="cd-line-edit" onSubmit={(event) => void send(event, question)}>
                   <label className="sr-only" htmlFor={`cd-answer-${question.id}`}>Your answer</label>
                   <textarea id={`cd-answer-${question.id}`} value={draft} maxLength={MAX_ANSWER} rows={2} placeholder="Your answer, in your own words" onChange={(event) => setDrafts((current) => ({ ...current, [question.id]: event.target.value }))} />
