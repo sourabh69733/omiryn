@@ -134,6 +134,8 @@ _STOP = {
 _MORNING = {"morning", "subah", "savere", "subha", "सुबह"}
 _EVENING = {"evening", "afternoon", "shaam", "sham", "dopahar", "dopehar", "शाम", "दोपहर"}
 _NIGHT = {"night", "raat", "रात"}
+_UP_TO_HOUR = {"before", "after", "till", "until"}
+_BEFORE_HOUR = {"before", "after", "by", "around", "about", "at", "from", "till", "until"}
 
 _MONTHS = _table(
     "january: jan janvari janwari जनवरी | february: feb farvari फरवरी फ़रवरी | april: apr aprail अप्रैल | june: joon जून"
@@ -372,11 +374,13 @@ def _unit(tokens: list[str | Decimal], at: int, value: Decimal) -> tuple[str | N
 
 
 def _part_of_day(tokens: list[str | Decimal], start: int, end: int, value: Decimal, unit: str | None) -> str | None:
-    """ "shaam 5 baje" and "5 in the evening" are 5 pm."""
+    """ "shaam 5 baje", "5 in the evening" and "in the evening before 5" are 5 pm."""
     if unit == "oclock":
         near = [*tokens[max(0, start - 3) : start], *tokens[end : end + 3]]
     else:
         near = tokens[end + 2 : end + 3] if tokens[end : end + 2] == ["in", "the"] else tokens[end + 1 : end + 2] if tokens[end : end + 1] == ["at"] else []
+        if not near and start >= 2 and tokens[start - 1] in _BEFORE_HOUR:
+            near = tokens[start - 2 : start - 1]
     for one in near:
         if one in _MORNING:
             return "am"
@@ -384,6 +388,9 @@ def _part_of_day(tokens: list[str | Decimal], start: int, end: int, value: Decim
             return "pm"
         if one in _NIGHT:
             return "am" if value < 6 or value >= 12 else "pm"
+    if unit is None and value <= 12 and start and tokens[start - 1] in _UP_TO_HOUR and (end >= len(tokens) or tokens[end] in _STOP - _TO):
+        # "before nine", with nothing after it that it could count.
+        return "oclock"
     return unit
 
 
