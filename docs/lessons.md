@@ -369,3 +369,12 @@ What broke: realtime rows, with the message text in plain JSON, were to go after
 Fix: tests/test_realtime_fanout.py::NoTextTest::test_rows_go_after_an_hour_and_text_of_old_instances_after_a_minute
 Rule: a table that passes news between instances holds ids, never a second copy of private text; and a lifetime is only as short as the run that enforces it
 ```
+
+### A delete that only marked the row
+
+```text
+2026-12-25 | found in: review
+What broke: `DELETE /api/drafts/{id}` set the status to "deleted" and kept a profile written from someone's chats, in plain JSON; deleting the chat kept it too
+Fix: tests/test_draft_profiles_removed.py::CleanupTest::test_every_draft_goes_and_nothing_else
+Rule: a delete removes the text, and what a model writes from a chat is stored with a link to it, so it can go with it
+```

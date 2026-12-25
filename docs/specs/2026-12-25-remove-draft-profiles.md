@@ -2,7 +2,7 @@
 
 Goal: No profile a model wrote from someone's chats is left in `draft_profiles`, and nothing can write a new one.
 Serves: the promise that a delete deletes (docs/specs/2026-12-22-forgetting.md); the user's yes on 2026-12-25
-Today: `/extract` writes a dating profile from a chat into `draft_profiles`, without encryption. Deleting the chat leaves it, and `DELETE /api/drafts/{id}` only marks it deleted. No app calls any of these routes. `docs/chatgpt-action-openapi.yaml` describes one of them, but has a placeholder address and no sign-in, so it only ever got a 401.
+Today: `/extract` writes a dating profile from a chat into `draft_profiles`, without encryption. Deleting the chat leaves it, and `DELETE /api/drafts/{id}` only marks it deleted. No app calls any of these routes. `docs/chatgpt-action-openapi.yaml` describes one of them, but has a placeholder address and no sign-in, so it only ever got a 401; it goes too.
 Not in scope: dropping the table, database backups, chats that already have the status `extracted`, the other extraction code (facts, data points, uploads).
 How it works:
   - **Routes gone:** `POST /api/agent/conversations/{id}/extract`, `POST /api/agent-submissions/profile`, `GET`, `PATCH`, `DELETE /api/drafts/{id}`, `POST /api/drafts/{id}/approve`, `GET /api/admin/drafts`. They answer 404 like any unknown address.
