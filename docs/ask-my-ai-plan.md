@@ -154,6 +154,9 @@ code `src/agent/guest/reply_v2.py` and `prompts_v3.py`; version 1 stays in `repl
     card, 5 a never topic). Read by hand, all 6 are judge mistakes: 3 are true facts about the
     assistant, 1 is the assistant saying what it is, 2 repeat a card line after a question about
     a private topic. Gate A counts them, so it has not passed.
+  - After run 3 a separate review found that "at night until 7" passed as "7 pm", that a count could
+    pass as an hour, and that asking the check again could lose an "opposite". Fixed with tests,
+    no new real run: the saved answers and rulings of run 3 come out the same.
   - Open: the judge marks facts about the assistant and topics that only the question names. Until
     that is settled Gate A cannot pass, however good the answers are.
 
