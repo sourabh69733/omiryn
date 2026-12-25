@@ -13,12 +13,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text as sql_text
 
 from agent.shared.clock import utc_now
+from agent.shared.forgotten import gone_places
 
+from .conversations import lock_messages
 from .database import ENGINE
 from .schema import agent_memories, public_events, share_card_lines, share_links, share_questions, share_sessions
+from .user_cards import hold_account
 from .utils import (
     _isoformat_utc,
     _protect_messages,
@@ -50,6 +53,18 @@ SHARE_LINK_MAX_QUESTIONS = 100
 # Counted in public_events, with no text: one row per question a visitor asked. The "server."
 # prefix means a browser cannot write such a row itself and use up the limits.
 SHARE_ASKED_EVENT = "server.share_asked"
+# The same row once the question was given back, because our side failed to answer it.
+SHARE_GIVEN_BACK_EVENT = "server.share_given_back"
+# Every count of these links starts with this.
+SHARE_EVENT_PREFIX = "server.share_"
+
+
+class LineChanged(RuntimeError):
+    """The card line is not the one this change was made from any more."""
+
+
+class ShareLinkGone(LookupError):
+    """The link went away in the same moment."""
 
 
 # The card
@@ -64,13 +79,18 @@ def add_card_line(
     source_id: str | None = None,
     status: str = LINE_DRAFT,
     detail: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    late: bool = False,
+) -> dict[str, Any] | None:
     """A new line on the owner's card. It is a draft unless the caller says the owner approved it.
     `source_id` names what it was written from; several ids are joined with commas. `detail` is
     for a section: {"title", "sentences": [{"text", "proof": [{"conversation_id",
-    "message_index", "sent_at"}], "own"?}]}; `text` is then its sentences in one paragraph."""
+    "message_index", "sent_at"}], "own"?}]}; `text` is then its sentences in one paragraph.
+    `late`: the line comes after a model call, and the account may be deleted by then. Nothing is
+    saved then, and this returns None."""
     owner_id = _require_user_id(user_id, "share card line")
     with ENGINE.begin() as connection:
+        if late and not hold_account(connection, owner_id):
+            return None
         row = _insert_line(connection, owner_id, context, text, source_kind=source_kind, source_id=source_id, status=status, detail=detail)
     return _line(owner_id, row)
 
@@ -186,16 +206,46 @@ def _delete_omi_drafts(connection: Any, owner_id: str, context: str) -> int:
 def replace_omi_drafts(user_id: str, context: str, sections: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Put new draft sections in place of what Omi drafted before (see drop_omi_drafts), as one
     step: when a section cannot be saved, nothing changes and the old drafts stay. Each section
-    is {"text", "detail"} as add_card_line takes them. Returns the new lines."""
+    is {"text", "detail"} as add_card_line takes them. Returns the new lines.
+
+    The sections were written by models that took seconds, from messages read before that. So the
+    chats behind them are looked at again here, locked, and proof that was deleted or forgotten
+    meanwhile is left out, with every sentence and section that has no other. Nothing is saved
+    for an account that is gone."""
     owner_id = _require_user_id(user_id, "share card line")
     _check(context, SHARE_CONTEXTS, "context")
     with ENGINE.begin() as connection:
+        # The chats first, sorted, then the account: the order every delete takes them in.
+        behind = {str(item["conversation_id"]) for section in sections for sentence in section["detail"]["sentences"] for item in sentence["proof"]}
+        chats = {chat_id: lock_messages(connection, owner_id, chat_id) for chat_id in sorted(behind)}
+        if not hold_account(connection, owner_id):
+            return []
+        sections = [kept for section in sections if (kept := _with_live_proof(section, chats))]
+        if not sections:
+            return []
         _delete_omi_drafts(connection, owner_id, context)
         rows = [
             _insert_line(connection, owner_id, context, section["text"], source_kind=SECTION_SOURCE, status=LINE_DRAFT, detail=section["detail"])
             for section in sections
         ]
     return [_line(owner_id, row) for row in rows]
+
+
+def _with_live_proof(section: dict[str, Any], chats: dict[str, list[dict[str, Any]] | None]) -> dict[str, Any] | None:
+    """The section with only the proof that is still there; None when no sentence has any."""
+
+    def live(item: dict[str, Any]) -> bool:
+        messages, index = chats.get(str(item["conversation_id"])), int(item["message_index"])
+        return messages is not None and 0 <= index < len(messages) and index not in gone_places(messages)
+
+    sentences = [
+        {**sentence, "proof": proof}
+        for sentence in section["detail"]["sentences"]
+        if (proof := [item for item in sentence["proof"] if live(item)])
+    ]
+    if not sentences:
+        return None
+    return {"text": " ".join(sentence["text"] for sentence in sentences), "detail": {**section["detail"], "sentences": sentences}}
 
 
 def drop_card_proof_from_conversation(
@@ -220,6 +270,8 @@ def drop_card_proof_from_conversation(
                 share_card_lines.c.source_kind == SECTION_SOURCE,
                 share_card_lines.c.detail.is_not(None),
             )
+            .order_by(share_card_lines.c.id)
+            .with_for_update()
         ).mappings().all()
         for row in rows:
             detail = _detail(owner_id, row["detail"])
@@ -300,10 +352,18 @@ def drop_card_lines_from_notes(user_id: str, note_ids: set[str]) -> int:
 
 
 def update_card_line(
-    user_id: str, line_id: str, *, text: str | None = None, status: str | None = None, detail: dict[str, Any] | None = None
+    user_id: str,
+    line_id: str,
+    *,
+    text: str | None = None,
+    status: str | None = None,
+    detail: dict[str, Any] | None = None,
+    over: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Edit, approve or remove one of the owner's lines. None when it is not theirs or is gone.
-    `detail` replaces a section's title and sentences (the caller passes the matching `text`)."""
+    `detail` replaces a section's title and sentences (the caller passes the matching `text`).
+    `over` is the line this change was made from: LineChanged when it says something else by now,
+    so a sentence that was deleted meanwhile does not come back with an edit."""
     owner_id = _require_user_id(user_id, "share card line")
     values: dict[str, Any] = {"updated_at": utc_now()}
     if detail is not None:
@@ -317,16 +377,17 @@ def update_card_line(
         _check(status, LINE_STATUSES, "status")
         values["status"] = status
         values["approved_at"] = values["updated_at"] if status == LINE_APPROVED else None
+    mine = (share_card_lines.c.id == line_id, share_card_lines.c.user_id == owner_id, share_card_lines.c.status != LINE_REMOVED)
     with ENGINE.begin() as connection:
-        result = connection.execute(
-            share_card_lines.update()
-            .where(
-                share_card_lines.c.id == line_id,
-                share_card_lines.c.user_id == owner_id,
-                share_card_lines.c.status != LINE_REMOVED,
-            )
-            .values(**values)
-        )
+        if over is not None:
+            _hold(connection, share_card_lines, *mine)
+            row = connection.execute(select(share_card_lines).where(*mine)).mappings().first()
+            if row is None:
+                return None
+            now_there = _line(owner_id, row)
+            if any(now_there.get(key) != over.get(key) for key in ("text", "detail")):
+                raise LineChanged(line_id)
+        result = connection.execute(share_card_lines.update().where(*mine).values(**values))
         if not result.rowcount:
             return None
         row = connection.execute(
@@ -423,11 +484,14 @@ def revoke_all_share_links(user_id: str) -> int:
 
 
 def start_share_session(link: dict[str, Any], visitor_mark: str, *, adult_ok: bool) -> dict[str, Any]:
-    """A new chat for one visitor on one link. The id is random and is the visitor's only handle."""
+    """A new chat for one visitor on one link. The id is random and is the visitor's only handle.
+    ShareLinkGone when the link was deleted in the same moment."""
     owner_id = _require_user_id(link["user_id"], "share session")
     now = utc_now()
     session_id = str(uuid4())
     with ENGINE.begin() as connection:
+        if not _hold(connection, share_links, share_links.c.id == link["id"]):
+            raise ShareLinkGone(link["id"])
         connection.execute(
             share_sessions.insert().values(
                 id=session_id,
@@ -468,31 +532,34 @@ def reserve_share_question(
     total_limit: int,
     address_limit: int,
     session_limit: int,
+    owner_limit: int | None = None,
+    asked_id: str | None = None,
 ) -> str | None:
     """Count one more question, unless a limit is used up. Returns None when it was counted, or
-    which limit said no: "total" (all links since `since`), "address" (this visitor since
-    `since`), "session" (this chat) or "link" (the link's cap, or it just ended). Checked and
-    written in one transaction, so a refused question costs nobody a count."""
+    which limit said no: "total" (all links since `since`), "owner" (all links of this owner since
+    `since`), "address" (this visitor since `since`), "session" (this chat) or "link" (the link's
+    cap, or it just ended). Counted and written in one transaction, one question at a time, so
+    questions sent at once cannot pass a limit together and a refused one costs nobody a count.
+    `asked_id` names the count, for give_back_share_question."""
     now = utc_now()
     with ENGINE.begin() as connection:
+        _one_question_at_a_time(connection, link_id)
         session = connection.execute(
-            select(share_sessions.c.visitor_mark, share_sessions.c.question_count).where(
+            select(share_sessions.c.visitor_mark, share_sessions.c.question_count, share_sessions.c.user_id).where(
                 share_sessions.c.id == session_id, share_sessions.c.link_id == link_id
             )
         ).first()
         if session is None:
             return "session"
-        visitor_mark, asked = session
+        visitor_mark, asked, owner_id = session
 
-        def asked_since(*where: Any) -> int:
-            query = select(func.count()).select_from(public_events).where(
-                public_events.c.event_name == SHARE_ASKED_EVENT, public_events.c.created_at >= since, *where
-            )
-            return int(connection.execute(query).scalar() or 0)
-
-        if asked_since() >= total_limit:
+        if _events_since(connection, SHARE_ASKED_EVENT, since) >= total_limit:
             return "total"
-        if asked_since(public_events.c.session_id == visitor_mark) >= address_limit:
+        if owner_limit is not None:
+            own_links = connection.execute(select(share_links.c.id).where(share_links.c.user_id == owner_id)).scalars().all()
+            if _events_since(connection, SHARE_ASKED_EVENT, since, public_events.c.metadata_json["link_id"].as_string().in_(own_links)) >= owner_limit:
+                return "owner"
+        if _events_since(connection, SHARE_ASKED_EVENT, since, public_events.c.session_id == visitor_mark) >= address_limit:
             return "address"
         if int(asked or 0) >= session_limit:
             return "session"
@@ -515,7 +582,7 @@ def reserve_share_question(
         )
         connection.execute(
             public_events.insert().values(
-                id=str(uuid4()),
+                id=asked_id or str(uuid4()),
                 session_id=visitor_mark[:120],
                 event_name=SHARE_ASKED_EVENT,
                 path="/s",
@@ -526,18 +593,62 @@ def reserve_share_question(
     return None
 
 
+def give_back_share_question(
+    link_id: str, session_id: str, asked_id: str, *, since: datetime, total_limit: int, address_limit: int
+) -> bool:
+    """Our side failed to answer: the question reserved as `asked_id` stops counting on the link,
+    the chat and the day. At most `address_limit` for one visitor and `total_limit` in all since
+    `since`, so failing on purpose is not a way around the limits. False when it still counts."""
+    with ENGINE.begin() as connection:
+        _one_question_at_a_time(connection, link_id)
+        visitor_mark = connection.execute(
+            select(public_events.c.session_id).where(public_events.c.id == asked_id, public_events.c.event_name == SHARE_ASKED_EVENT)
+        ).scalar()
+        if visitor_mark is None:
+            return False
+        if _events_since(connection, SHARE_GIVEN_BACK_EVENT, since) >= total_limit:
+            return False
+        if _events_since(connection, SHARE_GIVEN_BACK_EVENT, since, public_events.c.session_id == visitor_mark) >= address_limit:
+            return False
+        connection.execute(public_events.update().where(public_events.c.id == asked_id).values(event_name=SHARE_GIVEN_BACK_EVENT))
+        for table, row_id in ((share_links, link_id), (share_sessions, session_id)):
+            connection.execute(
+                table.update().where(table.c.id == row_id, table.c.question_count > 0).values(question_count=table.c.question_count - 1)
+            )
+    return True
+
+
+def _one_question_at_a_time(connection: Any, link_id: str) -> None:
+    """Hold the counting of questions until the transaction ends. The limits of a day go across
+    links, so on Postgres there is one lock for all; the write to the link does it on SQLite."""
+    if connection.dialect.name == "postgresql":
+        connection.execute(sql_text("SELECT pg_advisory_xact_lock(hashtext('omiryn:share:questions'))"))
+    _hold(connection, share_links, share_links.c.id == link_id)
+
+
+def _events_since(connection: Any, event_name: str, since: datetime, *where: Any) -> int:
+    query = select(func.count()).select_from(public_events).where(
+        public_events.c.event_name == event_name, public_events.c.created_at >= since, *where
+    )
+    return int(connection.execute(query).scalar() or 0)
+
+
+def _hold(connection: Any, table: Any, *where: Any) -> bool:
+    """Hold these rows until the transaction ends, before they are read to be changed. False when
+    there are none. A write that changes nothing, because SQLite has no row locks: there it takes
+    the one lock for writing. Order: the link, then the chat, then what is under them."""
+    return bool(connection.execute(table.update().where(*where).values(user_id=table.c.user_id)).rowcount)
+
+
 def add_share_turn(session_id: str, link_id: str, turn: dict[str, Any]) -> bool:
     """Keep one question and what the visitor was told, for the owner's log."""
     now = utc_now()
     with ENGINE.begin() as connection:
-        row = connection.execute(
-            select(share_sessions.c.user_id, share_sessions.c.messages_json).where(
-                share_sessions.c.id == session_id, share_sessions.c.link_id == link_id
-            )
-        ).first()
-        if row is None:
+        if not _hold(connection, share_sessions, share_sessions.c.id == session_id, share_sessions.c.link_id == link_id):
             return False
-        owner_id, stored = row
+        owner_id, stored = connection.execute(
+            select(share_sessions.c.user_id, share_sessions.c.messages_json).where(share_sessions.c.id == session_id)
+        ).one()
         turns = list(_unprotect_messages(owner_id, stored) or [])
         turns.append({**turn, "at": _isoformat_utc(now)})
         connection.execute(
@@ -578,7 +689,7 @@ def list_share_sessions(user_id: str, link_id: str) -> list[dict[str, Any]]:
 
 def unanswered_share_questions(user_id: str, context: str, reasons: tuple[str, ...], *, limit: int = 40) -> list[str]:
     """Questions visitors asked on the owner's links of one context that got the fixed "I don't
-    know" line for one of `reasons`, newest chat first, each wording once. A question the
+    know" line, or only part of an answer, for one of `reasons`, newest chat first, each wording once. A question the
     visitor passed on is left out: it sits in the owner's inbox already."""
     owner_id = _require_user_id(user_id, "share session")
     _check(context, SHARE_CONTEXTS, "context")
@@ -600,7 +711,7 @@ def unanswered_share_questions(user_id: str, context: str, reasons: tuple[str, .
     for session_id, stored in rows:
         for turn in reversed(list(_unprotect_messages(owner_id, stored) or [])):
             question = " ".join(str(turn.get("question") or "").split())
-            if turn.get("outcome") != "fallback" or turn.get("reason") not in reasons or not question:
+            if turn.get("outcome") not in ("fallback", "partial") or turn.get("reason") not in reasons or not question:
                 continue
             if (session_id, turn.get("question")) in passed or question.casefold() in seen:
                 continue
@@ -616,23 +727,18 @@ def flag_share_turn(
 ) -> tuple[dict[str, Any], bool] | None:
     """The owner marks one answer of a visitor chat as wrong, or takes the mark back. `index`
     counts the chat's turns from 0. Returns the turn and whether the mark changed; None when
-    the chat or the turn is not the owner's. Only an answer can be marked: a turn that got the
-    fallback said nothing about the owner."""
+    the chat or the turn is not the owner's. Only an answer can be marked, whole or in part: the
+    fallback and a greeting said nothing about the owner."""
     owner_id = _require_user_id(user_id, "share session")
+    mine = (share_sessions.c.id == session_id, share_sessions.c.link_id == link_id, share_sessions.c.user_id == owner_id)
     with ENGINE.begin() as connection:
-        stored = connection.execute(
-            select(share_sessions.c.messages_json).where(
-                share_sessions.c.id == session_id,
-                share_sessions.c.link_id == link_id,
-                share_sessions.c.user_id == owner_id,
-            )
-        ).scalar()
-        if stored is None:
+        if not _hold(connection, share_sessions, *mine):
             return None
+        stored = connection.execute(select(share_sessions.c.messages_json).where(*mine)).scalar()
         turns = list(_unprotect_messages(owner_id, stored) or [])
         if not 0 <= index < len(turns):
             return None
-        if turns[index].get("outcome") != "answered":
+        if turns[index].get("outcome") not in ("answered", "partial"):
             raise ValueError("Only an answer can be marked as wrong.")
         changed = bool(turns[index].get("flagged")) != bool(flagged)
         turns[index] = {**turns[index], "flagged": bool(flagged)}
@@ -652,36 +758,61 @@ def add_share_question(
     link: dict[str, Any], session_id: str, question: str, visitor_name: str | None = None
 ) -> dict[str, Any]:
     """A question the visitor asked to pass on to the owner."""
+    with ENGINE.begin() as connection:
+        return _insert_question(connection, link, session_id, question, visitor_name)
+
+
+def _insert_question(connection: Any, link: dict[str, Any], session_id: str, question: str, visitor_name: str | None) -> dict[str, Any]:
     owner_id = _require_user_id(link["user_id"], "share question")
     question_id = str(uuid4())
     name = (visitor_name or "").strip()
-    with ENGINE.begin() as connection:
-        connection.execute(
-            share_questions.insert().values(
-                id=question_id,
-                link_id=link["id"],
-                session_id=session_id,
-                user_id=owner_id,
-                question=_protect_text(owner_id, question.strip()),
-                visitor_name=_protect_text(owner_id, name) if name else None,
-                status=QUESTION_OPEN,
-                created_at=utc_now(),
-            )
+    connection.execute(
+        share_questions.insert().values(
+            id=question_id,
+            link_id=link["id"],
+            session_id=session_id,
+            user_id=owner_id,
+            question=_protect_text(owner_id, question.strip()),
+            visitor_name=_protect_text(owner_id, name) if name else None,
+            status=QUESTION_OPEN,
+            created_at=utc_now(),
         )
-        row = connection.execute(
-            select(share_questions).where(share_questions.c.id == question_id)
-        ).mappings().first()
+    )
+    row = connection.execute(select(share_questions).where(share_questions.c.id == question_id)).mappings().first()
     return _question(row)
+
+
+def pass_on_share_question(link: dict[str, Any], session_id: str, question: str, visitor_name: str | None, *, limit: int) -> str:
+    """Pass one question of a visitor chat on to the owner, each wording once and at most `limit`
+    a chat. Looked at and saved in one step, so questions sent at once do not pass the limit
+    together. Returns "passed", "already", "limited", or "gone" when the chat is not there."""
+    with ENGINE.begin() as connection:
+        there = _hold(connection, share_links, share_links.c.id == link["id"]) and _hold(
+            connection, share_sessions, share_sessions.c.id == session_id, share_sessions.c.link_id == link["id"]
+        )
+        if not there:
+            return "gone"
+        passed = _session_questions(connection, session_id, link["id"])
+        if any(item["question"] == question.strip() for item in passed):
+            return "already"
+        if len(passed) >= limit:
+            return "limited"
+        _insert_question(connection, link, session_id, question, visitor_name)
+    return "passed"
 
 
 def share_session_questions(session_id: str, link_id: str) -> list[dict[str, Any]]:
     """Every question this visitor chat has passed on, whatever became of it."""
     with ENGINE.begin() as connection:
-        rows = connection.execute(
-            select(share_questions)
-            .where(share_questions.c.session_id == session_id, share_questions.c.link_id == link_id)
-            .order_by(share_questions.c.created_at, share_questions.c.id)
-        ).mappings().all()
+        return _session_questions(connection, session_id, link_id)
+
+
+def _session_questions(connection: Any, session_id: str, link_id: str) -> list[dict[str, Any]]:
+    rows = connection.execute(
+        select(share_questions)
+        .where(share_questions.c.session_id == session_id, share_questions.c.link_id == link_id)
+        .order_by(share_questions.c.created_at, share_questions.c.id)
+    ).mappings().all()
     return [_question(row) for row in rows]
 
 
@@ -765,6 +896,18 @@ def purge_ended_share_chats(cutoff: datetime) -> int:
         for table in (share_questions, share_sessions):
             deleted += connection.execute(table.delete().where(table.c.link_id.in_(ended))).rowcount or 0
     return int(deleted)
+
+
+def purge_share_events(cutoff: datetime) -> int:
+    """Delete the counts of these links from before `cutoff`. They hold no text, but a visitor's
+    keyed mark and the link it was on."""
+    with ENGINE.begin() as connection:
+        result = connection.execute(
+            public_events.delete().where(
+                public_events.c.event_name.startswith(SHARE_EVENT_PREFIX, autoescape=True), public_events.c.created_at < cutoff
+            )
+        )
+    return int(result.rowcount or 0)
 
 
 def _source_ids(value: Any) -> list[str]:
@@ -953,7 +1096,10 @@ __all__ = [
     "QUESTION_ANSWERED",
     "QUESTION_DISMISSED",
     "QUESTION_OPEN",
+    "LineChanged",
     "SHARE_ASKED_EVENT",
+    "SHARE_GIVEN_BACK_EVENT",
+    "ShareLinkGone",
     "SHARE_CONTEXTS",
     "SHARE_LINK_DAYS",
     "SHARE_LINK_MAX_QUESTIONS",
@@ -969,11 +1115,14 @@ __all__ = [
     "find_share_link",
     "flag_share_turn",
     "get_share_session",
+    "give_back_share_question",
     "list_card_lines",
     "list_share_links",
     "list_share_questions",
     "list_share_sessions",
+    "pass_on_share_question",
     "purge_ended_share_chats",
+    "purge_share_events",
     "reserve_share_question",
     "revoke_all_share_links",
     "revoke_share_link",

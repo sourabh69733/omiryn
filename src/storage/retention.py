@@ -2,7 +2,7 @@
 
 Chats, memories, vibe lines and the profile stay until the user deletes them. What goes on its own:
 debug records of how a reply or background run was built, finished background jobs, stale
-temporary chats, visitor chats of an ended "ask my AI" link and, after a year, audit rows. Every draft
+temporary chats, visitor chats of an ended "ask my AI" link, the counts of those links and, after a year, audit rows. Every draft
 profile goes too: nothing makes them any more. Usage rows (tokens and cost, no text) stay for billing.
 """
 
@@ -20,7 +20,7 @@ from .conversations import TEMPORARY_CHAT_HOURS, delete_stale_temporary_conversa
 from .database import ENGINE
 from .debug_scrub import scrub_debug_records
 from .realtime_events import purge_realtime_events
-from .share import drop_card_lines_with_dead_sources, purge_ended_share_chats
+from .share import drop_card_lines_with_dead_sources, purge_ended_share_chats, purge_share_events
 from .schema import (
     agent_context_snapshots,
     agent_conversations,
@@ -50,6 +50,8 @@ AUDIT_DAYS = 365
 REQUEST_STATS_DAYS = 30
 # Visitor chats and passed-on questions of an "ask my AI" link, counted from when the link ended.
 SHARE_CHAT_DAYS = 30
+# Counts of those links (no text, a visitor's keyed mark). The admin page shows 90 days at most.
+SHARE_EVENT_DAYS = 90
 
 
 def _purge_draft_profiles() -> int:
@@ -111,6 +113,7 @@ def purge_expired_records() -> dict[str, int]:
         ).scalars().all()
     deleted["temporary_chats"] = sum(delete_stale_temporary_conversations(owner) for owner in stale_owners)
     deleted["share_chats"] = purge_ended_share_chats(now - timedelta(days=SHARE_CHAT_DAYS))
+    deleted["share_events"] = purge_share_events(now - timedelta(days=SHARE_EVENT_DAYS))
     # Card lines written from a memory the owner has since deleted or replaced.
     deleted["share_card_lines"] = drop_card_lines_with_dead_sources()
     # What is left is inside its window; drop chat text from rows old enough to need none.
