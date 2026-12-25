@@ -4,15 +4,18 @@ A figure is where a small mistake does the most harm: a wrong price or a wrong y
 stranger in the owner's name, and a checker model reads past it easily. So code compares them.
 Digits in any script, number words in English, Hindi and Hindi in English letters, currencies,
 time units, months and weekdays. A word that is a number and also something else ("do", "teen",
-"one", "may") counts only where the words around it say so. The checker model still reads every
-sentence: this is a second look, for figures only.
+"one", "may") counts only where the words around it say so.
+
+What a figure counts has to be the same too: ₹500 an hour is not ₹500 a session, not ₹500 alone
+and not 500 clients. The checker model still reads every sentence: this is a second look, for
+figures only. It does not see figures that changed places or "over 5" for "under 5".
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from agent.shared.words import words
@@ -44,15 +47,35 @@ _NUMBERS = _values(
     "| 7: seven seventh सात | 8: eight eighth आठ | 9: nine ninth नौ | 10: ten tenth दस"
     "| 11: eleven gyarah ग्यारह | 12: twelve dozen barah बारह | 13: thirteen terah तेरह | 14: fourteen chaudah चौदह"
     "| 15: fifteen pandrah पंद्रह पन्द्रह | 16: sixteen solah सोलह | 17: seventeen satrah सत्रह"
-    "| 18: eighteen atharah अठारह | 19: nineteen unnis उन्नीस | 20: twenty बीस | 25: pachees pachis पच्चीस"
-    "| 30: thirty तीस | 40: forty fourty chalis chaalis चालीस | 50: fifty pachas pachaas पचास | 60: sixty साठ"
-    "| 70: seventy sattar सत्तर | 80: eighty अस्सी | 90: ninety nabbe नब्बे"
+    "| 18: eighteen atharah अठारह | 19: nineteen unnis उन्नीस | 20: twenty बीस"
+    "| 21: ikkis ikkees इक्कीस | 22: bais baais बाईस बाइस | 23: teis teyis तेईस तेइस | 24: chaubis chaubees चौबीस"
+    "| 25: pachees pachis pachchis पच्चीस | 26: chabbis chhabbis chhabbees छब्बीस | 27: sattais sattaees सत्ताईस सत्ताइस"
+    "| 28: atthais athais अट्ठाईस अठ्ठाईस अट्ठाइस | 29: untis unatis उनतीस | 30: thirty तीस"
+    "| 31: ikattis iktis इकतीस इकत्तीस | 32: battis battees बत्तीस | 33: taintis tentis तैंतीस | 34: chauntis chautis चौंतीस"
+    "| 35: paintis pentis पैंतीस | 36: chhattis chattis छत्तीस | 37: saintis sentis सैंतीस | 38: adtis artis अड़तीस"
+    "| 39: untalis unchalis उनतालीस | 40: forty fourty chalis chaalis chalees चालीस | 41: iktalis ikatalis इकतालीस"
+    "| 42: bayalis byalis बयालीस | 43: taintalis tentalis तैंतालीस | 44: chauvalis chavalis chauwalis चौवालीस चवालीस"
+    "| 45: paintalis pentalis पैंतालीस | 46: chhiyalis chiyalis छियालीस | 47: saintalis sentalis सैंतालीस"
+    "| 48: adtalis artalis अड़तालीस | 49: unchas unanchas उनचास | 50: fifty pachas pachaas पचास"
+    "| 51: ikyavan ikyawan इक्यावन | 52: बावन | 53: tirpan tirepan तिरपन तिरेपन | 54: चौवन | 55: pachpan पचपन"
+    "| 56: chhappan chappan छप्पन | 57: sattavan sattawan सत्तावन | 58: atthavan athawan अट्ठावन | 59: unsath उनसठ"
+    "| 60: sixty साठ | 61: iksath इकसठ | 62: basath बासठ | 63: tirsath तिरसठ | 64: chaunsath चौंसठ | 65: painsath पैंसठ"
+    "| 66: chhiyasath chiyasath छियासठ | 67: sarsath sadsath सड़सठ | 68: adsath arsath अड़सठ | 69: unhattar उनहत्तर"
+    "| 70: seventy sattar सत्तर | 71: ikhattar इकहत्तर | 72: bahattar बहत्तर | 73: tihattar तिहत्तर | 74: chauhattar चौहत्तर"
+    "| 75: pachhattar pachattar pichattar पचहत्तर | 76: chhihattar chihattar छिहत्तर | 77: satattar सतहत्तर"
+    "| 78: athattar अठहत्तर | 79: unasi unnasi उनासी | 80: eighty अस्सी | 81: ikyasi इक्यासी | 82: bayasi बयासी"
+    "| 83: tirasi तिरासी | 84: chaurasi चौरासी | 85: pachasi पचासी | 86: chhiyasi chiyasi छियासी | 87: sattasi सत्तासी"
+    "| 88: atthasi athasi अट्ठासी | 89: navasi nawasi नवासी | 90: ninety nabbe नब्बे | 91: ikyanve ikyanave इक्यानवे"
+    "| 92: banve banave बानवे | 93: tiranve tiranave तिरानवे | 94: chauranve chauranave चौरानवे"
+    "| 95: pachanve pachanave पचानवे | 96: chhiyanve chiyanve छियानवे | 97: sattanve सत्तानवे | 98: atthanve अट्ठानवे"
+    "| 99: ninyanve ninyanave निन्यानवे"
 )
 # These are other words too ("do", "one of", "char", "teen", "saath"), so they count only next to
 # a unit, a multiplier or money.
 _MAYBE_NUMBERS = _values(
-    "1: one first ek एक | 1.5: dedh डेढ़ | 2: second do दो | 2.5: dhai ढाई | 3: teen tin | 4: char chaar | 5: panch paanch"
-    "| 6: che chhe chhah chah | 7: saat | 8: aath | 9: nau | 10: das dus | 20: bees bis | 30: tees tis | 60: saath | 80: assi"
+    "0.5: half aadha aadhe adha adhe आधा आधे | 1: one first ek एक | 1.5: dedh डेढ़ | 2: second do दो | 2.5: dhai ढाई"
+    "| 3: teen tin | 4: char chaar | 5: panch paanch | 6: che chhe chhah chah | 7: saat | 8: aath | 9: nau | 10: das dus"
+    "| 20: bees bis | 30: tees tis | 52: bavan bawan | 54: chauvan chauwan | 60: saath | 80: assi"
 )
 _TENS = {name: value for name, value in _NUMBERS.items() if value in range(20, 100, 10)}
 _ONES = {**{name: value for name, value in _NUMBERS.items() if value < 10}, "one": Decimal(1)}
@@ -60,23 +83,52 @@ _TIMES = _values(
     "100: hundred sau सौ | 1000: k thousand hazar hazaar hajar हज़ार हजार | 100000: lakh lakhs lac lacs लाख"
     "| 1000000: million mn | 10000000: crore crores cr करोड़ | 1000000000: billion bn"
 )
+_SHORT_TIMES = {"k", "cr", "mn", "bn"}
+# "sade teen" is 3.5, "sava do" 2.25, "paune do" 1.75, "sava lakh" 1.25 lakh.
+_QUARTERS = {
+    word: Decimal(part)
+    for part, group in (("0.5", "sade sadhe saade saadhe साढ़े साढे"), ("0.25", "sava sawa savva सवा"), ("-0.25", "paune pauna pone पौने"))
+    for name in group.split()
+    for word in words(name)
+}
+_COUNTED = {"once": Decimal(1), "twice": Decimal(2), "thrice": Decimal(3)}
+
 _TIME_UNITS = _table(
-    "year: years yr yrs saal sal saalon salon varsh साल सालों वर्ष | month: months mahina mahine mahinon महीना महीने महीनों"
+    "year: years yr yrs annum saal sal saalon salon varsh साल सालों वर्ष | month: months mahina mahine mahinon महीना महीने महीनों"
     "| week: weeks hafta hafte haftey hafton हफ्ता हफ्ते हफ़्ते सप्ताह | day: days din dino dinon दिन दिनों"
-    "| hour: hours hr hrs ghanta ghante घंटा घंटे घंटों | minute: minutes min mins minat मिनट"
+    "| hour: hours hr hrs ghanta ghante ghanton घंटा घंटे घंटों | minute: minutes min mins minat मिनट"
 )
+_EVERY = _table("year: yearly annually annual salana सालाना | month: monthly | week: weekly | day: daily rozana रोज़ाना | hour: hourly")
 _MONEY = _table(
     "INR: rs re rupee rupees rupaye rupaya rupay rupiya rupaiya रुपये रुपए रुपया रु | USD: dollar dollars डॉलर"
-    "| EUR: euro euros | GBP: pound pounds"
+    "| EUR: euro euros | GBP: pound pounds quid | AED: dirham dirhams | SGD | AUD | CAD | NZD | HKD | JPY: yen | CNY: yuan rmb"
+    "| CHF: francs | SAR: riyal riyals | QAR | KWD | OMR | BHD | MYR: ringgit | THB: baht | LKR | NPR | BDT: taka | PKR | ZAR: rand"
 )
-_SIGNS = {"₹": "INR", "$": "USD", "€": "EUR", "£": "GBP"}
-_OTHER_UNITS = _table(
-    "percent: pratishat feesadi प्रतिशत | am | pm | oclock: baje बजे | times: baar बार"
-    "| people: log logon लोग लोगों | client: clients | project: projects | student: students"
-) | {"%": "percent"}
-_UNITS = {**_TIME_UNITS, **_OTHER_UNITS}
+_SIGNS = {"₹": "INR", "$": "USD", "€": "EUR", "£": "GBP", "¥": "JPY"}
+_THINGS = _table(
+    "people: log logon लोग लोगों | client: clients customer customers | project: projects | student: students"
+    "| follower: followers | team: teams | book: books | class: classes"
+)
+_OTHER_UNITS = _table("percent: pratishat feesadi प्रतिशत | am | pm | oclock: o'clock baje बजे bje | times: time baar बार") | {"%": "percent"}
+_UNITS = {**_TIME_UNITS, **_THINGS, **_OTHER_UNITS}
 # "₹500 an hour", "500 rupaye ghanta".
 _EACH = {"a", "an", "per", "each", "every", "har", "prati", "हर", "प्रति"}
+_NOT_EACH = {"few", "lot", "bit", "little"}
+# A sentence with one of these speaks of money without naming a currency ("12 lakh se start").
+_PRICE = {
+    word
+    for name in "charge charges charging cost costs price prices priced fee fees rate rates salary earn earns budget raised start starts leti lete leta lagte lagta lagenge kamati kamata फीस लेती लेता लेते".split()
+    for word in words(name)
+}
+# Between a number and what it counts there may be other words ("6 full years"), but not these.
+_STOP = {
+    "and", "or", "to", "in", "for", "at", "of", "from", "with", "on", "by", "as", "is", "are", "was", "has", "have", "since", "till", "until",
+    "aur", "ya", "se", "mein", "me", "ke", "ki", "ka", "ko", "tak", "hai", "hain", "और", "या", "से", "में", "के", "की", "का", "को", "तक", "है", "हैं",
+} | _EACH  # fmt: skip
+
+_MORNING = {"morning", "subah", "savere", "subha", "सुबह"}
+_EVENING = {"evening", "afternoon", "shaam", "sham", "dopahar", "dopehar", "शाम", "दोपहर"}
+_NIGHT = {"night", "raat", "रात"}
 
 _MONTHS = _table(
     "january: jan janvari janwari जनवरी | february: feb farvari फरवरी फ़रवरी | april: apr aprail अप्रैल | june: joon जून"
@@ -87,16 +139,31 @@ _MONTHS = _table(
 _MAYBE_MONTHS = {"may": "may", "march": "march", "mar": "march"}
 _BEFORE_MONTH = {"in", "since", "from", "by", "until", "till", "of", "after", "before", "next", "last", "this", "early", "late", "mid", "every"}
 _AFTER_MONTH = {"se", "mein", "me", "tak", "ke", "ko", "ka", "onwards"}
+# Before a name that is also a month or a day only these make it a date ("April is free in April").
+_BEFORE_DATE = {"in", "since", "from", "until", "till", "every", "next", "last", "on"}
+_WEEK = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 _DAYS = _table(
-    "monday: mondays somvar somwar somvaar सोमवार | tuesday: tuesdays mangalvar mangalwar mangalvaar मंगलवार"
-    "| wednesday: wednesdays budhvar budhwar budhvaar बुधवार | thursday: thursdays guruvar guruwar guruvaar गुरुवार"
-    "| friday: fridays shukravar shukrawar shukravaar शुक्रवार | saturday: saturdays shanivar shaniwar shanivaar शनिवार"
+    "monday: mondays mon somvar somwar somvaar सोमवार | tuesday: tuesdays tue tues mangalvar mangalwar mangalvaar मंगलवार"
+    "| wednesday: wednesdays weds budhvar budhwar budhvaar बुधवार | thursday: thursdays thu thur thurs guruvar guruwar guruvaar गुरुवार"
+    "| friday: fridays fri shukravar shukrawar shukravaar शुक्रवार | saturday: saturdays shanivar shaniwar shanivaar शनिवार"
     "| sunday: sundays ravivar raviwar ravivaar itvar itwar itvaar रविवार इतवार | weekend: weekends | weekday: weekdays"
 )
+# Other words too ("the shop sat empty"): a day only beside another day.
+_MAYBE_DAYS = {"wed": "wednesday", "sat": "saturday", "sun": "sunday"}
+_TO = {"to", "till", "until", "through", "se", "से"}
 
-# Digits (1,50,000 and 4.5 whole) and the signs that say what they count. Digits of other scripts
-# are turned into 0-9 first.
-_PIECE = re.compile(r"(\d+(?:,\d{2,3})*(?!\d)(?:\.\d+)?)|([₹$€£%])")
+_DAY_NAMES = "|".join(sorted((name for name in {**_DAYS, **_MAYBE_DAYS} if name.isascii()), key=len, reverse=True))
+_REWRITES = (
+    (re.compile(r"\b([ap])\s?\.\s?m\b\.?", re.IGNORECASE), r"\1m "),
+    (re.compile(r"\bp\s?\.\s?a\b\.?", re.IGNORECASE), "per annum "),
+    (re.compile(rf"\b({_DAY_NAMES})\s*[-–—]\s*(?={_DAY_NAMES})", re.IGNORECASE), r"\1 to "),
+    # "₹500/hour".
+    (re.compile(r"(?<=[^\W_])\s?/\s?(?=[^\W\d_])"), " per "),
+)
+# Digits (1,50,000 and 4.5 whole, 9:30 too), a short multiplier right after them, and the signs
+# that say what they count. Digits of other scripts are turned into 0-9 first.
+_PIECE = re.compile(r"(\d{1,2}:\d{2}(?!\d)|\d+(?:,\d{2,3})*(?!\d)(?:\.\d+)?)(?:\s?(LPA|lpa|Lpa|[LlMmBb])(?![^\W_]))?|([₹$€£¥%])")
+_LETTERS = {"l": Decimal(100000), "m": Decimal(1000000), "b": Decimal(1000000000)}
 
 
 @dataclass(frozen=True)
@@ -105,39 +172,87 @@ class _Figure:
     value: Decimal | str  # a number, or the name of a month or a weekday
     unit: str | None = None
     money: str | None = None
-    each: str | None = None  # the time a price is for
+    each: str | None = None  # what a price or a count is for: an hour, a session
+    at: int = 0  # its first token, and the one after it
+    end: int = 0
 
-    def backed_by(self, other: _Figure) -> bool:
-        """The same figure, and nothing known about it says otherwise. A currency or a percent
-        sign has to be there."""
-        if self.value != other.value or (self.money and self.money != other.money):
+
+@dataclass(frozen=True)
+class _Text:
+    figures: list[_Figure]
+    said: frozenset[str]  # every word, with units, things and times under one name
+
+
+def numbers_not_in(sentence: str, lines: list[str], *, name: str = "") -> list[str]:
+    """The figures of a sentence, as written, that none of these lines has. Empty when all are.
+    `name` is the person the sentence is about: April and Sattar are names first."""
+    said = _read(sentence, sure=True, names=frozenset(words(name)))
+    known = [(line, figure) for line in (_read(text, sure=False) for text in lines) for figure in line.figures]
+    return [figure.said for figure in said.figures if not any(_same(figure, said, other, line) for line, other in known)]
+
+
+def _same(mine: _Figure, said: _Text, other: _Figure, line: _Text) -> bool:
+    """Whether the line has this figure, for the same thing. What only one of the two says about
+    it counts as a difference, unless the other text says it somewhere else in its words."""
+    if mine.value == 1 and mine.unit and mine.unit == other.each:
+        # "One hour is ₹500" says "₹500 an hour".
+        return True
+    if mine.value != other.value:
+        return False
+    if mine.money != other.money and not (mine.money is None and mine.unit is None and said.said & _PRICE):
+        # Without a currency only where the sentence is plainly about a price.
+        return False
+    if mine.unit != other.unit:
+        if mine.unit == "oclock" and other.unit in ("am", "pm"):
+            pass
+        elif mine.unit is None and other.unit in {*_THINGS.values()}:
+            if other.unit not in said.said:
+                return False
+        elif not (other.unit is None and mine.unit in {*_THINGS.values(), "am", "pm"} and mine.unit in line.said):
             return False
-        if self.unit == "percent" and other.unit != "percent":
-            return False
-        return all(not mine or not theirs or mine == theirs for mine, theirs in ((self.unit, other.unit), (self.each, other.each)))
+    if mine.each == other.each:
+        return True
+    if mine.each is None:
+        # Left out of a price it is another price. Left out of "5 days a week" it is only less said.
+        return other.each in said.said or not (other.money or other.unit == "times")
+    return other.each is None and mine.each in line.said
 
 
-def numbers_not_in(sentence: str, lines: list[str]) -> list[str]:
-    """The figures of a sentence, as written, that none of these lines has. Empty when all are."""
-    known = [figure for line in lines for figure in _figures(line, sure=False)]
-    return [figure.said for figure in _figures(sentence, sure=True) if not any(figure.backed_by(one) for one in known)]
+def _name_of(word: str) -> str:
+    return _UNITS.get(word) or _EVERY.get(word) or word.removesuffix("s")
 
 
 def _tokens(text: str) -> list[str | Decimal]:
     plain = "".join(str(unicodedata.decimal(char)) if char.isdecimal() else char for char in unicodedata.normalize("NFKC", text))
+    for pattern, instead in _REWRITES:
+        plain = pattern.sub(instead, plain)
     out: list[str | Decimal] = []
     at = 0
     for match in _PIECE.finditer(plain):
         out += words(plain[at : match.start()])
-        out.append(Decimal(match[1].replace(",", "")) if match[1] else match[2])
         at = match.end()
+        digits, letter, sign = match.groups()
+        if not digits:
+            out.append(sign)
+            continue
+        value = Decimal(digits.replace(",", "").replace(":", "."))
+        money = bool(out) and (out[-1] in _SIGNS or out[-1] in _MONEY)
+        if letter is None:
+            out.append(value)
+        elif letter.casefold() == "lpa":
+            out += [value * _LETTERS["l"], "inr", "per", "year"]
+        elif letter.isupper() or money:
+            out.append(value * _LETTERS[letter.casefold()])
+        else:
+            # "100 m", "2 l": metres and litres, whatever they are.
+            out += [value, letter]
     return out + words(plain[at:])
 
 
-def _figures(text: str, *, sure: bool) -> list[_Figure]:
+def _read(text: str, *, sure: bool, names: frozenset[str] = frozenset()) -> _Text:
     """`sure`: a word that may be something else counts only where it is clearly a number or a
     month. Without it every such word counts, which is right for the lines a sentence is held
-    against: a figure read into a line too many costs nothing, one missed drops a true sentence."""
+    against: a figure read into a line too many costs little, one missed drops a true sentence."""
     tokens = _tokens(text)
 
     def token(index: int) -> str | Decimal | None:
@@ -149,22 +264,40 @@ def _figures(text: str, *, sure: bool) -> list[_Figure]:
         here, start = tokens[at], at
         value: Decimal | None = None
         maybe = False
+        part: Decimal | None = None
+        if here in _QUARTERS and (token(at + 1) in _NUMBERS or token(at + 1) in _MAYBE_NUMBERS or token(at + 1) in _TIMES or isinstance(token(at + 1), Decimal)):
+            part, at = _QUARTERS[here], at + 1
+            here = tokens[at]
         if isinstance(here, Decimal):
             value, at = here, at + 1
+        elif here in _COUNTED and (not sure or here != "once" or token(at + 1) in _EACH or token(at + 1) == "in"):
+            found.append(_Figure(str(here), _COUNTED[here], "times", None, _each(tokens, at + 1, money=False), at, at + 1))
+            at += 1
+            continue
         elif here in _NUMBERS or here in _MAYBE_NUMBERS:
-            maybe = here not in _NUMBERS
-            value, at = _MAYBE_NUMBERS[here] if maybe else _NUMBERS[here], at + 1
+            maybe = here not in _NUMBERS or here in names
+            value, at = _MAYBE_NUMBERS[here] if here not in _NUMBERS else _NUMBERS[here], at + 1
             if here in _TENS and token(at) in _ONES:
                 value, at = value + _ONES[tokens[at]], at + 1
-        elif here in _TIMES and here not in ("k", "cr", "mn", "bn"):
+            elif value == Decimal("0.5") and token(at) in ("a", "an"):
+                at += 1
+        elif here in _TIMES and here not in _SHORT_TIMES:
             value = Decimal(1)
-        elif (name := _date_name(tokens, at, sure)) is not None:
-            found.append(_Figure(str(here), name))
+        elif here in ("a", "an") and token(at + 1) in _TIME_UNITS and _is_one(token(at - 1), sure):
+            found.append(_Figure(f"{here} {tokens[at + 1]}", Decimal(1), _TIME_UNITS[tokens[at + 1]], None, None, at, at + 2))
+            at += 2
+            continue
+        elif (dates := _date_names(tokens, at, sure, names)) is not None:
+            found += [_Figure(str(here), name, at=at, end=at + 1) for name in dates]
             at += 1
             continue
         if value is None:
             at += 1
             continue
+        if part is not None:
+            value, maybe = value + part, False
+        if token(at) == "and" and (token(at + 1) == "half" or token(at + 1) in ("a", "an") and token(at + 2) == "half"):
+            value, maybe, at = value + Decimal("0.5"), False, at + (2 if token(at + 1) == "half" else 3)
         while token(at) in _TIMES:
             value, maybe, at = value * _TIMES[tokens[at]], False, at + 1
             # "two hundred and fifty"
@@ -177,32 +310,128 @@ def _figures(text: str, *, sure: bool) -> list[_Figure]:
                 value += more
         before, after = token(start - 1), token(at)
         money = _SIGNS.get(before) or _MONEY.get(before) or _SIGNS.get(after) or _MONEY.get(after)
-        unit = None if money else _UNITS.get(after)
-        if unit is None and not money and after == "per" and token(at + 1) == "cent":
-            unit = "percent"
+        unit, unit_at = (None, at) if money else _unit(tokens, at)
+        if unit == "oclock" or (unit is None and not money):
+            unit = _part_of_day(tokens, start, unit_at, value, unit)
+        if unit in ("am", "pm", "oclock") and part is not None:
+            # "sade teen baje" is 3:30.
+            value = value // 1 + value % 1 * Decimal("0.6")
         if maybe and sure and not (money or unit):
             continue
-        each = None
-        if money:
-            next_at = at + 1 if after in _SIGNS or after in _MONEY else at
-            next_at += token(next_at) in _EACH
-            each = _TIME_UNITS.get(token(next_at))
-        found.append(_Figure(" ".join(str(part) for part in tokens[start:at]), value, unit, money, each))
-    return found
+        each_at = at + 1 if money and (after in _SIGNS or after in _MONEY) else unit_at if unit else at
+        found.append(_Figure(" ".join(str(one) for one in tokens[start:at]), value, unit, money, _each(tokens, each_at, money=bool(money)), start, at))
+    figures = _share_what_they_count(tokens, found)
+    return _Text(figures if sure else [*figures, *_days_between(tokens, figures)], frozenset(_name_of(one) for one in tokens if isinstance(one, str)))
 
 
-def _date_name(tokens: list[str | Decimal], at: int, sure: bool) -> str | None:
+def _is_one(before: str | Decimal | None, sure: bool) -> bool:
+    """Whether "a year" is one year, not "₹500 a year"."""
+    if sure:
+        return before in {"has", "had", "have", "for", "in", "within", "about", "over", "almost", "nearly", "only", "just", "than", "takes", "take", "with", "under"}
+    return not isinstance(before, Decimal)
+
+
+def _unit(tokens: list[str | Decimal], at: int) -> tuple[str | None, int]:
+    """What the number before `at` counts, and the token after that."""
+    for index in range(at, min(at + 3, len(tokens))):
+        one = tokens[index]
+        if isinstance(one, Decimal) or one in _STOP and not (one == "per" and index + 1 < len(tokens) and tokens[index + 1] == "cent"):
+            break
+        if one == "per":
+            return "percent", index + 2
+        # Further on only things and times count: "5 pm" stands together, and so does "10%".
+        if one in _UNITS and (index == at or _UNITS[one] not in _OTHER_UNITS.values()):
+            return _UNITS[one], index + 1
+        if one in _NUMBERS or one in _MAYBE_NUMBERS or one in _TIMES or one in _SIGNS or one in _MONEY:
+            break
+    return None, at
+
+
+def _part_of_day(tokens: list[str | Decimal], start: int, end: int, value: Decimal, unit: str | None) -> str | None:
+    """ "shaam 5 baje" and "5 in the evening" are 5 pm."""
+    if unit == "oclock":
+        near = [*tokens[max(0, start - 3) : start], *tokens[end : end + 3]]
+    else:
+        near = tokens[end + 2 : end + 3] if tokens[end : end + 2] == ["in", "the"] else tokens[end + 1 : end + 2] if tokens[end : end + 1] == ["at"] else []
+    for one in near:
+        if one in _MORNING:
+            return "am"
+        if one in _EVENING:
+            return "pm"
+        if one in _NIGHT:
+            return "am" if value < 6 or value >= 12 else "pm"
+    return unit
+
+
+def _each(tokens: list[str | Decimal], at: int, *, money: bool) -> str | None:
+    """What a price or a count is for: the hour of "₹500 an hour"."""
+    here = tokens[at] if at < len(tokens) else None
+    if here in _EVERY:
+        return _EVERY[here]
+    said = here in _EACH
+    after = tokens[at + 1] if said and at + 1 < len(tokens) else here
+    if isinstance(after, Decimal) or after is None:
+        return None
+    if after in _TIME_UNITS and (said or money):
+        return _TIME_UNITS[after]
+    return _name_of(after) if said and (money or here in ("per", "each", "every", "har", "prati")) and after not in _NOT_EACH else None
+
+
+def _share_what_they_count(tokens: list[str | Decimal], figures: list[_Figure]) -> list[_Figure]:
+    """In "₹500 to 800", "2 or 3 years" and "9-11 am" one of the two says it for both."""
+    out = list(figures)
+    for index in range(len(out) - 1):
+        one, two = out[index], out[index + 1]
+        between = tokens[one.end : two.at]
+        if isinstance(one.value, str) or isinstance(two.value, str) or len(between) > 1:
+            continue
+        a_range = not between or between[0] in _TO
+        if not a_range and between[0] not in ("or", "ya", "and", "aur"):
+            continue
+        if not one.money and not one.unit and (two.unit not in ("am", "pm") or one.value < two.value):
+            out[index] = replace(one, unit=two.unit, money=two.money, each=one.each or two.each)
+        elif a_range and one.money and not two.money and not two.unit:
+            out[index + 1] = replace(two, money=one.money)
+    return out
+
+
+def _days_between(tokens: list[str | Decimal], figures: list[_Figure]) -> list[_Figure]:
+    """The days a line means without naming them: "Mon to Fri" has Tuesday and is "weekdays"."""
+    days = [figure for figure in figures if figure.value in _WEEK]
+    meant: set[str] = set()
+    for one, two in zip(days, days[1:], strict=False):
+        if two.at - one.end == 1 and tokens[one.end] in _TO:
+            first, last = _WEEK.index(one.value), _WEEK.index(two.value)
+            meant.update(_WEEK[(first + step) % 7] for step in range((last - first) % 7 + 1))
+    said = {figure.value for figure in figures}
+    if "weekday" in said:
+        meant.update(_WEEK[:5])
+    if "weekend" in said:
+        meant.update(_WEEK[5:])
+    every = meant | said
+    meant |= {name for name, group in (("weekday", _WEEK[:5]), ("weekend", _WEEK[5:])) if every >= set(group)}
+    return [_Figure(day, day) for day in sorted(meant - said)]
+
+
+def _date_names(tokens: list[str | Decimal], at: int, sure: bool, names: frozenset[str]) -> list[str] | None:
+    """The day or month this word names, None when it is just a word."""
     here = tokens[at]
-    if here in _DAYS:
-        return _DAYS[here]
-    if here in _MONTHS and here not in _MAYBE_MONTHS:
-        return _MONTHS[here]
-    if here not in _MAYBE_MONTHS:
+    name = _DAYS.get(here) or _MAYBE_DAYS.get(here) or _MAYBE_MONTHS.get(here) or _MONTHS.get(here)
+    if name is None:
         return None
     before = tokens[at - 1] if at else None
     after = tokens[at + 1] if at + 1 < len(tokens) else None
-    beside = isinstance(before, Decimal) or isinstance(after, Decimal) or before in _BEFORE_MONTH or after in _AFTER_MONTH
-    return _MAYBE_MONTHS[here] if beside or not sure else None
+    beside = isinstance(before, Decimal) or isinstance(after, Decimal)
+    if here in names:
+        return [name] if beside or before in _BEFORE_DATE else None
+    if not sure:
+        return [name]
+    if here in _MAYBE_DAYS:
+        near = [tokens[index] for index in (at - 2, at - 1, at + 1, at + 2) if 0 <= index < len(tokens)]
+        return [name] if any(one in _DAYS or one in _MAYBE_DAYS for one in near) else None
+    if here in _MAYBE_MONTHS:
+        return [name] if beside or before in _BEFORE_MONTH or after in _AFTER_MONTH else None
+    return [name]
 
 
 __all__ = ["numbers_not_in"]

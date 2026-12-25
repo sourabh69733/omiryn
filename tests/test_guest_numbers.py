@@ -28,6 +28,7 @@ class NumbersTest(unittest.TestCase):
         self.ok("Woh ravivar ko free hai.", "Is free on Sundays.")
         self.ok("She takes book covers from March.", "Is open to book cover work from March.")
         self.ok("She works with B2B shops.", "Works with B2B shops.")
+        self.ok("Uske paas ek shaant do saal ki billi hai.", "Has a calm two-year-old cat.")
         self.ok("She has a two-year-old cat.", "Has a calm two-year-old cat.")
 
     def test_a_number_the_lines_do_not_have(self) -> None:
@@ -54,6 +55,66 @@ class NumbersTest(unittest.TestCase):
         self.wrong("She takes covers from May.", "Is open to book cover work from March.")
         self.wrong("She is free on Saturdays.", "Is free on Sundays.")
         self.wrong("Woh shanivar ko free hai.", "Is free on Sundays.")
+
+    def test_short_forms_of_big_numbers(self) -> None:
+        self.ok("Riya raised $2 million.", "Raised $2M.")
+        self.ok("Riya raised 2M dollars.", "Raised $2 million.")
+        self.ok("Projects start at ₹12 lakh.", "Projects start at ₹12L.")
+        self.ok("Projects 12 lakh se start hote hain.", "Projects start at ₹12L.")
+        self.ok("She wants 5 lakh rupees a year.", "Looking for 5 LPA.")
+        self.wrong("Riya raised $2B.", "Raised $2M.")
+        self.wrong("Projects start at ₹12.", "Projects start at ₹12L.")
+        self.wrong("Projects start at ₹12L.", "Projects start at ₹12k.")
+        self.wrong("Riya ran 100M.", "Ran 100 m in school.")
+
+    def test_what_a_price_or_a_count_is_for(self) -> None:
+        for wrong in ("Charges ₹500 per session.", "Charges ₹500 a month.", "Charges ₹500/day.", "Charges ₹500.", "Has 500 clients.", "Has 500 followers."):
+            self.wrong(wrong, "Charges ₹500 per hour.")
+        for right in ("Charges ₹500/hr.", "Charges 500 rupees hourly.", "An hour with her costs ₹500.", "Ek ghante ke ₹500 leti hai.", "₹500 per hour charge karti hai."):
+            self.ok(right, "Charges ₹500 an hour.")
+        self.ok("She charges ₹50,000 per cover.", "Charges ₹50,000 for a cover.")
+        self.ok("She works five days a week.", "Works 5 days per week.")
+        self.ok("She charges ₹500 to ₹800.", "Charges ₹500-800.")
+        self.ok("She charges ₹800.", "Charges ₹500-800.")
+        self.ok("She has 6 full years behind her.", "Has 6 years of experience.")
+        self.wrong("Charges 500 SGD.", "Charges 500 AED.")
+        self.wrong("Trains twice a week.", "Trains once a week.")
+        self.wrong("Trains once a day.", "Trains once a week.")
+        self.ok("Hafte mein do baar train karti hai.", "Trains twice a week.")
+
+    def test_times_of_day(self) -> None:
+        for right in ("She is free after 5 p.m.", "Woh shaam 5 baje ke baad free hai.", "She is free after 5 in the evening.", "She is free after 5 o'clock."):
+            self.ok(right, "Is free after 5 pm.")
+        self.ok("She is free from 9 am to 11 am.", "Is free 9-11 am.")
+        self.ok("Woh sade paanch baje aati hai.", "Comes at 5:30 pm.")
+        self.wrong("She is free after 9 p.m.", "Is free after 9 a.m.")
+        self.wrong("Woh subah 5 baje free hai.", "Is free after 5 pm.")
+        self.wrong("She is free after 5:15 pm.", "Is free after 5:30 pm.")
+
+    def test_halves_and_hindi_numbers(self) -> None:
+        self.ok("She has two and a half years of experience.", "Has 2.5 years of experience.")
+        self.ok("Uske paas dhai saal ka experience hai.", "Has 2.5 years of experience.")
+        self.ok("Uske paas paintis saal ka experience hai.", "Has 35 years of experience.")
+        self.ok("She has worked for a year.", "Has 1 year of experience.")
+        self.wrong("Uske paas bais saal ka experience hai.", "Has 25 years of experience.")
+        self.wrong("Uske paas sade teen saal ka experience hai.", "Has 3 years of experience.")
+        self.wrong("She has a year of experience.", "Has 2 years of experience.")
+
+    def test_days_said_as_a_range(self) -> None:
+        for right in ("She works Monday to Friday.", "She works on weekdays.", "She works on Tuesdays.", "Woh somvar se shukravar kaam karti hai."):
+            self.ok(right, "Works Mon-Fri.")
+        self.ok("She works Mon to Fri.", "Works on weekdays.")
+        self.wrong("She works on Saturdays.", "Works Mon-Fri.")
+        self.wrong("She works on Tuesdays.", "Works on Monday and Friday.")
+        self.wrong("She is free on weekends.", "Is free on Sundays.")
+        self.ok("She sat with small shops to build tools.", "Builds data tools for small shops.")
+
+    def test_a_name_that_is_also_a_month_a_day_or_a_number(self) -> None:
+        for name in ("April", "June", "August", "Jan", "May", "Sunday", "Sattar"):
+            self.assertEqual(numbers_not_in(f"{name} is a designer.", ["Is a designer."], name=name), [], name)
+            self.assertEqual(numbers_not_in(f"{name} ke paas tools hain.", ["Builds tools."], name=name), [], name)
+        self.assertEqual(numbers_not_in("April is free in April.", ["Is free in May."], name="April"), ["april"])
+        self.wrong("April is free in April.", "Is free in May.")
 
     def test_words_that_only_look_like_numbers(self) -> None:
         card = "Builds data tools for small shops."
