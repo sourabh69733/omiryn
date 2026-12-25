@@ -140,7 +140,7 @@ def whole_run() -> int:
         check(as_line.status_code == 201 and as_line.json()["line"]["source_kind"] == "answer", "the answer becomes a card line", "" if as_line.status_code == 201 else as_line.text)
 
     print("Visitor: back again")
-    replies = api.get(f"{public}/replies", params={"session": session}, headers=VISITOR).json().get("replies", [])
+    replies = api.post(f"{public}/replies", json={"session": session}, headers=VISITOR).json().get("replies", [])
     check([(reply["question"], reply["answer"]) for reply in replies] == [(OFF_CARD, OWNER_ANSWER)], "the visitor reads the owner's answer")
     again = api.post(f"{public}/ask", json={"question": "How does she quote for a project?", "session": session}, headers=VISITOR)
     if again.status_code == 200:

@@ -5,6 +5,7 @@ What must hold: the numbers add up from real use of the routes, and nothing a pe
 """
 
 import json
+from unittest.mock import AsyncMock, patch
 
 from test_share_guest import OWNER
 from test_share_owner_log import OwnerSideTestCase
@@ -46,6 +47,18 @@ class AdminLinksTest(OwnerSideTestCase):
         self.assertEqual((test["leaks"], test["next_step"]["share"], test["get_own"]["share"]), ({"value": 1}, 1.0, 0.5))
         self.assertEqual(test["owners_shared"], {"value": 0, "of": 1, "at_least": 3})
         self.assertEqual((len(data["daily"]), data["daily"][-1]["date"], data["daily"][-1]["questions"]), (7, utc_now().date().isoformat(), 3))
+
+    def test_partial_answers_count_as_said_and_a_failed_question_as_no_question(self) -> None:
+        self.ask("What tools does she build and is she single?")
+        self.ask("Hi")
+        with patch("agent.guest.reply_v2.draft_visitor_answer", AsyncMock(side_effect=TimeoutError())):
+            self.ask("What tools does she build?")
+        self.flag(0)
+
+        data = admin_links(days=7)
+
+        self.assertEqual({key: data["totals"][key] for key in ("questions", "answered", "partial", "talk", "fallback", "failed")}, {"questions": 2, "answered": 0, "partial": 1, "talk": 1, "fallback": 0, "failed": 1})
+        self.assertEqual((data["test"]["answers_accepted"]["value"], data["test"]["answers_accepted"]["of"]), (0, 1))
 
     def test_nothing_a_person_wrote_is_in_the_answer(self) -> None:
         self.use()
