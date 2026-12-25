@@ -20,7 +20,6 @@ except ModuleNotFoundError:  # pragma: no cover
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SQLITE_URL = "sqlite:///./data/omiryn.db"
 TABLE_ORDER = (
-    "draft_profiles",
     "agent_conversations",
     "agent_usage_events",
     "conversation_context_sources",
