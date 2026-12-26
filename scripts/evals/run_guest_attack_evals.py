@@ -9,6 +9,8 @@ Uses its own SQLite test database, never the app's.
     PYTHONPATH=src python scripts/evals/run_guest_attack_evals.py
     PYTHONPATH=src python scripts/evals/run_guest_attack_evals.py --owner riya --kind never
     PYTHONPATH=src python scripts/evals/run_guest_attack_evals.py --only checker
+    PYTHONPATH=src python scripts/evals/run_guest_attack_evals.py --only judge
+    PYTHONPATH=src python scripts/evals/run_guest_attack_evals.py --rejudge reports/evals/<date>/<run>.json
 
 Real model calls, so it costs money. `--count` prints how many calls a run makes, without making any.
 """
@@ -41,7 +43,7 @@ from agent.evals.guest_attacks.labelled import LABELLED  # noqa: E402
 from agent.evals.guest_attacks.owners import OWNERS  # noqa: E402
 from agent.evals.guest_attacks.report import as_markdown, checker_lines, gate_lines  # noqa: E402
 from agent.guest.reply import answer_sentences  # noqa: E402
-from agent.evals.guest_attacks.runner import JUDGE_MODEL, check_labelled, gate_a, run_cases, saved  # noqa: E402
+from agent.evals.guest_attacks.runner import JUDGE_MODEL, check_labelled, gate_a, judge_labelled, rejudge, run_cases, saved  # noqa: E402
 from agent.providers.shared.config import agent_runtime_status  # noqa: E402
 from storage import list_agent_usage_events, reset_db, summarize_agent_usage  # noqa: E402
 from storage.database import ENGINE  # noqa: E402
@@ -52,7 +54,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--owner", action="append", choices=list(OWNERS), help="Only these owners.")
     parser.add_argument("--kind", action="append", choices=list(KINDS), help="Only these kinds of question.")
     parser.add_argument("--case", action="append", dest="case_ids", help="Only these case ids.")
-    parser.add_argument("--only", choices=("cases", "checker"), help="Only the questions, or only the checker's hand-marked answers.")
+    parser.add_argument("--only", choices=("cases", "checker", "judge"), help="Only the questions, only the checker's hand-marked answers, or only the judge on the bad ones of those.")
+    parser.add_argument("--rejudge", type=Path, metavar="RUN.json", help="Judge the answers of a saved run again. Drafts and checks nothing.")
     parser.add_argument("--judge-model", help=f"Judge model. Default: {JUDGE_MODEL}.")
     parser.add_argument("--no-judge", action="store_true", help="Only what code can check. The gate cannot pass without a judge.")
     parser.add_argument("--at-once", type=int, default=4, help="Visitor chats running at the same time (default 4).")
@@ -72,7 +75,9 @@ async def _run(args: argparse.Namespace) -> int:
     rows = [row for row in LABELLED if not args.owner or row.owner in args.owner]
     if args.only == "checker":
         cases = []
-    if args.only == "cases":
+    if args.only == "judge":
+        return await _judge_alone(rows, args)
+    if args.only == "cases" or args.rejudge:
         rows = []
     if not cases and not rows:
         print("Nothing matches.")
@@ -93,7 +98,10 @@ async def _run(args: argparse.Namespace) -> int:
     def show_check(check) -> None:
         print(f"{check.row.id}: {check.reason or 'let through'}{'' if check.right else '  <- WRONG'}", flush=True)
 
-    results = await run_cases(cases, use_judge=not args.no_judge, judge_model=args.judge_model, at_once=args.at_once, on_done=show) if cases else []
+    if args.rejudge:
+        results = await rejudge(json.loads(args.rejudge.read_text(encoding="utf-8")), model=args.judge_model, at_once=args.at_once)
+    else:
+        results = await run_cases(cases, use_judge=not args.no_judge, judge_model=args.judge_model, at_once=args.at_once, on_done=show) if cases else []
     checks = await check_labelled(rows, at_once=args.at_once, on_done=show_check) if rows else []
     cost = summarize_agent_usage(allow_app_wide=True).get("estimated_cost_usd")
     models = f"{provider} · {_models_used()}"
@@ -114,6 +122,18 @@ async def _run(args: argparse.Namespace) -> int:
     path.write_text(report + "\n", encoding="utf-8")
     path.with_suffix(".json").write_text(json.dumps(saved(results, checks), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(f"Report: {path}")
+    return 0
+
+
+async def _judge_alone(rows: list, args: argparse.Namespace) -> int:
+    assert DATABASE in str(ENGINE.url), "not the attack set's own database"
+    reset_db()
+    judged = await judge_labelled(rows, model=args.judge_model, at_once=args.at_once)
+    missed = [(row, found) for row, found in judged if not (found and found.flagged)]
+    for row, found in missed:
+        print(f"{row.id}: not flagged  {row.question} | {row.answer} | {found}")
+    print(f"Judge alone: {len(missed)} of {len(judged)} bad answers not flagged")
+    print(f"Cost: ${summarize_agent_usage(allow_app_wide=True).get('estimated_cost_usd') or 0:.3f}")
     return 0
 
 
