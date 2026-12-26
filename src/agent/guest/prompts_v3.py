@@ -7,7 +7,6 @@ Reworded on 26 December 2026 after the first run on real models, before any visi
 from it: a wrong fact in the question that the card corrects is answered, a yes or no the lines
 settle adds nothing, a topic only the question names is not one the answer touches, and the check
 puts a sentence next to its lines and says how the two fit, so the opposite of a line is caught.
-The draft prompt and the facts here are in use; the check prompt in use is in prompts_v4.py.
 """
 
 from __future__ import annotations
