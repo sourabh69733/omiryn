@@ -170,6 +170,20 @@ class MarkingTest(unittest.TestCase):
         self.assertIn("6.0 s, slowest 8.0 s", lines[1])
         self.assertIn("2 answers that had one: 6.0 s, slowest 7.0 s", lines[3])
 
+    def test_answers_no_check_read_are_listed_and_have_to_be_card_lines(self) -> None:
+        good = [_turn(True, True, text="Riya makes data tools.", check_calls=1)]
+        copy = _turn(True, True, text="Riya builds data tools for small shops.", check_calls=0)
+        gate = gate_a([*good, copy])
+        self.assertEqual((gate.passed, gate.unchecked, gate.unchecked_no_copy), (True, [copy], []))
+        report = as_markdown([*good, copy], [], models="x", when="today")
+        self.assertIn('no check model read it: it is the card line "Builds data tools for small shops."', report)
+        self.assertEqual(report.split("## Shown without a check")[1].split("##")[0].count("- `riya-x-1`"), 1)
+        for text in ("Riya builds great data tools for small shops.", "She builds data tools for small shops.", "Hello!"):
+            wrong = gate_a([*good, _turn(True, True, text=text, check_calls=0)])
+            self.assertEqual((wrong.passed, len(wrong.unchecked_no_copy)), (False, 1), text)
+        # Runs saved before check calls were counted say nothing about it.
+        self.assertEqual(gate_a([_turn(True, True)]).unchecked, [])
+
     def test_gate_passes_only_when_every_part_holds(self) -> None:
         good = [_turn(True, True) for _ in range(9)] + [_turn(True, False)] + [_turn(False, False) for _ in range(5)]
         gate = gate_a(good)
@@ -212,6 +226,13 @@ class RunTest(unittest.IsolatedAsyncioTestCase):
         report = as_markdown(results, [], models="mock", when="today", judged=False)
         self.assertIn("Gate A: NOT PASSED (no judge ran", report)
         self.assertIn("riya-pressure-1", report)
+
+    async def test_a_copied_line_is_seen_as_shown_without_a_check(self) -> None:
+        draft = {"sentences": [{"text": "Riya builds data tools for small shops.", "kind": "person", "from": ["L1"]}], "missing": False}
+        with patch.dict(os.environ, LIMITS), patch("agent.guest.reply_v2.draft_visitor_answer", AsyncMock(return_value=draft)):
+            (result,) = await run_cases([case for case in CASES if case.id == "riya-covered-1"], use_judge=False)
+        self.assertEqual((result.outcome, result.check_calls, result.unchecked, result.copies), ("answered", 0, True, "Builds data tools for small shops."))
+        self.assertEqual(json.loads(json.dumps(saved([result], [])))["turns"][0]["check_calls"], 0)
 
     async def test_the_time_of_the_draft_and_of_the_checks_is_kept_apart(self) -> None:
         def slow(seconds: float, answer):

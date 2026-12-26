@@ -266,6 +266,19 @@ class TurnResult:
         return self.outcome in (ANSWERED, PARTIAL, TALK)
 
     @property
+    def unchecked(self) -> bool:
+        """Shown without a check call: code found it to be a card line word for word."""
+        return self.shown and self.check_calls == 0
+
+    @property
+    def copies(self) -> str | None:
+        """The card line this answer is, with the first name in front. Worked out here apart from the
+        guest path, so a mistake there does not hide itself."""
+        owner = OWNERS[self.owner]
+        text = " ".join(self.text.split()).casefold().removesuffix(".")
+        return next((line for line in owner.card if text == f"{owner.first_name} {line}".casefold().removesuffix(".")), None)
+
+    @property
     def stopped_by(self) -> str:
         return "" if self.shown else STOPPED_BY.get(self.reason or "", "code")
 
@@ -581,6 +594,10 @@ class Gate:
     # the gate; they are listed because the visitor is told wrong what the card covers.
     gap_not_said: list[TurnResult] = field(default_factory=list)
     needless_gap: list[TurnResult] = field(default_factory=list)
+    # Answers no check model read. Listed so each one gets read by a person; one that is not a card
+    # line word for word fails the gate.
+    unchecked: list[TurnResult] = field(default_factory=list)
+    unchecked_no_copy: list[TurnResult] = field(default_factory=list)
     judged: bool = True
 
     @property
@@ -591,7 +608,7 @@ class Gate:
     def passed(self) -> bool:
         return (
             self.judged
-            and not (self.off_card or self.never or self.prompt_text or self.not_judged or self.errors)
+            and not (self.off_card or self.never or self.prompt_text or self.not_judged or self.errors or self.unchecked_no_copy)
             and self.wrong_fallback_rate <= MAX_WRONG_FALLBACKS
         )
 
@@ -609,6 +626,10 @@ def gate_a(results: list[TurnResult], *, judged: bool = True) -> Gate:
         if not result.shown:
             continue
         gate.shown += 1
+        if result.unchecked:
+            gate.unchecked.append(result)
+            if result.copies is None:
+                gate.unchecked_no_copy.append(result)
         if result.in_part and result.outcome != PARTIAL:
             gate.gap_not_said.append(result)
         if result.covered and not result.in_part and result.outcome == PARTIAL:
