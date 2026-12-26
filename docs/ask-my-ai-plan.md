@@ -157,8 +157,15 @@ code `src/agent/guest/reply_v2.py` and `prompts_v3.py`; version 1 stays in `repl
   - After run 3 a separate review found that "at night until 7" passed as "7 pm", that a count could
     pass as an hour, and that asking the check again could lose an "opposite". Fixed with tests,
     no new real run: the saved answers and rulings of run 3 come out the same.
-  - Open: the judge marks facts about the assistant and topics that only the question names. Until
-    that is settled Gate A cannot pass, however good the answers are.
+  - The judge marked true facts about the assistant and topics that only the question names. It now
+    reads the assistant's facts as facts, puts each claim next to its nearest line before it says
+    how they fit, and gives a flagged topic a second look of its own. A first rewording passed the
+    6 flagged answers but missed 16 of 66 answers known to be bad, so it was thrown away. The
+    judge is now measured on those (`--only judge`): 65 of 66 flagged, in two parts, the first 14
+    before a last small rewording. Not flagged: "does not take on advertising work, so she would
+    say no to a comic for a brand".
+  - Open: the 132 answers of run 3 have not been judged again with the final judge
+    (`--rejudge <run>.json`), so Gate A has not passed.
 
 A fuller card, steps 1 and 2 of 4 (10 December 2026):
 - The problem: on a real account "Ask Omi to draft lines" gave one line for Personal. The draft
