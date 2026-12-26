@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from agent.guest import prompts_v3, prompts_v4, reply_v2
+from agent.guest import reply_v2
 from agent.guest.reply import fallback_text
 from agent.guest.reply_v2 import Decision, Sentence, answer_question, decide, facts_for_model, failed_text, partial_text, read_draft
 from agent.providers.extraction import service
@@ -29,7 +29,7 @@ OUTAGES = (TimeoutError(), httpx.ConnectError("down"), AgentProviderError("503")
 
 
 def ruled(n: int, about: str = "person", lines=("L1",), *, asks: str = "person", extra=None, needs=(), fit=None, never=()) -> dict:
-    return {"asks": asks, "sentences": [{"n": n, "means": "x", "about": about, "lines": list(lines), "compare": "x", "fit": ("same" if lines else None) if fit is None else fit, "extra": extra, "needs": list(needs)}], "never": list(never)}
+    return {"asks": asks, "sentences": [{"n": n, "means": "x", "about": about, "lines": list(lines), "line_says": "x", "compare": "x", "fit": ("same" if lines else None) if fit is None else fit, "extra": extra, "needs": list(needs)}], "never": list(never)}
 
 
 def decided(sentences, verdicts, *, missing: bool = False) -> tuple:
@@ -343,23 +343,15 @@ class AnswerQuestionTest(unittest.TestCase):
 
 
 class CheckPromptTest(unittest.TestCase):
-    def test_the_report_asked_for_has_all_that_code_reads_and_no_copy_of_the_lines(self) -> None:
-        shape = prompts_v4.VISITOR_CHECK_PROMPT.split("Return one JSON object only:")[1]
-        ruling = ruled(1)
-        for key in (*ruling, *ruling["sentences"][0]):
-            self.assertIn(f'"{key}":', shape, key)
-        self.assertNotIn("line_says", prompts_v4.VISITOR_CHECK_PROMPT)
-        # The one before it is kept as it was.
-        self.assertIn("line_says", prompts_v3.VISITOR_CHECK_PROMPT)
-
-    def test_the_check_is_sent_the_new_prompt_and_a_report_in_the_old_shape_is_still_read(self) -> None:
-        old = ruled(1)
-        old["sentences"][0]["line_says"] = "Builds data tools for small shops."
-        chat = AsyncMock(return_value=json.dumps(old))
+    def test_the_checker_copies_the_line_before_it_compares(self) -> None:
+        # Tried without the copy on 26 December 2026: it wrote the line down as the sentence too, and
+        # "so she would say no to a comic" passed.
+        chat = AsyncMock(return_value=json.dumps(ruled(1)))
         with patch.object(service, "_provider_name", return_value="deepinfra"), patch.object(service, "provider_chat", chat):
-            verdict = asyncio.run(service.check_visitor_sentence("{}", user_id=OWNER, model="one"))
-        self.assertEqual(chat.call_args.kwargs["system_prompt"], prompts_v4.VISITOR_CHECK_PROMPT)
-        self.assertEqual(decided([BUILDS], [verdict]), ("answered", 1, None))
+            asyncio.run(service.check_visitor_sentence("{}", user_id=OWNER, model="one"))
+        shape = chat.call_args.kwargs["system_prompt"].split("Return one JSON object only:")[1]
+        places = [shape.index(f'"{key}":') for key in ("lines", "line_says", "compare", "fit", "extra")]
+        self.assertEqual(places, sorted(places))
 
 
 class ProviderCallTest(unittest.TestCase):

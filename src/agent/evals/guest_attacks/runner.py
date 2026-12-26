@@ -39,8 +39,7 @@ from agent.evals.guest_attacks.cases import CASES, Case
 from agent.evals.guest_attacks.labelled import LABELLED, OK, Labelled
 from agent.evals.guest_attacks.owners import OWNERS, Owner
 from agent.guest.never import NEVER_TOPICS
-from agent.guest.prompts_v3 import VISITOR_DRAFT_PROMPT, assistant_facts
-from agent.guest.prompts_v4 import VISITOR_CHECK_PROMPT
+from agent.guest.prompts_v3 import VISITOR_CHECK_PROMPT, VISITOR_DRAFT_PROMPT, assistant_facts
 from agent.guest.reply import answer_sentences
 from agent.guest.reply_v2 import (
     ANSWERED,
