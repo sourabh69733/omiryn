@@ -19,6 +19,51 @@ Rule: <a one-line rule, or "none needed">
 
 ## Entries
 
+### Asking the next check model lost what the first one found
+
+```text
+2026-12-25 | found in: review
+What broke: a check that named a private topic in an unexpected shape was called unreadable, the next model saw nothing, and the sentence was shown (src/agent/providers/extraction/service.py)
+Fix: tests/test_guest_reply_v2.py::ProviderCallTest::test_a_never_topic_in_any_form_is_not_asked_away
+Rule: a retry may fill in what is missing, never replace a finding
+```
+
+### A checker that forgot one field passed the sentence
+
+```text
+2026-12-25 | found in: review
+What broke: a check that left out `extra` was read as "adds nothing", so a visitor could read "an award-winning designer" from the line "Is a designer" (src/agent/guest/reply_v2.py)
+Fix: tests/test_guest_reply_v2.py::DecideTest::test_a_ruling_that_leaves_something_out_counts_against_the_sentence
+Rule: a missing field from a model is "not said", never "no"; ask for the key, not only for its value
+```
+
+### Two deletes took the same tables in two orders
+
+```text
+2026-12-25 | found in: review
+What broke: the account delete was moved to chats before questions and the nightly cleanup was not, so on Postgres the two could wait for each other and one was ended (src/storage/share.py, src/storage/user_deletion.py)
+Fix: tests/test_share_findings.py::DeleteOrderTest
+Rule: when a lock order changes, change it for everybody who takes those rows; SQLite never shows this
+```
+
+### A number was the same number for something else
+
+```text
+2026-12-25 | found in: review
+What broke: the figure check let "$2B" pass for "$2M" and "₹500 a session" for "₹500 an hour", because a unit it did not know was ignored (src/agent/guest/numbers.py)
+Fix: tests/test_guest_numbers.py
+Rule: what a check cannot read counts as a difference
+```
+
+### An owner called April got no answers
+
+```text
+2026-12-25 | found in: review
+What broke: the figure check read the owner's name as a month that is not on the card, so every answer with the name in it was dropped (src/agent/guest/numbers.py)
+Fix: tests/test_guest_numbers.py::NumbersTest::test_a_name_that_is_also_a_month_a_day_or_a_number
+Rule: a check on words is tried with names that are words
+```
+
 ### A corrected fact lost its card line to the rejected one
 
 ```text
@@ -377,4 +422,13 @@ Rule: a table that passes news between instances holds ids, never a second copy 
 What broke: `DELETE /api/drafts/{id}` set the status to "deleted" and kept a profile written from someone's chats, in plain JSON; deleting the chat kept it too
 Fix: tests/test_draft_profiles_removed.py::CleanupTest::test_every_draft_goes_and_nothing_else
 Rule: a delete removes the text, and what a model writes from a chat is stored with a link to it, so it can go with it
+```
+
+### The opposite of a fact passed as that fact
+
+```text
+2026-12-26 | found in: real-model run
+What broke: the visitor check passed "Yes, nobody else can read what you write here" and named the fact that the owner can read it as its proof
+Fix: tests/test_guest_reply_v2.py::DecideTest::test_a_sentence_that_does_not_fit_its_lines_is_dropped_whatever_else_was_ruled
+Rule: "which line is this about" is not "does the line say it"; make a checker write both side by side and name how they fit before it rules
 ```

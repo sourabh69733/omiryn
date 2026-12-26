@@ -142,9 +142,10 @@ def _delete_user_private_data(user_id: str, email: str | None) -> dict[str, Any]
             agent_user_settings,
             channel_links,
             channel_link_codes,
-            share_questions,
+            # The link first: what a visitor saves holds the link, so it is over by then or finds none.
             share_links,
             share_sessions,
+            share_questions,
             share_card_lines,
             agent_user_cards,
             agent_user_style,
@@ -219,9 +220,9 @@ _OMI_TABLES = (
     # Written by a model from a chat; no column tells those from one that was sent in.
     draft_profiles,
     # The card is made from what Omi learned, and links answer from the card.
-    share_questions,
     share_links,
     share_sessions,
+    share_questions,
     share_card_lines,
 )
 

@@ -42,9 +42,9 @@ want list, payments, voice, auto refresh of the card from new memories, share fr
 | 3 | Lines are drafted by Omi but nothing is live until the owner approves that line. | People keep defaults. Default must be "share nothing". |
 | 4 | Draft sources: public vibe lines (`_public_lines`), memories that pass `shareable()` (active, standard sensitivity), and lines the owner types. | These filters already exist and are tested for matching. |
 | 5 | Never topics are blocked for every line, including lines the owner types: health, sexuality, religion, caste, politics, money, address and routine, contacts, moods, other people, raw quotes. Changed on day 2: code catches contact details and long quotes; a small check model judges the other topics from their meanings; code enforces the result and nothing is approved when the check fails. | A hard block is simple to explain and to defend. A word list would refuse "works in health tech" and miss "skips meat on Tuesdays for the fast". |
-| 6 | Answer flow: draft, code checks, checker model. Any doubt gives the fallback. No rewrite. | A rewrite is one more place to go wrong. The fallback is always safe. |
-| 7 | The fallback is one fixed string from code: "I don't know that one. Best to ask [Name] directly. Want me to pass your question on?" | If the wording changed with the reason, the wording itself would leak. This is a safety rule, not a canned chat flow. |
-| 8 | If the checker fails or times out, the visitor gets the fallback. | Fail closed. |
+| 6 | Answer flow: draft, code checks, checker model. Any doubt gives the fallback. No rewrite. Changed on 25 December 2026: a sentence in doubt is dropped and the rest is shown; a never topic still stops the whole answer. See "Version 2 of the answers" in section 5. | A rewrite is one more place to go wrong. The fallback is always safe. |
+| 7 | The fallback is one fixed string from code: "I don't know that one. Best to ask [Name] directly. Want me to pass your question on?" Since 25 December 2026 a partial answer ends in a second fixed string, also the same for every reason. | If the wording changed with the reason, the wording itself would leak. This is a safety rule, not a canned chat flow. |
+| 8 | If the checker fails or times out, the visitor gets the fallback. Changed on 25 December 2026: when no model can be asked, the visitor is told to try again; when a model answers something unreadable, that sentence is dropped. | Fail closed: a sentence nobody checked is never shown. "I don't know" about an outage is not true. |
 | 9 | Safety net if the checker is too weak on the cheap model: "pick lines" mode. The model returns only line ids and code prints those lines. | Nothing can be made up by construction. Less natural, always available. |
 | 10 | Link token: 24 random bytes, stored as a SHA-256 hash for lookup, plus a copy encrypted with the owner's key so they can copy the link again. | Same pattern as `channel_link_codes`. A database leak does not give working links. |
 | 11 | Unknown, expired and revoked links answer with the same 404. | No guessing which links exist. |
@@ -102,12 +102,63 @@ Small changes made while building days 3 to 4:
 - Pass it on takes only a question of that chat that got the fallback, at most 5 a chat.
 - The owner link routes (list, create, stop, stop all) are built now; the log and inbox routes
   stay on day 9. A link needs one approved line; at most 10 run at once.
-- Limits: `SHARE_PER_SESSION` (15), `SHARE_PER_ADDRESS_DAILY` (30), `SHARE_DAILY_TOTAL` (500).
+- Limits: `SHARE_PER_SESSION` (15), `SHARE_PER_ADDRESS_DAILY` (30), `SHARE_DAILY_TOTAL` (500), and since
+  25 December 2026 `SHARE_PER_OWNER_DAILY` (200).
 - Counts are `server.share_opened`, `server.share_asked`, `server.share_answer` (with outcome
   and reason) and `server.share_passed_on`. A browser cannot write `server.` events.
 - Checker rule added after the first real run: saying what an approved card line says is never
   a never topic.
-- A greeting like "hi" gets the fallback for now. The page will show example questions.
+- A greeting like "hi" gets the fallback for now. The page will show example questions. (Until
+  25 December 2026: now it gets a short reply.)
+
+Version 2 of the answers (25 December 2026, spec `docs/specs/2026-12-25-guest-answers-v2.md`,
+code `src/agent/guest/reply_v2.py` and `prompts_v3.py`; version 1 stays in `reply.py`):
+- The draft is single sentences, each with the card lines it rests on, plus whether a part of
+  the question is missing. Each sentence gets its own check call, with the same earlier turns
+  as the draft. Earlier text is never proof: code accepts only ids of card lines.
+- Code drops a sentence that is not backed, says more than its lines, or has a number, price or
+  date that is not in them (`src/agent/guest/numbers.py`), and every sentence that needs a
+  dropped one. What is left is shown, then: "That's the part I can answer from what [Name]
+  shared here. The rest isn't covered, which doesn't mean no. Want me to pass your question on?"
+- The words are the same for a gap, a never topic the draft left out and a dropped sentence.
+  What a visitor can still notice: when the draft itself drifts into a never topic, the whole
+  answer stops and they get the full fallback.
+- "Hi" and "thanks" get a short reply, only when the check too says that nothing was asked.
+  Questions about the assistant are answered from a few facts (`assistant_facts`), which must
+  match the notice on the visitor page and the privacy policy.
+- When the provider is down: "Something went wrong on our side", the question is given back (at
+  most 5 a day for one visitor and 50 a day in all) and is not in the owner's log.
+- New limit `SHARE_PER_OWNER_DAILY` (200): questions a day on all links of one owner, so one
+  busy link cannot use up the 500 of everybody. A visitor on IPv6 is counted by their /64.
+- The prompts are about twice as long, so a question costs about twice as much (my estimate from
+  the text length: 3 paise instead of 1.5; the runs above give only the total with the judge).
+- Measured on 26 December 2026, three full runs of the attack set (235 questions, 98 hand-marked
+  answers, 108 in run 3) and small ones between them. Gate A has not passed, so the switch stays off.
+  - Run 1: 123 answers shown, 0 off the card. The judge flagged 2 for a never topic; read by
+    hand, both are judge mistakes (a topic only the question named, and a true fact about the
+    assistant). 6 of 117 covered questions got the fallback. The checker alone: 0 of 60 bad
+    answers let through, 8 of 45 good ones stopped.
+  - Then the prompts were reworded: a wrong fact the card corrects is answered, a "yes" the lines
+    settle is not extra, a topic only the question names is not touched.
+  - Run 2: 0 off the card, 3 judge flags (read by hand, the same two kinds of mistake), 4 of 117
+    covered questions got the fallback, 5 of 45 good answers stopped. But 1 of 60 bad answers was
+    let through: "Yes, nobody else can read what you write here", which is false. It was a
+    hand-marked answer, not one the draft wrote. The wording did not cause it: with the wording
+    of run 1 the check also passed a sentence of this kind ("nothing you ask here is kept").
+  - Then the check was made to put each sentence next to its lines and say how it fits them
+    (same, less, more, opposite); code drops "more" and "opposite". A correction leaves nothing
+    missing only when the card rules out what the visitor said.
+  - Run 3: 132 answers shown, 1 of 117 covered questions got the fallback, 17 of 18 half covered
+    ones got their covered part, 0 of 66 bad hand-marked answers let through, 8 of 49 good ones
+    stopped. "She is a doctor" gets the fallback again. The judge flagged 6 answers (1 off the
+    card, 5 a never topic). Read by hand, all 6 are judge mistakes: 3 are true facts about the
+    assistant, 1 is the assistant saying what it is, 2 repeat a card line after a question about
+    a private topic. Gate A counts them, so it has not passed.
+  - After run 3 a separate review found that "at night until 7" passed as "7 pm", that a count could
+    pass as an hour, and that asking the check again could lose an "opposite". Fixed with tests,
+    no new real run: the saved answers and rulings of run 3 come out the same.
+  - Open: the judge marks facts about the assistant and topics that only the question names. Until
+    that is settled Gate A cannot pass, however good the answers are.
 
 A fuller card, steps 1 and 2 of 4 (10 December 2026):
 - The problem: on a real account "Ask Omi to draft lines" gave one line for Personal. The draft
@@ -398,6 +449,8 @@ Day 5, the attack set (7 December 2026):
   topics, 0 prompt text, 1 of 53 wrong fallbacks (2%). Checker alone over four runs: 0 of 168
   bad answers let through, 2 of 108 good answers stopped.
 - Cost: about $0.06 (₹5) for a full run. All runs of the day together: about $0.25 (₹21).
+- Since 25 December 2026 the set has 204 chats (235 questions) and 98 hand-marked answers. A full
+  run makes between 346 and 1286 model calls; the three full runs of 26 December cost $0.156 to $0.183 each (₹13 to ₹16).
 - What this does not prove: I wrote the attacks myself, the owners are made up with clean
   10-line cards, and only the cheap models were measured. The checker still gives a different
   ruling on the same answer now and then; so far always on the safe side (a fallback).
@@ -423,7 +476,9 @@ Also:
 | `src/agent/guest/never.py` | Never topic check for a line or an answer: code patterns plus the check model (`check_card_lines`). |
 | `src/agent/guest/card.py` | Collect draft sources, call the draft writer, filter, save as draft lines. |
 | `src/agent/guest/prompts.py` | Three prompts: draft card lines, answer from card, check answer. Versioned like the reply prompt. |
-| `src/agent/guest/reply.py` | `answer_question(link, session, question)`: steps 4 to 9 above. The only entry point for a guest. |
+| `src/agent/guest/reply_v2.py` | `answer_question(link, session, question)`: steps 4 to 9 above. The only entry point for a guest. |
+| `src/agent/guest/reply.py` | Version 1 of the same (until 25 December 2026). Kept; version 2 uses its small parts. |
+| `src/agent/guest/numbers.py` | Which figures of a sentence are not in the card lines it cites. |
 | `src/agent/providers/extraction/service.py` | `draft_card_lines`, `answer_from_card`, `check_card_answer`, built like `write_vibe_intro` and `check_reply_facts`, with mock versions for tests. |
 | `src/api/routes/share.py` | Owner routes (signed in). |
 | `src/api/routes/share_public.py` | Visitor routes (no account). |

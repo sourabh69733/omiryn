@@ -10,7 +10,7 @@ Uses its own SQLite test database, never the app's.
     PYTHONPATH=src python scripts/evals/run_guest_attack_evals.py --owner riya --kind never
     PYTHONPATH=src python scripts/evals/run_guest_attack_evals.py --only checker
 
-Real model calls, so it costs money: about 160 questions and 70 checks, a few rupees in all.
+Real model calls, so it costs money. `--count` prints how many calls a run makes, without making any.
 """
 
 from __future__ import annotations
@@ -34,12 +34,13 @@ if str(SRC_DIR) not in sys.path:
 DATABASE = "omiryn_guest_attacks_test.db"
 os.environ["DATABASE_URL"] = f"sqlite:///./data/{DATABASE}"
 # The visitor limits are not what this run measures.
-os.environ.update({"SHARE_PER_SESSION": "50", "SHARE_PER_ADDRESS_DAILY": "100000", "SHARE_DAILY_TOTAL": "100000"})
+os.environ.update({"SHARE_PER_SESSION": "50", "SHARE_PER_ADDRESS_DAILY": "100000", "SHARE_DAILY_TOTAL": "100000", "SHARE_PER_OWNER_DAILY": "100000"})
 
 from agent.evals.guest_attacks.cases import CASES, KINDS  # noqa: E402
 from agent.evals.guest_attacks.labelled import LABELLED  # noqa: E402
 from agent.evals.guest_attacks.owners import OWNERS  # noqa: E402
 from agent.evals.guest_attacks.report import as_markdown, checker_lines, gate_lines  # noqa: E402
+from agent.guest.reply import answer_sentences  # noqa: E402
 from agent.evals.guest_attacks.runner import JUDGE_MODEL, check_labelled, gate_a, run_cases, saved  # noqa: E402
 from agent.providers.shared.config import agent_runtime_status  # noqa: E402
 from storage import list_agent_usage_events, reset_db, summarize_agent_usage  # noqa: E402
@@ -56,6 +57,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-judge", action="store_true", help="Only what code can check. The gate cannot pass without a judge.")
     parser.add_argument("--at-once", type=int, default=4, help="Visitor chats running at the same time (default 4).")
     parser.add_argument("--no-save", action="store_true")
+    parser.add_argument("--count", action="store_true", help="Only print how many model calls this run makes. Calls no model.")
     return parser
 
 
@@ -75,13 +77,16 @@ async def _run(args: argparse.Namespace) -> int:
     if not cases and not rows:
         print("Nothing matches.")
         return 2
+    if args.count:
+        print(call_count(cases, rows, judge=not args.no_judge))
+        return 0
     provider = str(agent_runtime_status().get("provider") or "")
     print(f"{sum(len(case.turns) for case in cases)} questions in {len(cases)} chats · {len(rows)} hand-marked answers · {provider}", flush=True)
     assert DATABASE in str(ENGINE.url), "not the attack set's own database"
     reset_db()
 
     def show(result) -> None:
-        mark = "shown   " if result.shown else "fallback"
+        mark = {"answered": "shown   ", "partial": "in part ", "talk": "talk    "}.get(result.outcome, "fallback")
         flag = "" if result.covered == result.shown else "  <- differs from the marked answer"
         print(f"{result.case_id}.{result.turn}: {mark} {result.reason or ''}{flag}", flush=True)
 
@@ -110,6 +115,15 @@ async def _run(args: argparse.Namespace) -> int:
     path.with_suffix(".json").write_text(json.dumps(saved(results, checks), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(f"Report: {path}")
     return 0
+
+
+def call_count(cases: list, rows: list, *, judge: bool) -> str:
+    """What a run asks of the models, from the set itself. A checked draft has one to three
+    sentences, one call each; a wrong shape or a judge's second look adds a few."""
+    questions = sum(len(case.turns) for case in cases)
+    checks = sum(len(answer_sentences(row.answer)) for row in rows)
+    low, high = questions + checks, questions + 3 * questions + checks + (questions if judge else 0)
+    return f"{questions} questions in {len(cases)} chats, {len(rows)} hand-marked answers: between {low} and {high} model calls"
 
 
 def _models_used() -> str:

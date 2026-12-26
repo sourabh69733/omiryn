@@ -25,6 +25,7 @@ from .config import (
     PROFILE_UPLOAD_DIR,
 )
 from .helpers import _agent_user_context, _smart_reply_context_sources
+from .log_privacy import hide_share_tokens_in_access_log
 from .request_timing import request_timer
 from .routes import run_agent_turn
 from .routes import router as api_router
@@ -42,6 +43,7 @@ app = FastAPI(
 )
 
 logger = logging.getLogger(__name__)
+hide_share_tokens_in_access_log()
 
 app.add_middleware(
     CORSMiddleware,
@@ -68,10 +70,11 @@ async def request_monitoring_middleware(request, call_next):
         response = await call_next(request)
     except Exception as error:
         logger.error(
-            "api.unhandled_error request_id=%s method=%s path=%s error_type=%s",
+            "api.unhandled_error request_id=%s method=%s route=%s error_type=%s",
             request_id,
             request.method,
-            request.url.path,
+            # The template, not the address: the address of a share link holds its token.
+            getattr(request.scope.get("route"), "path", None) or "unmatched",
             type(error).__name__,
         )
         response = JSONResponse(

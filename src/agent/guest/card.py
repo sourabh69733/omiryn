@@ -28,6 +28,7 @@ from storage import (
     LINE_APPROVED,
     LINE_DRAFT,
     LINE_REMOVED,
+    LineChanged,
     OMI_DRAFT_SOURCES,
     SHARE_CONTEXTS,
     add_card_line,
@@ -70,6 +71,8 @@ MAX_SECTIONS = 5
 MAX_SECTION_SENTENCES = 5
 MAX_SENTENCE_CHARS = 220
 MAX_TITLE_CHARS = 48
+# How often a new title or status is put on a line that keeps changing under it.
+CHANGE_TRIES = 3
 # The owner may edit a section up to this long.
 MAX_SECTION_CHARS = 900
 # What a write reads of the owner's messages: up to CARD_INPUT_CHARS, in parts one call can
@@ -94,6 +97,10 @@ class LineRefused(ValueError):
     def __init__(self, topics: list[str]) -> None:
         super().__init__(", ".join(topics))
         self.topics = topics
+
+
+class OwnerGone(LookupError):
+    """The account was deleted before the line could be saved."""
 
 
 class TitleNotAllowed(ValueError):
@@ -346,9 +353,9 @@ async def draft_card(user_id: str, context: str) -> Drafted:
         # does. Else to the notes it leans on, else to its vibe areas.
         kind = next(kind for kind in ("memory", "note", "vibe") if any(source.kind == kind for source in cited))
         ids = [source.id for source in cited if source.kind == kind]
-        result.added.append(
-            add_card_line(user_id, context, text, source_kind=kind, source_id=",".join(ids), status=LINE_DRAFT)
-        )
+        line = add_card_line(user_id, context, text, source_kind=kind, source_id=",".join(ids), status=LINE_DRAFT, late=True)
+        if line:
+            result.added.append(line)
     return result
 
 
@@ -645,7 +652,9 @@ async def lines_from_own_words(user_id: str, text: str, *, question: str | None 
             refused.update(topics)
             continue
         for context in fits:
-            result.added.append(add_card_line(user_id, context, line, source_kind="told", status=LINE_DRAFT))
+            saved = add_card_line(user_id, context, line, source_kind="told", status=LINE_DRAFT, late=True)
+            if saved:
+                result.added.append(saved)
     result.refused = [topic.id for topic in NEVER_TOPICS if topic.id in refused]
     return result
 
@@ -655,16 +664,20 @@ async def add_owner_line(
 ) -> dict[str, Any]:
     """A line the owner typed. Their own words need no second approval, but never topics are
     refused for them too. `from_question` is the passed-on question whose answer this line was
-    written from. Raises LineRefused, CardFull or NeverCheckFailed."""
+    written from. Raises LineRefused, CardFull or NeverCheckFailed, and OwnerGone when the account
+    was deleted while the line was checked."""
     clean = _clean(text)
     if not clean or len(clean) > MAX_LINE_CHARS:
         raise ValueError("A card line needs text, at most MAX_LINE_CHARS long.")
     if len(list_card_lines(user_id, context)) >= MAX_LINES_PER_CONTEXT:
         raise CardFull(context)
     await _refuse_never_topics(user_id, clean)
-    if from_question:
-        return add_card_line(user_id, context, clean, source_kind="answer", source_id=from_question, status=LINE_APPROVED)
-    return add_card_line(user_id, context, clean, source_kind="owner", status=LINE_APPROVED)
+    line = add_card_line(
+        user_id, context, clean, source_kind="answer" if from_question else "owner", source_id=from_question, status=LINE_APPROVED, late=True
+    )
+    if line is None:
+        raise OwnerGone(user_id)
+    return line
 
 
 async def change_line(
@@ -675,41 +688,57 @@ async def change_line(
     A section may be longer than a line and has a title. When its text is edited, a sentence the
     owner left as it was keeps its proof; a sentence they wrote or changed is their own words.
     None when the line is not the owner's. Raises LineRefused or NeverCheckFailed, and
-    TitleNotAllowed when a title is sent for a line that is not a section."""
-    current = next((line for line in list_card_lines(user_id) if line["id"] == line_id), None)
-    if current is None:
-        return None
-    section = current.get("detail")
-    if title is not None and not section:
-        raise TitleNotAllowed("Only a section has a title.")
+    TitleNotAllowed when a title is sent for a line that is not a section.
+
+    The check takes seconds, and a chat behind a section can be deleted in them. So the change is
+    saved only over the line it was made from. A new title or status is then put on the line as it
+    is now; a new text was written over words that are gone, so that raises LineChanged."""
     clean = _clean(text) if text is not None else None
-    if clean is not None and (not clean or len(clean) > (MAX_SECTION_CHARS if section else MAX_LINE_CHARS)):
-        raise ValueError("A card line needs text, at most MAX_LINE_CHARS long.")
     new_title = _clean(title)[:MAX_TITLE_CHARS] if title is not None else None
-    if new_title is not None and not new_title:
-        raise ValueError("A section needs a title.")
-    final_text = clean if clean is not None else current["text"]
-    final_status = status or current["status"]
-    if final_status != LINE_REMOVED and (clean is not None or new_title or final_status == LINE_APPROVED):
-        await _refuse_never_topics(user_id, f"{new_title}: {final_text}" if new_title else final_text)
-    detail = None
-    if section and (clean is not None or new_title):
-        sentences = _edited_sentences(clean, section["sentences"]) if clean is not None else section["sentences"]
-        detail = {"title": new_title or section["title"], "sentences": sentences}
-    return update_card_line(user_id, line_id, text=clean, status=status, detail=detail)
+    seen: dict[str, Any] | None = None
+    for _ in range(CHANGE_TRIES):
+        current = next((line for line in list_card_lines(user_id) if line["id"] == line_id), None)
+        if current is None:
+            return None
+        if seen is not None and clean is not None and current["text"] != seen["text"]:
+            raise LineChanged(line_id)
+        seen = current
+        section = current.get("detail")
+        if title is not None and not section:
+            raise TitleNotAllowed("Only a section has a title.")
+        if clean is not None and (not clean or len(clean) > (MAX_SECTION_CHARS if section else MAX_LINE_CHARS)):
+            raise ValueError("A card line needs text, at most MAX_LINE_CHARS long.")
+        if new_title is not None and not new_title:
+            raise ValueError("A section needs a title.")
+        final_text = clean if clean is not None else current["text"]
+        final_status = status or current["status"]
+        if final_status != LINE_REMOVED and (clean is not None or new_title or final_status == LINE_APPROVED):
+            await _refuse_never_topics(user_id, f"{new_title}: {final_text}" if new_title else final_text)
+        detail = None
+        if section and (clean is not None or new_title):
+            sentences = _edited_sentences(clean, section["sentences"]) if clean is not None else section["sentences"]
+            detail = {"title": new_title or section["title"], "sentences": sentences}
+        # Taking a line off is right whatever it says by now.
+        only_removed = status == LINE_REMOVED and clean is None and new_title is None
+        try:
+            return update_card_line(user_id, line_id, text=clean, status=status, detail=detail, over=None if only_removed else current)
+        except LineChanged:
+            continue
+    raise LineChanged(line_id)
 
 
 def _edited_sentences(text: str, before: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """A section's sentences after the owner edited its text. A sentence still in the text as it
     was, whole, is kept with its proof, also when it has a full stop inside ("e.g.", "B.Tech.").
-    Only the rest is cut into sentences, and those are the owner's own words."""
+    Only the rest is cut into sentences. One that differs only in big and small letters or its last
+    sign keeps its proof too, in the words the owner typed; the others are the owner's own."""
     was = {_same(sentence["text"]): sentence for sentence in before}
     kept = sorted({sentence["text"] for sentence in before}, key=len, reverse=True)
     whole = re.compile(r"(?<!\S)(?:" + "|".join(re.escape(sentence) for sentence in kept) + r")(?!\S)") if kept else None
     by_text = {sentence["text"]: sentence for sentence in before}
 
     def own(piece: str) -> list[dict[str, Any]]:
-        return [was.get(_same(part)) or {"text": part, "proof": [], "own": True} for part in split_sentences(piece)]
+        return [{**was.get(_same(part), {"proof": [], "own": True}), "text": part} for part in split_sentences(piece)]
 
     out: list[dict[str, Any]] = []
     at = 0
@@ -754,6 +783,7 @@ __all__ = [
     "Gap",
     "Drafted",
     "LineRefused",
+    "OwnerGone",
     "MAX_LINES_PER_CONTEXT",
     "MAX_GAP_ANSWER_CHARS",
     "MAX_GAP_CHARS",

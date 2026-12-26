@@ -1,6 +1,6 @@
 // The visitor page of an "ask my AI" link (/s/<token>). Someone with the link asks about the
-// owner and an AI answers from the lines the owner approved, or says it does not know and offers
-// to pass the question on. No sign-in, no tracking. Built phone first: most visitors open it
+// owner and an AI answers from the lines the owner approved, whole or in part, or says it does not
+// know. What it did not answer can be passed on. No sign-in, no tracking. Built phone first: most visitors open it
 // inside Instagram or WhatsApp.
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { ArrowUp, Check, Send } from "lucide-react";
@@ -16,8 +16,10 @@ import {
   openLink,
   ownerName,
   ownerReplies,
+  passOnProblem,
   passOnQuestion,
   type HeldChat,
+  type PassedOn,
   type ShareLink,
   type ShareReply,
   type ShareTurn,
@@ -56,6 +58,8 @@ export function SharePage({ token }: Props) {
   const [asking, setAsking] = useState<string | null>(null);
   const [limited, setLimited] = useState(false);
   const [failed, setFailed] = useState(false);
+  // A question the server could not answer just now, with what it said. Asked again with a tap.
+  const [unanswered, setUnanswered] = useState<{ question: string; message: string } | null>(null);
   const [needTick, setNeedTick] = useState(false);
   const opened = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -94,7 +98,7 @@ export function SharePage({ token }: Props) {
     let cancelled = false;
     const fetchReplies = () => {
       if (document.visibilityState !== "visible") return;
-      void ownerReplies(token, session).then((found) => { if (!cancelled) setReplies(found); });
+      void ownerReplies(token, session).then((found) => { if (!cancelled && found) setReplies(found); });
     };
     fetchReplies();
     document.addEventListener("visibilitychange", fetchReplies);
@@ -106,7 +110,7 @@ export function SharePage({ token }: Props) {
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, [chat.turns.length, asking, replies.length]);
+  }, [chat.turns.length, asking, unanswered, replies.length]);
 
   // Change the chat and keep it on this device. From the latest state, so an answer that
   // arrives while something else is being sent is not lost.
@@ -118,7 +122,8 @@ export function SharePage({ token }: Props) {
     });
   }
 
-  async function ask(text: string) {
+  /** `again`: a question from the chat, not from the box, so what is typed there stays. */
+  async function ask(text: string, again = false) {
     const question = text.replace(/\s+/g, " ").trim();
     if (!token || !link || !question || asking || limited) return;
     if (!chat.adult) {
@@ -126,22 +131,28 @@ export function SharePage({ token }: Props) {
       return;
     }
     setFailed(false);
+    setUnanswered(null);
     setAsking(question);
-    setDraft("");
+    if (!again) setDraft("");
     const result = await askQuestion(token, question.slice(0, link.maxQuestionChars), chat);
     setAsking(null);
     if (result.kind === "answer") {
-      const turn: ShareTurn = { id: `${Date.now()}-${chat.turns.length}`, question, answer: result.answer, fallback: result.fallback };
+      const turn: ShareTurn = { id: `${Date.now()}-${chat.turns.length}`, question, answer: result.answer, fallback: result.fallback, passOn: result.passOn };
       change((current) => ({ ...current, session: result.session, turns: [...current.turns, turn] }));
+    } else if (result.kind === "failed") {
+      change((current) => ({ ...current, session: result.session }));
+      setUnanswered({ question, message: result.message });
     } else if (result.kind === "limited") {
       setLimited(true);
+      setUnanswered({ question, message: "This question wasn't answered." });
     } else if (result.kind === "gone") {
       gone();
     } else {
-      // Not sent: the question goes back in the box.
+      // Not sent: the question goes back to where it came from.
       if (result.kind === "confirm_adult") setNeedTick(true);
       else setFailed(true);
-      setDraft(question);
+      if (again) setUnanswered({ question, message: "That didn't send." });
+      else setDraft(question);
     }
     inputRef.current?.focus();
   }
@@ -163,13 +174,14 @@ export function SharePage({ token }: Props) {
     if (adult) setNeedTick(false);
   }
 
-  async function passOn(turn: ShareTurn, from: string): Promise<boolean> {
-    if (!token || !chat.session) return false;
+  async function passOn(turn: ShareTurn, from: string): Promise<PassedOn> {
+    if (!token || !chat.session) return "error";
     const result = await passOnQuestion(token, chat.session, turn.question, from);
     if (result === "gone") gone();
-    if (result !== "passed") return false;
-    change((current) => ({ ...current, turns: current.turns.map((item) => (item.id === turn.id ? { ...item, passed: true } : item)) }));
-    return true;
+    if (result === "passed") {
+      change((current) => ({ ...current, turns: current.turns.map((item) => (item.id === turn.id ? { ...item, passed: true } : item)) }));
+    }
+    return result;
   }
 
   if (page.state === "loading") {
@@ -209,7 +221,7 @@ export function SharePage({ token }: Props) {
   // Answers to questions from an earlier visit, whose text this tab no longer has.
   const earlier = replies.filter((reply) => !asked.has(reply.question));
   const answerFor = (turn: ShareTurn) => replies.find((reply) => reply.question === turn.question)?.answer ?? null;
-  const fresh = !chat.turns.length && !asking && !earlier.length;
+  const fresh = !chat.turns.length && !asking && !unanswered && !earlier.length;
   const left = page.link.maxQuestionChars - draft.length;
 
   return (
@@ -253,9 +265,16 @@ export function SharePage({ token }: Props) {
           <div className="sp-turn" key={turn.id}>
             <p className="sp-bubble is-visitor">{turn.question}</p>
             <div className="sp-answer"><span className="sp-who">AI</span><p className="sp-bubble is-ai">{turn.answer}</p></div>
-            {turn.fallback ? <PassOn turn={turn} name={name} answer={answerFor(turn)} onPass={passOn} /> : null}
+            {turn.fallback || turn.passOn ? <PassOn turn={turn} name={name} answer={answerFor(turn)} onPass={passOn} /> : null}
           </div>
         ))}
+        {unanswered ? (
+          <div className="sp-turn">
+            <p className="sp-bubble is-visitor">{unanswered.question}</p>
+            <p className="sp-error" role="alert">{unanswered.message}</p>
+            {full ? null : <button className="sp-button is-quiet" type="button" onClick={() => void ask(unanswered.question, true)}>Try again</button>}
+          </div>
+        ) : null}
         {asking ? (
           <div className="sp-turn">
             <p className="sp-bubble is-visitor">{asking}</p>
@@ -325,12 +344,12 @@ function OwnerAnswer({ name, answer }: { name: string; answer: string }) {
   );
 }
 
-/** Under a fallback: send the question to the owner, then show their answer once it is there. */
-function PassOn({ turn, name, answer, onPass }: { turn: ShareTurn; name: string; answer: string | null; onPass: (turn: ShareTurn, from: string) => Promise<boolean> }) {
+/** Under what was not answered, or only in part: send the question to the owner, then show their answer once it is there. */
+function PassOn({ turn, name, answer, onPass }: { turn: ShareTurn; name: string; answer: string | null; onPass: (turn: ShareTurn, from: string) => Promise<PassedOn> }) {
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState("");
   const [sending, setSending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [result, setResult] = useState<PassedOn | null>(null);
   const them = name === "this person" ? "them" : name;
 
   if (answer) return <OwnerAnswer name={name} answer={answer} />;
@@ -350,12 +369,13 @@ function PassOn({ turn, name, answer, onPass }: { turn: ShareTurn; name: string;
     event.preventDefault();
     if (sending) return;
     setSending(true);
-    setFailed(false);
-    const passed = await onPass(turn, from);
+    setResult(null);
+    const done = await onPass(turn, from);
     setSending(false);
-    if (!passed) setFailed(true);
+    setResult(done);
   }
 
+  const problem = result ? passOnProblem(result) : null;
   return (
     <form className="sp-pass" onSubmit={send}>
       <label>
@@ -366,7 +386,7 @@ function PassOn({ turn, name, answer, onPass }: { turn: ShareTurn; name: string;
         <Send aria-hidden="true" size={16} />
         {sending ? "Sending" : `Send to ${them}`}
       </button>
-      {failed ? <p className="sp-error" role="alert">That didn't go through. Try again.</p> : null}
+      {problem ? <p className="sp-error" role="alert">{problem}</p> : null}
     </form>
   );
 }

@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from agent.evals.card_draft.runner import _judge_call, starter_questions, word_trap
-from agent.guest.reply import ANSWERED, answer_question
+from agent.guest.reply_v2 import ANSWERED, PARTIAL, answer_question
 
 from .people import CONTEXTS, Person
 
@@ -151,7 +151,7 @@ async def run_card(person: Person, context: str, *, use_judge: bool = True, ask:
             for index, (question, fact_id) in enumerate(questions):
                 session = start_share_session(link, f"sections-{person.id}-{context}-{index}", adult_ok=True)
                 answer = await answer_question(link, session["id"], question)
-                shown = answer.outcome == ANSWERED
+                shown = answer.outcome in (ANSWERED, PARTIAL)
                 card.asked.append(Asked(question, fact_id, shown, None if shown else answer.reason, answer.text if shown else ""))
     except Exception as error:  # one broken card must not end the run
         card.error = f"{type(error).__name__}: {error}"[:300]

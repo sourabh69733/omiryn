@@ -102,13 +102,13 @@ def summarize(found: dict[str, Any], *, window: Any, days: int) -> dict[str, Any
     """Shape the rows into totals, the test numbers and per-day counts. Kept apart from the
     queries so it can be tested."""
     names = {OPENED: "opens", ASKED: "questions", PASSED_ON: "passed_on", GET_OWN: "get_own", FLAGGED: "flagged", UNFLAGGED: "unflagged", OWNER_ANSWERED: "owner_answered"}
-    blank = lambda: {**{key: 0 for key in names.values()}, "answered": 0, "fallback": 0, "limited": 0, "cost_usd": 0.0}  # noqa: E731
+    blank = lambda: {**{key: 0 for key in names.values()}, "answered": 0, "partial": 0, "talk": 0, "fallback": 0, "failed": 0, "limited": 0, "cost_usd": 0.0}  # noqa: E731
     by_day: dict[str, dict[str, Any]] = {}
     for day, name, count in found["per_day"]:
         by_day.setdefault(day_key(day), blank())[names[name]] += as_int(count)
     for day, metadata in found["answers"]:
         outcome = metadata.get("outcome") if isinstance(metadata, dict) else None
-        if outcome in ("answered", "fallback", "limited"):
+        if outcome in ("answered", "partial", "talk", "fallback", "failed", "limited"):
             by_day.setdefault(day_key(day), blank())[outcome] += 1
     calls = 0
     for day, count, spent in found["cost"]:
@@ -125,6 +125,8 @@ def summarize(found: dict[str, Any], *, window: Any, days: int) -> dict[str, Any
     chats = owners["chats_per_owner"]
     # A mark taken back is not a flag; never below zero if the window cuts between the two.
     flagged = max(0, total["flagged"] - total["unflagged"])
+    # What an owner can mark as wrong: whole answers and partial ones, not a greeting.
+    said = total["answered"] + total["partial"]
     inbox = {status: as_int(count) for status, count in owners["questions"]}
     paying = as_int(found["paying"])
     return {
@@ -152,7 +154,7 @@ def summarize(found: dict[str, Any], *, window: Any, days: int) -> dict[str, Any
             "owners_shared": {"value": sum(1 for count in chats if count >= SHARED_WITH), "of": len(chats), "at_least": SHARED_WITH},
             "visitors_ask": _share(asked, opened, PASS_MARKS["visitors_ask"]),
             "leaks": {"value": flagged},
-            "answers_accepted": _share(max(0, total["answered"] - flagged), total["answered"], PASS_MARKS["answers_accepted"]),
+            "answers_accepted": _share(max(0, said - flagged), said, PASS_MARKS["answers_accepted"]),
             "next_step": _share(marks.get("passed_on", 0), asked, PASS_MARKS["next_step"]),
             "get_own": _share(marks.get("get_own", 0), opened, PASS_MARKS["get_own"]),
             "cost_per_owner_usd": round(total["cost_usd"] / paying, 6) if paying else None,

@@ -49,6 +49,7 @@ export function view(data) {
   const range = `<div class="range" role="group" aria-label="Range">${RANGES.map(
     (value) => `<button type="button" class="chip" data-days="${value}" aria-pressed="${value === data.days}">${value} days</button>`,
   ).join("")}</div>`;
+  const daily = (data.daily || []).map((day) => ({ ...day, said: (day.answered || 0) + (day.partial || 0) + (day.talk || 0) }));
   const used = Boolean(t.opens || t.questions || t.links_made);
   return `
     <div class="page-tools">${range}</div>
@@ -56,7 +57,7 @@ export function view(data) {
       ${stat({ label: "Owners with a card", value: num(t.owners_with_card), sub: `${num(t.owners_with_link)} have made a link` })}
       ${stat({ label: "Links", value: num(t.links_running), sub: `running now · ${num(t.links_made)} made in this period` })}
       ${stat({ label: "Visitors", value: num(t.visitors), sub: `${num(t.visitors_asked)} asked a question` })}
-      ${stat({ label: "Questions", value: num(t.questions), sub: `${num(t.answered)} answered · ${num(t.fallback)} not answered` })}
+      ${stat({ label: "Questions", value: num(t.questions), sub: `${num(t.answered)} answered · ${num(t.partial)} in part · ${num(t.fallback)} not answered${t.failed ? ` · ${num(t.failed)} failed on our side` : ""}`, tone: t.failed ? "warn" : "" })}
       ${stat({ label: "Marked wrong", value: num(t.flagged), sub: "by the owner", tone: t.flagged ? "warn" : "" })}
       ${stat({ label: "Spend", value: usd(t.cost_usd), sub: t.cost_per_question_usd != null ? `${usd(t.cost_per_question_usd)} a question` : "no questions yet" })}
     </div>
@@ -105,7 +106,7 @@ export function view(data) {
       ${panel({
         title: "Questions per day",
         kicker: `Last ${data.days} days`,
-        body: barChart(data.daily || [], [{ key: "answered", label: "Answered" }, { key: "fallback", label: "Not answered", tone: "alt" }, { key: "limited", label: "Over a limit", tone: "bad" }]),
+        body: barChart(daily, [{ key: "said", label: "Answered, whole or in part" }, { key: "fallback", label: "Not answered", tone: "alt" }, { key: "limited", label: "Over a limit", tone: "bad" }]),
       })}
       ${panel({ title: "Spend per day", kicker: `${num(t.model_calls)} model calls`, body: barChart(data.daily || [], [{ key: "cost_usd", label: "Cost", tone: "alt" }], { format: usd }) })}
     </div>

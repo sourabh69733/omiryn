@@ -49,6 +49,10 @@ export type LogTurn = {
   answer: string;
   /** False: the card did not answer and the visitor got the fixed line. */
   answered: boolean;
+  /** Only a part was answered; `reason` says why. */
+  partial: boolean;
+  /** It said something about the owner, so it can be marked as wrong. A greeting cannot. */
+  can_flag: boolean;
   reason: string | null;
   at: string | null;
   /** The owner marked this answer as wrong. */
@@ -70,6 +74,8 @@ export type InboxQuestion = {
   created_at: string | null;
   /** The card line written from this answer, if the owner added one. */
   card_line_id: string | null;
+  /** The visitor can still open the link, and so read an answer. */
+  link_open: boolean;
 };
 export const MAX_ANSWER = 500;
 
@@ -270,12 +276,18 @@ export function agoText(iso: string | null, now: Date): string {
   return `${date.getDate()} ${MONTHS[date.getMonth()]}`;
 }
 
+const NOT_ON_CARD = ["not_known", "no_card_line", "not_on_card", "empty_card"];
+
 /** Why the card did not answer, said plainly to the owner. The visitor never sees a reason. */
 export function unansweredNote(turn: Pick<LogTurn, "reason">): string {
-  if (["not_known", "no_card_line", "not_on_card", "empty_card"].includes(turn.reason ?? "")) return "Not answered: your card does not cover this.";
+  if (NOT_ON_CARD.includes(turn.reason ?? "")) return "Not answered: your card does not cover this.";
   if (turn.reason === "never_topic") return "Not answered: it touches a topic a card cannot hold.";
   return "Not answered: the AI was not sure enough.";
 }
+
+/** Why a part of the question got no answer. */
+export const partialNote = (turn: Pick<LogTurn, "reason">) =>
+  NOT_ON_CARD.includes(turn.reason ?? "") ? "Answered in part: your card does not cover the rest." : "Answered in part: the AI was not sure enough of the rest.";
 
 export function passedOnNote(turn: Pick<LogTurn, "passed_on">): string | null {
   if (turn.passed_on === "open") return "Passed on to you. It is waiting above.";
@@ -294,6 +306,13 @@ export function chatSummary(chat: LogChat, now: Date): string {
 export function inboxOf(questions: InboxQuestion[]) {
   return { open: questions.filter((question) => question.status === "open"), answered: questions.filter((question) => question.status === "answered") };
 }
+
+/** What the owner is told about who can read an answer: before it is sent, and after. Nobody is
+ *  told that an answer is there, so it never says the visitor will see it. */
+export const answerReach = (question: Pick<InboxQuestion, "link_open">) =>
+  question.link_open
+    ? { before: null, after: "Sent. The visitor can read it if they open your link again in the same browser." }
+    : { before: "This link has ended, so the visitor can't read an answer any more. You can still write one and add it to your card.", after: "Saved. The link has ended, so the visitor can't read it." };
 
 /** "Asha asked on Instagram bio" or "A visitor asked on Instagram bio". */
 export function askedBy(question: Pick<InboxQuestion, "visitor_name" | "link_label">): string {

@@ -98,6 +98,14 @@ class LogTest(OwnerSideTestCase):
         self.assertEqual([event["metadata_json"] for event in _events("server.share_flagged")], [{"link_id": self.link["id"]}])
         self.assertEqual(len(_events("server.share_unflagged")), 1)
 
+    def test_a_partial_answer_shows_as_one_and_can_be_marked_and_a_greeting_cannot(self) -> None:
+        self.ask("What tools does she build and is she single?")
+        self.ask("Hi")
+
+        turns = self.log().json()["sessions"][0]["turns"]
+        self.assertEqual([(turn["answered"], turn["partial"], turn["can_flag"], turn["reason"]) for turn in turns], [(True, True, True, "not_known"), (True, False, False, None)])
+        self.assertEqual([self.flag(0).status_code, self.flag(1).status_code], [200, 422])
+
     def test_a_marked_answer_does_not_change_what_the_visitor_can_ask_next(self) -> None:
         self.ask("What tools does she build?")
         self.flag(0)
@@ -115,7 +123,7 @@ class InboxTest(OwnerSideTestCase):
         self.pass_on("What is her salary?", name="Asha")
 
     def replies(self):
-        return self.client.get(f"/api/public/s/{self.token}/replies", params={"session": self.session}).json()["replies"]
+        return self.client.post(f"/api/public/s/{self.token}/replies", json={"session": self.session}).json()["replies"]
 
     def test_the_inbox_shows_the_question_with_its_link_and_the_count_waiting(self) -> None:
         question = self.inbox()[0]

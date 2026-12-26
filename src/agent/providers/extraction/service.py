@@ -72,7 +72,7 @@ from agent.providers.shared.config import _provider_name
 from agent.providers.shared.errors import AgentProviderError, AgentProviderTruncationError, NoReadableAnswerError
 from agent.providers.shared.json_utils import _parse_json_object
 from agent.providers.shared.messages import _user_message_count
-from agent.providers.shared.mock import _mock_deep_profile_facts, _mock_llm_data_point_reviews, _mock_llm_data_points
+from agent.providers.shared.mock import _mock_deep_profile_facts, _mock_llm_data_point_reviews, _mock_llm_data_points, mock_visitor_check, mock_visitor_draft
 from .normalization import _deep_fact_extraction_text, _normalize_deep_profile_facts
 from agent.providers.gateway.claude import claude_key, is_claude
 from agent.providers.gateway.claude_chat import claude_chat
@@ -1107,6 +1107,93 @@ async def check_card_answer(
                 continue
             return verdict
     raise AgentProviderError("No model is set for the guest answer check.")
+
+
+async def draft_visitor_answer(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 20,
+) -> dict[str, Any]:
+    """A visitor's message answered sentence by sentence (agent.guest.reply_v2): {"sentences":
+    [{"text", "kind", "from": [ids]}], "missing"}. Booked to the owner."""
+    from agent.guest.prompts_v3 import VISITOR_DRAFT_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=GUEST_REPLY, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            return mock_visitor_draft(json.loads(text))
+        content = await provider_chat(
+            provider=provider,
+            system_prompt=VISITOR_DRAFT_PROMPT,
+            messages=[{"role": "user", "content": text}],
+            temperature=0.2,
+            conversation_id=None,
+            request_kind=GUEST_REPLY,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            max_tokens=500,
+            response_format={"type": "json_object"},
+        )
+    return _parse_json_object(content)
+
+
+async def check_visitor_sentence(
+    text: str,
+    *,
+    user_id: str,
+    model: str | None = None,
+    timeout_seconds: float | None = 15,
+) -> dict[str, Any]:
+    """What one sentence for a visitor says and which lines back it (agent.guest.reply_v2):
+    {"asks", "sentences": [{"n", "means", "about", "lines", "line_says", "compare",
+    "fit", "extra", "needs"}], "never": [{"topic", "words"}]}. The first check model that gives an answer in that shape. With
+    none it raises: the outage when a model could not be asked, since it may know in a moment, and
+    NoReadableAnswerError only when every model did answer."""
+    from agent.guest.prompts_v3 import VISITOR_CHECK_PROMPT
+
+    provider = _provider_name()
+    with usage_booked_to(user_id):
+        if provider == "mock":
+            _record_usage_event(
+                conversation_id=None, request_kind=GUEST_CHECK, provider=provider,
+                model=model or "mock", success=True, latency_ms=0,
+            )
+            return mock_visitor_check(json.loads(text))
+        failed: Exception | None = None
+        for name in [model] if model else fact_check_models(provider):
+            try:
+                content = await provider_chat(
+                    provider=provider,
+                    system_prompt=VISITOR_CHECK_PROMPT,
+                    messages=[{"role": "user", "content": text}],
+                    temperature=0,
+                    conversation_id=None,
+                    request_kind=GUEST_CHECK,
+                    model=name,
+                    timeout_seconds=timeout_seconds,
+                    response_format={"type": "json_object"},
+                )
+                verdict = _parse_json_object(content)
+            except (NoReadableAnswerError, AgentProviderTruncationError):
+                logger.warning("share.visitor_check.unreadable model=%s", name)
+                continue
+            except Exception as error:
+                logger.warning("share.visitor_check.next_model model=%s error=%s", name, type(error).__name__)
+                failed = error
+                continue
+            # A never topic counts in any form: the next model might not see it.
+            if verdict.get("never") or isinstance(verdict.get("sentences"), list) and isinstance(verdict.get("never"), list):
+                return verdict
+            logger.warning("share.visitor_check.unreadable model=%s", name)
+    if failed is not None:
+        raise failed
+    raise NoReadableAnswerError("No check model gave a ruling that could be read.")
 
 
 async def analyze_vibe_verification(

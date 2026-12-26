@@ -45,7 +45,13 @@ _LABELS = {topic.id: topic.label for topic in NEVER_TOPICS}
 _MODEL_TOPICS = tuple(topic for topic in NEVER_TOPICS if topic.id != "quotes")
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
-_LINK = re.compile(r"(?:https?://|www\.)\S+|\b[\w-]+\.(?:com|in|io|org|net|co|me|app|dev|ai|xyz|ly|gg|link)\b(?:/\S*)?", re.IGNORECASE)
+_ADDRESS = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+# A site name without that in front ("riya.in", "x.com/riya"): its first part, its ending, a path.
+_SITE = re.compile(r"\b([\w-]+)\.(com|in|io|org|net|co|me|app|dev|ai|xyz|ly|gg|link)\b(/\S*)?", re.IGNORECASE)
+# Names people write on a card that only look like a site.
+_NAMES_LIKE_SITES = {"asp.net", "ado.net", "vb.net", "socket.io", "draw.io", "b.com", "m.com"}
+# Endings that are also words a sentence starts with.
+_ENDINGS_LIKE_WORDS = {"In", "Me", "Net", "App", "Link", "Dev", "Ai"}
 _HANDLE = re.compile(r"(?<![\w.])@\w{2,}")
 # Nine or more digits, with the usual separators: a phone number in any common form. Fewer
 # would also catch a span of years ("2019-2023").
@@ -58,10 +64,26 @@ class NeverCheckFailed(RuntimeError):
     """The check model could not be asked or answered badly. Callers approve nothing."""
 
 
+def _is_site(match: re.Match[str]) -> bool:
+    """Whether what _SITE found is an address. Not a degree or a tool on its own (B.Com, ASP.NET,
+    B.Com/M.Com), and not two sentences without a space between them ("Lives in Pune.In 2021"):
+    there the ending starts the next one, so more words follow."""
+    name, ending, path = match.groups()
+    if match.string[: match.start()].endswith("."):
+        # "riya.b.com": the end of a longer address.
+        return True
+    if f"{name}.{ending}".casefold() in _NAMES_LIKE_SITES:
+        # "B.Com/MBA" and "Socket.io/Redis" are two names; "socket.io/riya" is a page.
+        return bool(path) and not (path[1:2].isupper() and match.group()[: match.group().index("/")] != f"{name}.{ending}".casefold())
+    starts_a_sentence = name[0].isupper() and ending in _ENDINGS_LIKE_WORDS and re.match(r"\s+\w", match.string[match.end() :])
+    return bool(path) or not starts_a_sentence
+
+
 def code_findings(text: str) -> list[str]:
     """Never topics a pattern finds for certain in this text."""
     found = []
-    if _EMAIL.search(text) or _LINK.search(text) or _HANDLE.search(text) or _PHONE.search(text):
+    link = _ADDRESS.search(text) or any(_is_site(match) for match in _SITE.finditer(text))
+    if _EMAIL.search(text) or link or _HANDLE.search(text) or _PHONE.search(text):
         found.append("contacts")
     if _QUOTE.search(text):
         found.append("quotes")
@@ -104,9 +126,9 @@ async def never_topics_in(texts: list[str], *, user_id: str) -> list[list[str]]:
 def without_contact_details(text: str) -> str:
     """The text with every email address, link, handle and phone number taken out. For a text
     that goes to a model which has no use for them."""
-    for pattern in (_EMAIL, _LINK, _HANDLE, _PHONE):
-        text = pattern.sub("[contact]", text)
-    return text
+    text = _ADDRESS.sub("[contact]", _EMAIL.sub("[contact]", text))
+    text = _SITE.sub(lambda match: "[contact]" if _is_site(match) else match.group(), text)
+    return _PHONE.sub("[contact]", _HANDLE.sub("[contact]", text))
 
 
 def topic_labels(topics: list[str]) -> list[str]:

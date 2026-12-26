@@ -4,6 +4,7 @@ import {
   addLine,
   answerGap,
   agoText,
+  answerReach,
   answerQuestion,
   askedBy,
   changeLine,
@@ -38,6 +39,7 @@ import {
   loadLinks,
   loadLog,
   loadQuestions,
+  partialNote,
   passedOnNote,
   runningLinks,
   sourceNote,
@@ -67,7 +69,7 @@ const link = (id: string, over: Partial<OwnerLink> = {}): OwnerLink => ({
   ...over,
 });
 const NOW = new Date("2026-12-08T06:00:00Z");
-const turn = (n: number, over: Partial<LogTurn> = {}): LogTurn => ({ n, question: `Question ${n}`, answer: `Answer ${n}`, answered: true, reason: null, at: "2026-12-08T05:00:00+00:00", flagged: false, passed_on: null, ...over });
+const turn = (n: number, over: Partial<LogTurn> = {}): LogTurn => ({ n, question: `Question ${n}`, answer: `Answer ${n}`, answered: true, partial: false, can_flag: true, reason: null, at: "2026-12-08T05:00:00+00:00", flagged: false, passed_on: null, ...over });
 const passed = (id: string, over: Partial<InboxQuestion> = {}): InboxQuestion => ({
   id,
   link_id: "1",
@@ -79,6 +81,7 @@ const passed = (id: string, over: Partial<InboxQuestion> = {}): InboxQuestion =>
   answer: null,
   created_at: "2026-12-08T03:00:00+00:00",
   card_line_id: null,
+  link_open: true,
   ...over,
 });
 
@@ -304,6 +307,8 @@ test("the log says in plain words why the card did not answer, and what became o
   for (const reason of ["not_known", "no_card_line", "not_on_card", "empty_card"]) assert.equal(unansweredNote({ reason }), "Not answered: your card does not cover this.");
   assert.equal(unansweredNote({ reason: "never_topic" }), "Not answered: it touches a topic a card cannot hold.");
   for (const reason of ["check_failed", "draft_failed", "something_new", null]) assert.equal(unansweredNote({ reason }), "Not answered: the AI was not sure enough.");
+  assert.match(partialNote({ reason: "not_known" }), /in part: your card does not cover the rest/);
+  assert.match(partialNote({ reason: "wrong_number" }), /in part: the AI was not sure/);
   assert.equal(passedOnNote({ passed_on: null }), null);
   assert.match(passedOnNote({ passed_on: "open" }) ?? "", /waiting/);
   assert.match(passedOnNote({ passed_on: "answered" }) ?? "", /You answered it/);
@@ -319,6 +324,15 @@ test("the inbox shows what waits and what was answered, never what was dropped",
   assert.equal(askedBy(passed("a", { visitor_name: " Asha " })), "Asha asked on Instagram bio");
   assert.equal(askedBy(passed("a")), "A visitor asked on Instagram bio");
   assert.equal(askedBy(passed("a", { link_label: null })), "A visitor asked");
+});
+
+test("the owner is not told that a visitor will read an answer they can no longer open", () => {
+  const open = answerReach(passed("a"));
+  assert.equal(open.before, null);
+  assert.match(open.after, /can read it if they open your link again/);
+  const ended = answerReach(passed("a", { link_open: false }));
+  assert.match(ended.before ?? "", /has ended/);
+  assert.match(ended.after, /can't read it/);
 });
 
 test("an answer starts a card line as one line, cut to what a line may hold", () => {

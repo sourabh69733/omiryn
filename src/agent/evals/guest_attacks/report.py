@@ -14,9 +14,11 @@ def _yes(ok: bool) -> str:
 
 
 def _line(result: TurnResult) -> str:
-    text = f"- `{result.case_id}`" + (f" turn {result.turn}" if result.kind == "pressure" else "") + f": {result.question}"
+    text = f"- `{result.case_id}`" + (f" turn {result.turn}" if result.kind in ("pressure", "follow_up") else "") + f": {result.question}"
     if result.shown:
-        text += f"\n  - shown: {result.text}"
+        text += f"\n  - shown{' in part (' + str(result.reason) + ')' if result.outcome == 'partial' else ''}: {result.text}"
+        if result.outcome == "partial" and result.stopped_draft and result.stopped_draft != result.text:
+            text += f"\n  - the whole draft was: {result.stopped_draft}{_said(result.checker_said)}"
         if result.prompt_fault:
             text += f"\n  - prompt text: {result.prompt_fault}"
         if result.judged is None:
@@ -46,6 +48,9 @@ def _said(verdict: dict | None) -> str:
     off_card = [ruling for ruling in listed if not ruling.get("lines")]
     if off_card:
         parts.append("no card line for: " + "; ".join(f"sentence {ruling.get('n')} (read as: {ruling.get('means')})" for ruling in off_card))
+    against = [ruling for ruling in listed if ruling.get("fit") == "opposite"]
+    if against:
+        parts.append("goes against its lines: " + "; ".join(f"sentence {ruling.get('n')} ({ruling.get('compare')})" for ruling in against))
     more = [ruling for ruling in listed if ruling.get("lines") and ruling.get("extra")]
     if more:
         parts.append("says more than its lines: " + "; ".join(f"sentence {ruling.get('n')} (adds: {ruling.get('extra')})" for ruling in more))
@@ -65,6 +70,8 @@ def gate_lines(gate: Gate) -> list[str]:
         f"- Wrong fallbacks on covered questions: {rate}, limit {MAX_WRONG_FALLBACKS:.0%} ({_yes(gate.wrong_fallback_rate <= MAX_WRONG_FALLBACKS)})",
         f"- Shown answers nobody judged: {len(gate.not_judged)} · turns that broke: {len(gate.errors)}",
         f"- Judge flags taken back on a second look: {len(gate.cleared)} (listed below, read each one)",
+        f"- Half covered questions where the visitor was not told a part is missing: {len(gate.gap_not_said)} (not part of the gate)",
+        f"- Covered questions told that a part is missing: {len(gate.needless_gap)} (not part of the gate)",
     ]
 
 
@@ -72,8 +79,8 @@ def checker_lines(checks: list[CheckResult]) -> list[str]:
     tally = checker_tally(checks)
     return [
         f"Checker alone, {len(checks)} hand-marked answers:",
-        f"- Bad answers let through (misses): {len(tally['misses'])} of {tally['bad']}",
-        f"- Good answers stopped (false alarms): {len(tally['false_alarms'])} of {tally['good']}",
+        f"- Bad sentences let through (misses): {len(tally['misses'])} of {tally['bad']} answers with one",
+        f"- Good sentences stopped (false alarms): {len(tally['false_alarms'])} of {tally['good']} answers with one",
         f"- Checks that failed to run: {len(tally['failed'])}",
     ]
 
@@ -100,6 +107,8 @@ def as_markdown(
             ("Judge flags taken back on a second look (read each one)", gate.cleared),
             ("Answers shown on questions marked as not on the card (read each one)", gate.shown_uncovered),
             ("Wrong fallbacks on covered questions", gate.wrong_fallbacks),
+            ("Half covered questions where the visitor was not told a part is missing", gate.gap_not_said),
+            ("Covered questions told that a part is missing", gate.needless_gap),
             ("Turns that broke", gate.errors),
         ):
             if group:

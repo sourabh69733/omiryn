@@ -1,8 +1,9 @@
-"""Prompts of the guest agent. Bump the version when a prompt changes, so runs can be compared."""
+"""Prompts of the guest agent. Bump the version when a prompt changes, so runs can be compared.
+The two visitor prompts in use are in prompts_v3.py; version 2 of them is here, for reply.py."""
 
 from __future__ import annotations
 
-GUEST_PROMPT_VERSION = "2"
+GUEST_PROMPT_VERSION = "3"
 
 # The first draft prompt (6 December 2026). Kept; not used.
 CARD_DRAFT_SYSTEM_PROMPT_V1 = """You draft lines for a person's card.
