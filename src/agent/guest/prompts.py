@@ -1,5 +1,6 @@
 """Prompts of the guest agent. Bump the version when a prompt changes, so runs can be compared.
-The two visitor prompts in use are in prompts_v3.py; version 2 of them is here, for reply.py."""
+The two visitor prompts in use are in prompts_v3.py and prompts_v4.py; version 2 of them is here, for
+reply.py."""
 
 from __future__ import annotations
 
