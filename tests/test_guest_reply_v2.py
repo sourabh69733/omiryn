@@ -344,7 +344,7 @@ class AnswerQuestionTest(unittest.TestCase):
 
 class CheckPromptTest(unittest.TestCase):
     def test_the_checker_copies_the_line_before_it_compares(self) -> None:
-        # Tried without the copy on 26 December 2026: it wrote the line down as the sentence too, and
+        # Tried without the copy on 27 December 2026: it wrote the line down as the sentence too, and
         # "so she would say no to a comic" passed.
         chat = AsyncMock(return_value=json.dumps(ruled(1)))
         with patch.object(service, "_provider_name", return_value="deepinfra"), patch.object(service, "provider_chat", chat):

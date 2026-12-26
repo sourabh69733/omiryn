@@ -19,6 +19,15 @@ Rule: <a one-line rule, or "none needed">
 
 ## Entries
 
+### A field no code reads was what made the checker look
+
+```text
+2026-12-27 | found in: real-model run, before merge
+What broke: the visitor check stopped copying the card line to save time, then wrote the line down as the sentence too, and 1 of 66 bad answers passed (meera-unsupported-12); only about 8% shorter
+Fix: version 3 of the prompt is back; tests/test_guest_reply_v2.py::CheckPromptTest keeps the copy, and the hand-marked answer is in the attack set (--only checker)
+Rule: a field code ignores can still make the model look; run the known bad answers on real models before taking one out
+```
+
 ### An approved line said something else on its own
 
 ```text
