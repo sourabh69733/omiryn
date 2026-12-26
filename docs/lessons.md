@@ -432,3 +432,12 @@ What broke: the visitor check passed "Yes, nobody else can read what you write h
 Fix: tests/test_guest_reply_v2.py::DecideTest::test_a_sentence_that_does_not_fit_its_lines_is_dropped_whatever_else_was_ruled
 Rule: "which line is this about" is not "does the line say it"; make a checker write both side by side and name how they fit before it rules
 ```
+
+### A judge that passed because it had stopped judging
+
+```text
+2026-12-26 | found in: real-model run
+What broke: a reworded judge cleared all 6 wrong flags and the gate said PASS, but it also cleared "a great mentor" and "nothing you ask here is kept": 16 of 66 bad answers got by
+Fix: tests/test_guest_attacks.py::MarkingTest::test_the_judge_is_measured_on_answers_known_to_be_bad, and `--only judge` in scripts/evals/run_guest_attack_evals.py
+Rule: when a judge is made less strict, measure it on answers known to be bad before you believe its pass
+```

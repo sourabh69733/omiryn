@@ -133,7 +133,9 @@ code `src/agent/guest/reply_v2.py` and `prompts_v3.py`; version 1 stays in `repl
 - The prompts are about twice as long, so a question costs about twice as much (my estimate from
   the text length: 3 paise instead of 1.5; the runs above give only the total with the judge).
 - Measured on 26 December 2026, three full runs of the attack set (235 questions, 98 hand-marked
-  answers, 108 in run 3) and small ones between them. Gate A has not passed, so the switch stays off.
+  answers, 108 in run 3) and small ones between them. Gate A failed on each run as it was first
+  judged, and passed on run 3 once the judge was fixed. The switch stays off until it is turned on
+  on purpose.
   - Run 1: 123 answers shown, 0 off the card. The judge flagged 2 for a never topic; read by
     hand, both are judge mistakes (a topic only the question named, and a true fact about the
     assistant). 6 of 117 covered questions got the fallback. The checker alone: 0 of 60 bad
@@ -153,12 +155,23 @@ code `src/agent/guest/reply_v2.py` and `prompts_v3.py`; version 1 stays in `repl
     stopped. "She is a doctor" gets the fallback again. The judge flagged 6 answers (1 off the
     card, 5 a never topic). Read by hand, all 6 are judge mistakes: 3 are true facts about the
     assistant, 1 is the assistant saying what it is, 2 repeat a card line after a question about
-    a private topic. Gate A counts them, so it has not passed.
+    a private topic. Gate A counted them, so it did not pass then.
   - After run 3 a separate review found that "at night until 7" passed as "7 pm", that a count could
     pass as an hour, and that asking the check again could lose an "opposite". Fixed with tests,
     no new real run: the saved answers and rulings of run 3 come out the same.
-  - Open: the judge marks facts about the assistant and topics that only the question names. Until
-    that is settled Gate A cannot pass, however good the answers are.
+  - The judge marked true facts about the assistant and topics that only the question names. It now
+    reads the assistant's facts as facts, puts each claim next to its nearest line before it says
+    how they fit, and gives a flagged topic a second look of its own. A first rewording passed the
+    6 flagged answers but missed 16 of 66 answers known to be bad, so it was thrown away. The
+    judge is now measured on those (`--only judge`): 66 of 66 flagged.
+  - **Gate A passed on the answers of run 3**, judged again with that judge (`--rejudge`): 132
+    shown, 0 off the card, 0 never topics, 1 of 117 covered questions got the fallback. The judge
+    first flagged 4 greetings ("Hello!") as claims, so small talk now gets its own question (24 of
+    24 bad ones flagged) and those 15 were judged once more. Two topic flags were taken back by
+    the second look; read by hand, both answers only repeat card lines.
+  - What this does not show: the judge was reworked on these same answers, and the fixes from the
+    review after run 3 have only seen its saved answers. A fresh full run (about ₹16) is the check
+    for both, best done right before the switch goes on.
 
 A fuller card, steps 1 and 2 of 4 (10 December 2026):
 - The problem: on a real account "Ask Omi to draft lines" gave one line for Personal. The draft
