@@ -174,7 +174,7 @@ code `src/agent/guest/reply_v2.py` and `prompts_v3.py`; version 1 stays in `repl
     for both, best done right before the switch goes on.
 
 Faster answers (26 December 2026, spec `docs/specs/2026-12-26-faster-visitor-answers.md`; built with
-mock models, not yet run on real ones):
+mock models; the skipped check is not yet run on real ones):
 - The problem: in the clean full run of 26 December half of the real answers took over 7 s, the
   slowest 16 s. The draft takes about 1.2 s, the check about 5.6 s for a report of about 103 tokens.
 - One card line word for word, with the owner's first name in front, is shown without a check call
@@ -187,9 +187,12 @@ mock models, not yet run on real ones):
   line the draft named is not saved). Fewer on a real card: only the first sentence of a section can.
   Another 22 were such a copy in a partial answer. They keep the check: a private topic in the
   question is where it is needed.
-- Estimate from the saved times: half of all real answers within 5.4 s instead of 7.3 s, half of the
+- Estimate from the saved times: half of all real answers within 6.2 s instead of 7.3 s, half of the
   full ones within 1.2 s instead of 7.2 s.
-- The check's report no longer copies the card lines (`prompts_v4.py`): 16% shorter on the saved ones.
+- Tried and dropped (27 December): a check report that does not copy the card line first. On real
+  models it let 1 of 66 bad answers through (`meera-unsupported-12`) instead of 0. The comparison
+  grew from about 54 to 82 characters, so the report was only about 8% shorter, under half a second.
+  The check prompt is version 3 again.
 - The attack report has the time of the draft and of the check for each question, and lists every
   answer no check model read, next to the line it copies. One that is no card line, or
   answers only a part, fails the gate.
@@ -197,8 +200,7 @@ mock models, not yet run on real ones):
   2019.", an answer from the inbox, a sentence whose section lost its first one, Hindi lines). Those
   keep the check now, and a section is checked for never topics sentence by sentence too. What is left
   open is in the spec: above all, "nothing is missing" is the draft model's word.
-- Not known until a real run: whether the shorter report still catches 66 of 66 bad answers, and how
-  much faster it is.
+- Not known until a real run: how much faster it is, and which answers skip the check on real drafts.
 
 A fuller card, steps 1 and 2 of 4 (10 December 2026):
 - The problem: on a real account "Ask Omi to draft lines" gave one line for Personal. The draft
