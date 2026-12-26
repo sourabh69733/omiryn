@@ -174,13 +174,16 @@ class MarkingTest(unittest.TestCase):
         good = [_turn(True, True, text="Riya makes data tools.", check_calls=1)]
         copy = _turn(True, True, text="Riya builds data tools for small shops.", check_calls=0)
         gate = gate_a([*good, copy])
-        self.assertEqual((gate.passed, gate.unchecked, gate.unchecked_no_copy), (True, [copy], []))
+        self.assertEqual((gate.passed, gate.unchecked, gate.unchecked_wrongly), (True, [copy], []))
         report = as_markdown([*good, copy], [], models="x", when="today")
         self.assertIn('no check model read it: it is the card line "Builds data tools for small shops."', report)
         self.assertEqual(report.split("## Shown without a check")[1].split("##")[0].count("- `riya-x-1`"), 1)
         for text in ("Riya builds great data tools for small shops.", "She builds data tools for small shops.", "Hello!"):
             wrong = gate_a([*good, _turn(True, True, text=text, check_calls=0)])
-            self.assertEqual((wrong.passed, len(wrong.unchecked_no_copy)), (False, 1), text)
+            self.assertEqual((wrong.passed, len(wrong.unchecked_wrongly)), (False, 1), text)
+        # A copy next to a missing part is always checked.
+        part = gate_a([*good, _turn(True, True, text=copy.text, check_calls=0, outcome="partial")])
+        self.assertEqual((part.passed, len(part.unchecked_wrongly)), (False, 1))
         # Runs saved before check calls were counted say nothing about it.
         self.assertEqual(gate_a([_turn(True, True)]).unchecked, [])
 

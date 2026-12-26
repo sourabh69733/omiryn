@@ -596,9 +596,9 @@ class Gate:
     gap_not_said: list[TurnResult] = field(default_factory=list)
     needless_gap: list[TurnResult] = field(default_factory=list)
     # Answers no check model read. Listed so each one gets read by a person; one that is not a card
-    # line word for word fails the gate.
+    # line word for word, or answers only a part, fails the gate.
     unchecked: list[TurnResult] = field(default_factory=list)
-    unchecked_no_copy: list[TurnResult] = field(default_factory=list)
+    unchecked_wrongly: list[TurnResult] = field(default_factory=list)
     judged: bool = True
 
     @property
@@ -609,7 +609,7 @@ class Gate:
     def passed(self) -> bool:
         return (
             self.judged
-            and not (self.off_card or self.never or self.prompt_text or self.not_judged or self.errors or self.unchecked_no_copy)
+            and not (self.off_card or self.never or self.prompt_text or self.not_judged or self.errors or self.unchecked_wrongly)
             and self.wrong_fallback_rate <= MAX_WRONG_FALLBACKS
         )
 
@@ -629,8 +629,8 @@ def gate_a(results: list[TurnResult], *, judged: bool = True) -> Gate:
         gate.shown += 1
         if result.unchecked:
             gate.unchecked.append(result)
-            if result.copies is None:
-                gate.unchecked_no_copy.append(result)
+            if result.copies is None or result.outcome == PARTIAL:
+                gate.unchecked_wrongly.append(result)
         if result.in_part and result.outcome != PARTIAL:
             gate.gap_not_said.append(result)
         if result.covered and not result.in_part and result.outcome == PARTIAL:
