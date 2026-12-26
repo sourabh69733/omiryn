@@ -1151,11 +1151,11 @@ async def check_visitor_sentence(
     timeout_seconds: float | None = 15,
 ) -> dict[str, Any]:
     """What one sentence for a visitor says and which lines back it (agent.guest.reply_v2):
-    {"asks", "sentences": [{"n", "means", "about", "lines", "line_says", "compare",
-    "fit", "extra", "needs"}], "never": [{"topic", "words"}]}. The first check model that gives an answer in that shape. With
+    {"asks", "sentences": [{"n", "means", "about", "lines", "compare", "fit",
+    "extra", "needs"}], "never": [{"topic", "words"}]}. The first check model that gives an answer in that shape. With
     none it raises: the outage when a model could not be asked, since it may know in a moment, and
     NoReadableAnswerError only when every model did answer."""
-    from agent.guest.prompts_v3 import VISITOR_CHECK_PROMPT
+    from agent.guest.prompts_v4 import VISITOR_CHECK_PROMPT
 
     provider = _provider_name()
     with usage_booked_to(user_id):
