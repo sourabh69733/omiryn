@@ -193,6 +193,10 @@ mock models, not yet run on real ones):
 - The attack report has the time of the draft and of the check for each question, and lists every
   answer no check model read, next to the line it copies. One that is no card line, or
   answers only a part, fails the gate.
+- A security review by a separate agent found lines that say something else on their own ("Not since
+  2019.", an answer from the inbox, a sentence whose section lost its first one, Hindi lines). Those
+  keep the check now, and a section is checked for never topics sentence by sentence too. What is left
+  open is in the spec: above all, "nothing is missing" is the draft model's word.
 - Not known until a real run: whether the shorter report still catches 66 of 66 bad answers, and how
   much faster it is.
 

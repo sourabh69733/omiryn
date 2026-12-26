@@ -19,6 +19,15 @@ Rule: <a one-line rule, or "none needed">
 
 ## Entries
 
+### An approved line said something else on its own
+
+```text
+2026-12-26 | found in: review
+What broke: a visitor answer that copies one approved line skips the check, but "Not since 2019.", or a sentence whose section lost its first one, takes its meaning from the question (src/agent/guest/copies.py, src/storage/share.py)
+Fix: tests/test_guest_copies.py::SkippedCheckTest::test_a_sentence_that_comes_first_only_now_does_not_stand_alone
+Rule: approved words are approved where they stood; before showing them alone, ask what they lean on
+```
+
 ### Asking the next check model lost what the first one found
 
 ```text
