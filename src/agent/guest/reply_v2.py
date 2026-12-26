@@ -6,7 +6,8 @@ no chats, no vibe, no tools, and it never calls the main reply pipeline. It writ
 visitor's own chat on the link and to counts.
 
 Flow: limits, load the card, draft in single sentences, code checks, one checker call a sentence.
-A draft that is one card line word for word needs no checker: code can see that (copies.py).
+A draft that is one card line word for word, with nothing missing, needs no checker: code can see
+that (copies.py).
 Models write and read; code decides (`decide`):
 - a sentence is shown only when a check, or code for such a copy, ruled on it and real card lines,
   or facts about the assistant, say all of it, its figures included;
@@ -189,11 +190,12 @@ async def _decide_from_card(owner_id: str, name: str, context: str, session_id: 
     sentences, missing, reason = read_draft(draft)
     if reason:
         return Decision(FALLBACK, reason=reason)
-    # A later sentence of a section may lean on the one before it, so only the check can pass it.
+    # A question that asks for more than the card says may put a private topic or a false reason next
+    # to the line, and a later sentence of a section may lean on the one before it: both are checked.
     alone = {short["id"]: line["text"] for short, line in zip(card, lines, strict=True) if line.get("alone") is True}
-    copied = copied_line(sentences, alone, name)
+    copied = None if missing else copied_line(sentences, alone, name)
     if copied is not None:
-        return decide(sentences, [_ruling_on_a_copy(copied)], card=card, facts=facts_for_model(name), missing=missing, name=name)
+        return decide(sentences, [_ruling_on_a_copy(copied)], card=card, facts=facts_for_model(name), missing=False, name=name)
     return await check_sentences(owner_id, name, card, question, sentences, missing=missing, earlier=earlier, link_id=link_id)
 
 

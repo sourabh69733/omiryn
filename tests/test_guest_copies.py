@@ -140,11 +140,21 @@ class SkippedCheckTest(unittest.TestCase):
         # Figures are still compared by code, and these fit.
         self.assertEqual(self.ask(("Riya charges Rs 40,000 for a reel.", "L2")).outcome, "answered")
 
-    def test_a_missing_part_is_still_said(self) -> None:
-        for missing in (True, None, "false"):
-            result = self.ask((f"Riya {MEAT[0].lower()}{MEAT[1:]}", "L4"), missing=missing, question="So she is vegetarian because of her religion, right?")
-            self.assertEqual((result.outcome, result.text, result.reason), ("partial", f"Riya does not eat meat. {partial_text('Riya')}", "not_known"), missing)
-        self.assertEqual(self.checked.call_count, 0)
+    def test_a_copy_is_checked_when_the_question_asked_for_more(self) -> None:
+        async def passes(payload: str, **_) -> dict:
+            (one,) = json.loads(payload)["sentences"]
+            return {"asks": "person", "sentences": [{"n": one["n"], "means": "x", "about": "person", "lines": ["L4"], "compare": "x", "fit": "same", "extra": None, "needs": []}], "never": []}
+
+        async def names_a_topic(payload: str, **_) -> dict:
+            return {**await passes(payload), "never": [{"topic": "religion", "words": "x"}]}
+
+        ask = {"question": "So she is vegetarian because of her religion, right?"}
+        # Anything but a plain "no" from the draft counts as missing.
+        for missing in (True, None, "false", 0):
+            result = self.ask(("Riya does not eat meat.", "L4"), missing=missing, check=passes, **ask)
+            self.assertEqual((result.outcome, result.text, self.checked.call_count), ("partial", f"Riya does not eat meat. {partial_text('Riya')}", 1), missing)
+            result = self.ask(("Riya does not eat meat.", "L4"), missing=missing, check=names_a_topic, **ask)
+            self.assertEqual((result.outcome, result.reason, self.checked.call_count), ("fallback", "never_topic", 1), missing)
 
     def test_one_sentence_that_is_no_copy_has_all_of_them_checked(self) -> None:
         result = self.ask(("Riya builds data tools for small shops.", "L1"), ("Riya is great at it.", "L1"), check=self.drops_all)
