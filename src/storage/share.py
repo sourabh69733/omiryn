@@ -151,7 +151,8 @@ def list_card_lines(
 def approved_card_lines(user_id: str, context: str) -> list[dict[str, Any]]:
     """What the guest agent may know: approved lines of one context. No other text is ever read.
     A line written from a memory the owner has since deleted, replaced or marked sensitive is
-    left out at once, whichever way that memory went."""
+    left out at once, whichever way that memory went. `alone`: it does not follow another
+    sentence of its section, which it could lean on."""
     owner_id = _require_user_id(user_id, "share card line")
     _check(context, SHARE_CONTEXTS, "context")
     with ENGINE.begin() as connection:
@@ -172,12 +173,12 @@ def approved_card_lines(user_id: str, context: str) -> list[dict[str, Any]]:
         line = _line(owner_id, row)
         detail = line.pop("detail", None)
         if not detail:
-            out.append(line)
+            out.append({**line, "alone": True})
             continue
         # A section reaches the guest agent as its sentences, one line each: text only, no
         # title and nothing about where the proof is.
         for index, sentence in enumerate(detail["sentences"], start=1):
-            out.append({**line, "id": f"{line['id']}#{index}", "text": sentence["text"]})
+            out.append({**line, "id": f"{line['id']}#{index}", "text": sentence["text"], "alone": index == 1})
     return out
 
 
