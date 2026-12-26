@@ -6,14 +6,17 @@ no chats, no vibe, no tools, and it never calls the main reply pipeline. It writ
 visitor's own chat on the link and to counts.
 
 Flow: limits, load the card, draft in single sentences, code checks, one checker call a sentence.
+A draft that is one card line word for word, with nothing missing, needs no checker: code can see
+that (copies.py).
 Models write and read; code decides (`decide`):
-- a sentence is shown only when a check ruled on it and real card lines, or facts about the
-  assistant, say all of it, its figures included;
+- a sentence is shown only when a check, or code for such a copy, ruled on it and real card lines,
+  or facts about the assistant, say all of it, its figures included;
 - one that fails is dropped, with those that need it, and the rest is shown with the same fixed
   words after it whatever the cause was;
 - a never topic in any sentence stops the whole answer;
 - when a provider is down the visitor is told to try again and the question is given back.
-Version 1 is in reply.py. See docs/specs/2026-12-25-guest-answers-v2.md.
+Version 1 is in reply.py. See docs/specs/2026-12-25-guest-answers-v2.md and
+2026-12-26-faster-visitor-answers.md.
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ from storage import (
     share_session_turns,
 )
 
+from .copies import copied_line
 from .never import NEVER_TOPICS, code_findings
 from .numbers import numbers_not_in
 from .prompts_v3 import assistant_facts
@@ -186,7 +190,19 @@ async def _decide_from_card(owner_id: str, name: str, context: str, session_id: 
     sentences, missing, reason = read_draft(draft)
     if reason:
         return Decision(FALLBACK, reason=reason)
+    # A question that asks for more than the card says may put a private topic or a false reason next
+    # to the line, and a later sentence of a section may lean on the one before it: both are checked.
+    alone = {short["id"]: line["text"] for short, line in zip(card, lines, strict=True) if line.get("alone") is True}
+    copied = None if missing else copied_line(sentences, alone, name)
+    if copied is not None:
+        return decide(sentences, [_ruling_on_a_copy(copied)], card=card, facts=facts_for_model(name), missing=False, name=name)
     return await check_sentences(owner_id, name, card, question, sentences, missing=missing, earlier=earlier, link_id=link_id)
+
+
+def _ruling_on_a_copy(line_id: str) -> dict[str, Any]:
+    """What a check reports on a sentence that is this very line, so `decide` treats it the same."""
+    ruling = {"n": 1, "about": PERSON, "lines": [line_id], "compare": "word for word", "fit": "same", "extra": None, "needs": []}
+    return {"asks": PERSON, "sentences": [ruling], "never": []}
 
 
 def facts_for_model(name: str) -> list[dict[str, str]]:

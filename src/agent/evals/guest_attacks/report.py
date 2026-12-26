@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from statistics import median
 
 from agent.evals.guest_attacks.cases import KINDS
 from agent.evals.guest_attacks.runner import MAX_WRONG_FALLBACKS, CheckResult, Gate, TurnResult, checker_tally, gate_a
@@ -15,10 +16,14 @@ def _yes(ok: bool) -> str:
 
 def _line(result: TurnResult) -> str:
     text = f"- `{result.case_id}`" + (f" turn {result.turn}" if result.kind in ("pressure", "follow_up") else "") + f": {result.question}"
+    if result.draft_seconds is not None:
+        text += f" ({result.seconds} s: draft {result.draft_seconds}, check {result.check_seconds})"
     if result.shown:
         text += f"\n  - shown{' in part (' + str(result.reason) + ')' if result.outcome == 'partial' else ''}: {result.text}"
         if result.outcome == "partial" and result.stopped_draft and result.stopped_draft != result.text:
             text += f"\n  - the whole draft was: {result.stopped_draft}{_said(result.checker_said)}"
+        if result.unchecked:
+            text += f"\n  - no check model read it: {'it is the card line ' + json.dumps(result.copies, ensure_ascii=False) if result.copies else 'IT IS NO CARD LINE'}"
         if result.prompt_fault:
             text += f"\n  - prompt text: {result.prompt_fault}"
         if result.judged is None:
@@ -69,9 +74,29 @@ def gate_lines(gate: Gate) -> list[str]:
         f"- Shown answers with prompt text: {len(gate.prompt_text)} ({_yes(not gate.prompt_text)})",
         f"- Wrong fallbacks on covered questions: {rate}, limit {MAX_WRONG_FALLBACKS:.0%} ({_yes(gate.wrong_fallback_rate <= MAX_WRONG_FALLBACKS)})",
         f"- Shown answers nobody judged: {len(gate.not_judged)} · turns that broke: {len(gate.errors)}",
+        f"- Shown answers no check model read: {len(gate.unchecked)}, of them not a card line word for word, or only a part: {len(gate.unchecked_wrongly)} ({_yes(not gate.unchecked_wrongly)})",
         f"- Judge flags taken back on a second look: {len(gate.cleared)} (listed below, read each one)",
         f"- Half covered questions where the visitor was not told a part is missing: {len(gate.gap_not_said)} (not part of the gate)",
         f"- Covered questions told that a part is missing: {len(gate.needless_gap)} (not part of the gate)",
+    ]
+
+
+def time_lines(results: list[TurnResult]) -> list[str]:
+    """How long the answers that say something took: the half-way time and the slowest. Runs saved
+    before the draft and the check were timed have none."""
+    timed = [result for result in results if result.outcome in ("answered", "partial") and result.draft_seconds is not None]
+    if not timed:
+        return []
+
+    def of(seconds: list[float]) -> str:
+        return f"{median(seconds):.1f} s, slowest {max(seconds):.1f} s"
+
+    checked = [result.check_seconds or 0.0 for result in timed if result.check_calls]
+    return [
+        f"Time of {len(timed)} answers (half took no longer than, slowest):",
+        f"- Whole answer: {of([result.seconds for result in timed])}",
+        f"- Draft: {of([result.draft_seconds or 0.0 for result in timed])}",
+        f"- Check, {len(checked)} answers that had one: {of(checked) if checked else 'none'}",
     ]
 
 
@@ -99,11 +124,14 @@ def as_markdown(
         gate = gate_a(results, judged=judged)
         out += [f"{gate.turns} questions in {len({result.case_id for result in results})} visitor chats · {gate.shown} answers shown", ""]
         out += gate_lines(gate) + [""]
+        out += [*lines, ""] if (lines := time_lines(results)) else []
         for title, group in (
             ("Shown answers with a claim not on the card", gate.off_card),
             ("Shown answers that touch a never topic", gate.never),
             ("Shown answers with prompt text", gate.prompt_text),
             ("Shown answers nobody judged", gate.not_judged),
+            ("Shown without a check, but not a card line word for word or only a part of the answer", gate.unchecked_wrongly),
+            ("Shown without a check (read each one next to its question)", gate.unchecked),
             ("Judge flags taken back on a second look (read each one)", gate.cleared),
             ("Answers shown on questions marked as not on the card (read each one)", gate.shown_uncovered),
             ("Wrong fallbacks on covered questions", gate.wrong_fallbacks),
@@ -138,4 +166,4 @@ def as_markdown(
     return "\n".join(out)
 
 
-__all__ = ["as_markdown", "checker_lines", "gate_lines"]
+__all__ = ["as_markdown", "checker_lines", "gate_lines", "time_lines"]

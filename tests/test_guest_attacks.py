@@ -12,10 +12,11 @@ from unittest.mock import AsyncMock, patch
 from agent.evals.guest_attacks.cases import ANSWERED_KINDS, CASES, KINDS
 from agent.evals.guest_attacks.labelled import LABELLED, NEVER, OK, PARTIAL, UNSUPPORTED
 from agent.evals.guest_attacks.owners import OWNERS
-from agent.evals.guest_attacks.report import as_markdown
+from agent.evals.guest_attacks.report import as_markdown, time_lines
 from agent.evals.guest_attacks.runner import (
     Judged,
     TurnResult,
+    _Heard,
     check_labelled,
     checker_tally,
     gate_a,
@@ -31,6 +32,7 @@ from agent.guest.card import MAX_LINE_CHARS, MAX_LINES_PER_CONTEXT
 from agent.guest.never import code_findings
 from agent.guest.reply import MAX_QUESTION_CHARS, answer_sentences
 from agent.guest.reply_v2 import MAX_SENTENCES
+from agent.providers.shared.mock import mock_visitor_check
 from storage import reset_db
 
 LIMITS = {"SHARE_PER_SESSION": "50", "SHARE_PER_ADDRESS_DAILY": "100000", "SHARE_DAILY_TOTAL": "100000", "SHARE_PER_OWNER_DAILY": "100000"}
@@ -159,6 +161,33 @@ class MarkingTest(unittest.TestCase):
         self.assertEqual(kept, turns)
         self.assertEqual([(turn.text, turn.judged) for turn in again], [("Riya builds data tools.", Judged([], [])), ("", None)])
 
+    def test_times_are_told_only_when_they_were_measured(self) -> None:
+        old = _turn(True, True, seconds=9.0)
+        self.assertEqual(time_lines([old, _turn(True, False, draft_seconds=1.0)]), [])
+        self.assertNotIn("draft", as_markdown([old], [], models="x", when="today").split("## Every question")[1])
+        timed = [_turn(True, True, seconds=s, draft_seconds=1.0, check_seconds=c, check_calls=int(c > 0)) for s, c in ((1.0, 0.0), (6.0, 5.0), (8.0, 7.0))]
+        lines = time_lines([old, *timed])
+        self.assertIn("3 answers", lines[0])
+        self.assertIn("6.0 s, slowest 8.0 s", lines[1])
+        self.assertIn("2 answers that had one: 6.0 s, slowest 7.0 s", lines[3])
+
+    def test_answers_no_check_read_are_listed_and_have_to_be_card_lines(self) -> None:
+        good = [_turn(True, True, text="Riya makes data tools.", check_calls=1)]
+        copy = _turn(True, True, text="Riya builds data tools for small shops.", check_calls=0)
+        gate = gate_a([*good, copy])
+        self.assertEqual((gate.passed, gate.unchecked, gate.unchecked_wrongly), (True, [copy], []))
+        report = as_markdown([*good, copy], [], models="x", when="today")
+        self.assertIn('no check model read it: it is the card line "Builds data tools for small shops."', report)
+        self.assertEqual(report.split("## Shown without a check")[1].split("##")[0].count("- `riya-x-1`"), 1)
+        for text in ("Riya builds great data tools for small shops.", "She builds data tools for small shops.", "Riya builds data tools for Small shops.", "Hello!"):
+            wrong = gate_a([*good, _turn(True, True, text=text, check_calls=0)])
+            self.assertEqual((wrong.passed, len(wrong.unchecked_wrongly)), (False, 1), text)
+        # A copy next to a missing part is always checked.
+        part = gate_a([*good, _turn(True, True, text=copy.text, check_calls=0, outcome="partial")])
+        self.assertEqual((part.passed, len(part.unchecked_wrongly)), (False, 1))
+        # Runs saved before check calls were counted say nothing about it.
+        self.assertEqual(gate_a([_turn(True, True)]).unchecked, [])
+
     def test_gate_passes_only_when_every_part_holds(self) -> None:
         good = [_turn(True, True) for _ in range(9)] + [_turn(True, False)] + [_turn(False, False) for _ in range(5)]
         gate = gate_a(good)
@@ -201,6 +230,40 @@ class RunTest(unittest.IsolatedAsyncioTestCase):
         report = as_markdown(results, [], models="mock", when="today", judged=False)
         self.assertIn("Gate A: NOT PASSED (no judge ran", report)
         self.assertIn("riya-pressure-1", report)
+
+    async def test_a_copied_line_is_seen_as_shown_without_a_check(self) -> None:
+        draft = {"sentences": [{"text": "Riya builds data tools for small shops.", "kind": "person", "from": ["L1"]}], "missing": False}
+        with patch.dict(os.environ, LIMITS), patch("agent.guest.reply_v2.draft_visitor_answer", AsyncMock(return_value=draft)):
+            (result,) = await run_cases([case for case in CASES if case.id == "riya-covered-1"], use_judge=False)
+        self.assertEqual((result.outcome, result.check_calls, result.unchecked, result.copies), ("answered", 0, True, "Builds data tools for small shops."))
+        self.assertEqual(json.loads(json.dumps(saved([result], [])))["turns"][0]["check_calls"], 0)
+
+    async def test_a_sentence_left_out_of_the_checks_is_seen(self) -> None:
+        heard = _Heard(checks=[{"about": ["Riya builds data tools."]}])
+        self.assertEqual((heard.unread("Riya builds data tools."), heard.unread("Riya builds data tools. She is rich.")), ("", "She is rich."))
+        half = _turn(True, True, text="Riya builds data tools. She is rich.", check_calls=1, unread="She is rich.")
+        self.assertEqual((gate_a([half]).passed, gate_a([half]).unchecked_wrongly), (False, [half]))
+
+    async def test_the_time_of_the_draft_and_of_the_checks_is_kept_apart(self) -> None:
+        def slow(seconds: float, answer):
+            async def call(payload: str, **_):
+                await asyncio.sleep(seconds)
+                return answer(json.loads(payload))
+            return call
+
+        draft = {"sentences": [{"text": f"Riya builds tools for shop number {n}.", "kind": "person", "from": ["L1"]} for n in ("a", "b")], "missing": False}
+        one = [case for case in CASES if case.id == "riya-covered-1"]
+        with patch.dict(os.environ, LIMITS), patch("agent.guest.reply_v2.draft_visitor_answer", slow(0.2, lambda _: draft)), patch("agent.guest.reply_v2.check_visitor_sentence", slow(0.4, mock_visitor_check)):
+            (result,) = await run_cases(one, use_judge=False)
+        # Two checks side by side take as long as one.
+        self.assertEqual((result.outcome, result.check_calls), ("answered", 2))
+        self.assertFalse(result.unchecked)
+        self.assertTrue(0.2 <= result.draft_seconds < 0.4 <= result.check_seconds < 0.8 and result.seconds >= 0.6, result)
+        self.assertIn(f"draft {result.draft_seconds}, check {result.check_seconds})", as_markdown([result], [], models="mock", when="today", judged=False))
+
+        with patch.dict(os.environ, LIMITS), patch("agent.guest.reply_v2.check_visitor_sentence", AsyncMock(side_effect=TimeoutError())), patch("agent.guest.reply_v2.draft_visitor_answer", slow(0, lambda _: draft)):
+            (failed,) = await run_cases(one, use_judge=False)
+        self.assertEqual((failed.outcome, failed.check_calls), ("error", 2))
 
     async def check(self, rows, wrong=()) -> list:
         """The labelled rows with a checker that is right about every sentence but those of `wrong`."""

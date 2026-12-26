@@ -173,6 +173,35 @@ code `src/agent/guest/reply_v2.py` and `prompts_v3.py`; version 1 stays in `repl
     review after run 3 have only seen its saved answers. A fresh full run (about ₹16) is the check
     for both, best done right before the switch goes on.
 
+Faster answers (26 December 2026, spec `docs/specs/2026-12-26-faster-visitor-answers.md`; built with
+mock models; the skipped check is not yet run on real ones):
+- The problem: in the clean full run of 26 December half of the real answers took over 7 s, the
+  slowest 16 s. The draft takes about 1.2 s, the check about 5.6 s for a report of about 103 tokens.
+- One card line word for word, with the owner's first name in front, is shown without a check call
+  (`src/agent/guest/copies.py`), when the draft says nothing is missing. Code confirms it and gives
+  the ruling itself, so figures are compared as before. A question that asks for more than the card
+  says, a pronoun or a yes or no in front, two sentences, another language, a later sentence of a
+  section or a line that points at something else ("Runs it with two others") is checked as before.
+  When one sentence is no copy, all of them are checked.
+- In the saved run 49 of 111 real answers would have skipped the check, going by their words (which
+  line the draft named is not saved). Fewer on a real card: only the first sentence of a section can.
+  Another 22 were such a copy in a partial answer. They keep the check: a private topic in the
+  question is where it is needed.
+- Estimate from the saved times: half of all real answers within 6.2 s instead of 7.3 s, half of the
+  full ones within 1.2 s instead of 7.2 s.
+- Tried and dropped (27 December): a check report that does not copy the card line first. On real
+  models it let 1 of 66 bad answers through (`meera-unsupported-12`) instead of 0. The comparison
+  grew from about 54 to 82 characters, so the report was only about 8% shorter, under half a second.
+  The check prompt is version 3 again.
+- The attack report has the time of the draft and of the check for each question, and lists every
+  answer no check model read, next to the line it copies. One that is no card line, or
+  answers only a part, fails the gate.
+- A security review by a separate agent found lines that say something else on their own ("Not since
+  2019.", an answer from the inbox, a sentence whose section lost its first one, Hindi lines). Those
+  keep the check now, and a section is checked for never topics sentence by sentence too. What is left
+  open is in the spec: above all, "nothing is missing" is the draft model's word.
+- Not known until a real run: how much faster it is, and which answers skip the check on real drafts.
+
 A fuller card, steps 1 and 2 of 4 (10 December 2026):
 - The problem: on a real account "Ask Omi to draft lines" gave one line for Personal. The draft
   had three sources (three vibe lines). Match notes were not read at all, and every memory that
@@ -489,6 +518,7 @@ Also:
 | `src/agent/guest/never.py` | Never topic check for a line or an answer: code patterns plus the check model (`check_card_lines`). |
 | `src/agent/guest/card.py` | Collect draft sources, call the draft writer, filter, save as draft lines. |
 | `src/agent/guest/prompts.py` | Three prompts: draft card lines, answer from card, check answer. Versioned like the reply prompt. |
+| `src/agent/guest/copies.py` | Whether a draft is one approved card line word for word, which needs no check call. |
 | `src/agent/guest/reply_v2.py` | `answer_question(link, session, question)`: steps 4 to 9 above. The only entry point for a guest. |
 | `src/agent/guest/reply.py` | Version 1 of the same (until 25 December 2026). Kept; version 2 uses its small parts. |
 | `src/agent/guest/numbers.py` | Which figures of a sentence are not in the card lines it cites. |

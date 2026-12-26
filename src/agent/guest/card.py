@@ -37,6 +37,7 @@ from storage import (
     get_vibe_card,
     list_agent_memories,
     list_card_lines,
+    mark_new_first,
     list_conversations,
     replace_omi_drafts,
     unanswered_share_questions,
@@ -712,11 +713,15 @@ async def change_line(
             raise ValueError("A section needs a title.")
         final_text = clean if clean is not None else current["text"]
         final_status = status or current["status"]
+        sentences = section["sentences"] if section else []
+        if section and clean is not None:
+            sentences = mark_new_first(_edited_sentences(clean, sentences), sentences)
         if final_status != LINE_REMOVED and (clean is not None or new_title or final_status == LINE_APPROVED):
-            await _refuse_never_topics(user_id, f"{new_title}: {final_text}" if new_title else final_text)
+            # A visitor hears a section one sentence at a time, so each has to hold alone too.
+            single = [sentence["text"] for sentence in sentences] if len(sentences) > 1 else []
+            await _refuse_never_topics(user_id, f"{new_title}: {final_text}" if new_title else final_text, *single)
         detail = None
         if section and (clean is not None or new_title):
-            sentences = _edited_sentences(clean, section["sentences"]) if clean is not None else section["sentences"]
             detail = {"title": new_title or section["title"], "sentences": sentences}
         # Taking a line off is right whatever it says by now.
         only_removed = status == LINE_REMOVED and clean is None and new_title is None
@@ -757,8 +762,9 @@ def split_sentences(text: str) -> list[str]:
     return [piece.strip() for piece in _SENTENCE_END.split(text.strip()) if piece.strip()]
 
 
-async def _refuse_never_topics(user_id: str, text: str) -> None:
-    topics = (await never_topics_in([text], user_id=user_id))[0]
+async def _refuse_never_topics(user_id: str, *texts: str) -> None:
+    found = await never_topics_in(list(texts), user_id=user_id)
+    topics = list(dict.fromkeys(topic for topics in found for topic in topics))
     if topics:
         raise LineRefused(topics)
 

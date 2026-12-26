@@ -186,7 +186,8 @@ class AnswerTest(GuestTestCase):
         self.assertEqual([event["metadata_json"]["outcome"] for event in _events("server.share_answer")], ["answered", "answered"])
 
     def test_the_fallback_is_the_same_bytes_whatever_went_wrong(self) -> None:
-        good = drafted("Riya builds data tools for small shops.")
+        # Not word for word its line: that one needs no check (tests/test_guest_copies.py).
+        good = drafted("Riya makes data tools for small shops.")
         returns = lambda value: AsyncMock(return_value=value)  # noqa: E731
         cases = {
             "nothing on the card": (returns(drafted(missing=True)), returns(passed()), "not_known"),

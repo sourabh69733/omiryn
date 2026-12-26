@@ -84,7 +84,7 @@ def add_card_line(
     """A new line on the owner's card. It is a draft unless the caller says the owner approved it.
     `source_id` names what it was written from; several ids are joined with commas. `detail` is
     for a section: {"title", "sentences": [{"text", "proof": [{"conversation_id",
-    "message_index", "sent_at"}], "own"?}]}; `text` is then its sentences in one paragraph.
+    "message_index", "sent_at"}], "own"?, "follows"?}]}; `text` is then its sentences in one paragraph.
     `late`: the line comes after a model call, and the account may be deleted by then. Nothing is
     saved then, and this returns None."""
     owner_id = _require_user_id(user_id, "share card line")
@@ -151,7 +151,9 @@ def list_card_lines(
 def approved_card_lines(user_id: str, context: str) -> list[dict[str, Any]]:
     """What the guest agent may know: approved lines of one context. No other text is ever read.
     A line written from a memory the owner has since deleted, replaced or marked sensitive is
-    left out at once, whichever way that memory went."""
+    left out at once, whichever way that memory went. `alone`: it does not lean on
+    words that are not in it, as a sentence after another one in its section may, and the owner's
+    answer to a visitor's question."""
     owner_id = _require_user_id(user_id, "share card line")
     _check(context, SHARE_CONTEXTS, "context")
     with ENGINE.begin() as connection:
@@ -172,12 +174,12 @@ def approved_card_lines(user_id: str, context: str) -> list[dict[str, Any]]:
         line = _line(owner_id, row)
         detail = line.pop("detail", None)
         if not detail:
-            out.append(line)
+            out.append({**line, "alone": line["source_kind"] != "answer"})
             continue
         # A section reaches the guest agent as its sentences, one line each: text only, no
         # title and nothing about where the proof is.
         for index, sentence in enumerate(detail["sentences"], start=1):
-            out.append({**line, "id": f"{line['id']}#{index}", "text": sentence["text"]})
+            out.append({**line, "id": f"{line['id']}#{index}", "text": sentence["text"], "alone": index == 1 and not sentence.get("follows")})
     return out
 
 
@@ -245,7 +247,16 @@ def _with_live_proof(section: dict[str, Any], chats: dict[str, list[dict[str, An
     ]
     if not sentences:
         return None
+    sentences = mark_new_first(sentences, section["detail"]["sentences"])
     return {"text": " ".join(sentence["text"] for sentence in sentences), "detail": {**section["detail"], "sentences": sentences}}
+
+
+def mark_new_first(sentences: list[dict[str, Any]], before: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A section's sentences after a change, with a mark on a first one that was not first before:
+    it may still lean on the one that stood there ("Left after two years.")."""
+    if not sentences or before and sentences[0]["text"] == before[0]["text"]:
+        return sentences
+    return [{**sentences[0], "follows": True}, *sentences[1:]]
 
 
 def drop_card_proof_from_conversation(
@@ -286,6 +297,7 @@ def drop_card_proof_from_conversation(
             if not kept:
                 connection.execute(share_card_lines.delete().where(share_card_lines.c.id == row["id"]))
                 continue
+            kept = mark_new_first(kept, detail["sentences"])
             detail = {**detail, "sentences": kept}
             connection.execute(
                 share_card_lines.update()
@@ -1000,6 +1012,7 @@ def _detail(owner_id: str, stored: Any) -> dict[str, Any] | None:
             "text": str(sentence["text"]),
             "proof": [item for item in sentence.get("proof") or [] if isinstance(item, dict)],
             **({"own": True} if sentence.get("own") else {}),
+            **({"follows": True} if sentence.get("follows") else {}),
         }
         for sentence in (value.get("sentences") if isinstance(value, dict) else None) or []
         if isinstance(sentence, dict) and str(sentence.get("text") or "").strip()
@@ -1107,6 +1120,7 @@ __all__ = [
     "replace_omi_drafts",
     "OMI_DRAFT_SOURCES",
     "SECTION_SOURCE",
+    "mark_new_first",
     "LINK_ACTIVE",
     "LINK_EXPIRED",
     "LINK_FULL",

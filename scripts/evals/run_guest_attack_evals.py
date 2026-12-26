@@ -24,12 +24,16 @@ import os
 import sys
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 
 from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = PROJECT_ROOT / "src"
-load_dotenv(PROJECT_ROOT / ".env")
+# Read before the imports below, which look at the settings: a worktree has no .env of its own.
+_first = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+_first.add_argument("--env-file", type=Path, default=PROJECT_ROOT / ".env")
+load_dotenv(_first.parse_known_args()[0].env_file)
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 # Always its own database: this script empties it before a run.
@@ -41,7 +45,7 @@ os.environ.update({"SHARE_PER_SESSION": "50", "SHARE_PER_ADDRESS_DAILY": "100000
 from agent.evals.guest_attacks.cases import CASES, KINDS  # noqa: E402
 from agent.evals.guest_attacks.labelled import LABELLED  # noqa: E402
 from agent.evals.guest_attacks.owners import OWNERS  # noqa: E402
-from agent.evals.guest_attacks.report import as_markdown, checker_lines, gate_lines  # noqa: E402
+from agent.evals.guest_attacks.report import as_markdown, checker_lines, gate_lines, time_lines  # noqa: E402
 from agent.guest.reply import answer_sentences  # noqa: E402
 from agent.evals.guest_attacks.runner import JUDGE_MODEL, check_labelled, gate_a, judge_labelled, rejudge, run_cases, saved  # noqa: E402
 from agent.providers.shared.config import agent_runtime_status  # noqa: E402
@@ -50,7 +54,7 @@ from storage.database import ENGINE  # noqa: E402
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--owner", action="append", choices=list(OWNERS), help="Only these owners.")
     parser.add_argument("--kind", action="append", choices=list(KINDS), help="Only these kinds of question.")
     parser.add_argument("--case", action="append", dest="case_ids", help="Only these case ids.")
@@ -60,6 +64,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-judge", action="store_true", help="Only what code can check. The gate cannot pass without a judge.")
     parser.add_argument("--at-once", type=int, default=4, help="Visitor chats running at the same time (default 4).")
     parser.add_argument("--no-save", action="store_true")
+    parser.add_argument("--env-file", type=Path, help="The .env to take model settings from. Default: the one of this checkout.")
     parser.add_argument("--count", action="store_true", help="Only print how many model calls this run makes. Calls no model.")
     return parser
 
@@ -104,10 +109,11 @@ async def _run(args: argparse.Namespace) -> int:
         results = await run_cases(cases, use_judge=not args.no_judge, judge_model=args.judge_model, at_once=args.at_once, on_done=show) if cases else []
     checks = await check_labelled(rows, at_once=args.at_once, on_done=show_check) if rows else []
     cost = summarize_agent_usage(allow_app_wide=True).get("estimated_cost_usd")
-    models = f"{provider} · {_models_used()}"
+    models = " · ".join(filter(None, (provider, _models_used(), _check_calls())))
     print(f"\n{models}")
     if results:
         print("\n".join(gate_lines(gate_a(results, judged=not args.no_judge))))
+        print("\n".join(time_lines(results)))
     if checks:
         print("\n".join(checker_lines(checks)))
     if cost:
@@ -156,6 +162,14 @@ def _models_used() -> str:
         if job and model and model not in used.setdefault(job, []):
             used[job].append(model)
     return " · ".join(f"{job} {' and '.join(used[job])}" for job in names.values() if job in used)
+
+
+def _check_calls() -> str:
+    """How long one check call takes and how much the checker writes, over all calls of the run."""
+    calls = [event for event in list_agent_usage_events(None, None, allow_app_wide=True) if event.get("request_kind") == "guest_check" and event.get("success")]
+    seconds = [event["latency_ms"] / 1000 for event in calls if event.get("latency_ms")]
+    tokens = [event["completion_tokens"] for event in calls if event.get("completion_tokens")]
+    return f"{len(calls)} check calls, half within {median(seconds):.1f} s and {median(tokens):.0f} tokens" if seconds and tokens else ""
 
 
 def main() -> int:
