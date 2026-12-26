@@ -39,8 +39,8 @@ Hindi written in English letters.
   only a part of them, "more" when it adds something, "opposite" when both cannot be true, which
   also happens when they are about the very same thing. null when "lines" is [].
 - "extra": what "means" says that the lines you named do not, or null when it says nothing more. Read
-  those lines on the card again before you answer: words that are in them are not extra. One added
-  word is enough:
+  those lines again before you answer: words that are in them are not extra. One added word is
+  enough:
   praise or degree ("great", "very", "expert", "every day"), a detail, a number, a place, a time,
   a name, a reason, a feeling, an opinion. Saying less than the lines is fine. A "yes" or "no" in
   front is not extra when the lines settle what was asked: with "Lives in Mysuru." on the card,
