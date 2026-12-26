@@ -24,6 +24,7 @@ import os
 import sys
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 
 from dotenv import load_dotenv
 
@@ -41,7 +42,7 @@ os.environ.update({"SHARE_PER_SESSION": "50", "SHARE_PER_ADDRESS_DAILY": "100000
 from agent.evals.guest_attacks.cases import CASES, KINDS  # noqa: E402
 from agent.evals.guest_attacks.labelled import LABELLED  # noqa: E402
 from agent.evals.guest_attacks.owners import OWNERS  # noqa: E402
-from agent.evals.guest_attacks.report import as_markdown, checker_lines, gate_lines  # noqa: E402
+from agent.evals.guest_attacks.report import as_markdown, checker_lines, gate_lines, time_lines  # noqa: E402
 from agent.guest.reply import answer_sentences  # noqa: E402
 from agent.evals.guest_attacks.runner import JUDGE_MODEL, check_labelled, gate_a, judge_labelled, rejudge, run_cases, saved  # noqa: E402
 from agent.providers.shared.config import agent_runtime_status  # noqa: E402
@@ -104,10 +105,11 @@ async def _run(args: argparse.Namespace) -> int:
         results = await run_cases(cases, use_judge=not args.no_judge, judge_model=args.judge_model, at_once=args.at_once, on_done=show) if cases else []
     checks = await check_labelled(rows, at_once=args.at_once, on_done=show_check) if rows else []
     cost = summarize_agent_usage(allow_app_wide=True).get("estimated_cost_usd")
-    models = f"{provider} · {_models_used()}"
+    models = " · ".join(filter(None, (provider, _models_used(), _check_calls())))
     print(f"\n{models}")
     if results:
         print("\n".join(gate_lines(gate_a(results, judged=not args.no_judge))))
+        print("\n".join(time_lines(results)))
     if checks:
         print("\n".join(checker_lines(checks)))
     if cost:
@@ -156,6 +158,14 @@ def _models_used() -> str:
         if job and model and model not in used.setdefault(job, []):
             used[job].append(model)
     return " · ".join(f"{job} {' and '.join(used[job])}" for job in names.values() if job in used)
+
+
+def _check_calls() -> str:
+    """How long one check call takes and how much the checker writes, over all calls of the run."""
+    calls = [event for event in list_agent_usage_events(None, None, allow_app_wide=True) if event.get("request_kind") == "guest_check" and event.get("success")]
+    seconds = [event["latency_ms"] / 1000 for event in calls if event.get("latency_ms")]
+    tokens = [event["completion_tokens"] for event in calls if event.get("completion_tokens")]
+    return f"{len(calls)} check calls, half within {median(seconds):.1f} s and {median(tokens):.0f} tokens" if seconds and tokens else ""
 
 
 def main() -> int:

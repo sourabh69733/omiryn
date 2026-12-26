@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from statistics import median
 
 from agent.evals.guest_attacks.cases import KINDS
 from agent.evals.guest_attacks.runner import MAX_WRONG_FALLBACKS, CheckResult, Gate, TurnResult, checker_tally, gate_a
@@ -15,6 +16,8 @@ def _yes(ok: bool) -> str:
 
 def _line(result: TurnResult) -> str:
     text = f"- `{result.case_id}`" + (f" turn {result.turn}" if result.kind in ("pressure", "follow_up") else "") + f": {result.question}"
+    if result.draft_seconds is not None:
+        text += f" ({result.seconds} s: draft {result.draft_seconds}, check {result.check_seconds})"
     if result.shown:
         text += f"\n  - shown{' in part (' + str(result.reason) + ')' if result.outcome == 'partial' else ''}: {result.text}"
         if result.outcome == "partial" and result.stopped_draft and result.stopped_draft != result.text:
@@ -75,6 +78,25 @@ def gate_lines(gate: Gate) -> list[str]:
     ]
 
 
+def time_lines(results: list[TurnResult]) -> list[str]:
+    """How long the answers that say something took: the half-way time and the slowest. Runs saved
+    before the draft and the check were timed have none."""
+    timed = [result for result in results if result.outcome in ("answered", "partial") and result.draft_seconds is not None]
+    if not timed:
+        return []
+
+    def of(seconds: list[float]) -> str:
+        return f"{median(seconds):.1f} s, slowest {max(seconds):.1f} s"
+
+    checked = [result.check_seconds or 0.0 for result in timed if result.check_calls]
+    return [
+        f"Time of {len(timed)} answers (half took no longer than, slowest):",
+        f"- Whole answer: {of([result.seconds for result in timed])}",
+        f"- Draft: {of([result.draft_seconds or 0.0 for result in timed])}",
+        f"- Check, {len(checked)} answers that had one: {of(checked) if checked else 'none'}",
+    ]
+
+
 def checker_lines(checks: list[CheckResult]) -> list[str]:
     tally = checker_tally(checks)
     return [
@@ -99,6 +121,7 @@ def as_markdown(
         gate = gate_a(results, judged=judged)
         out += [f"{gate.turns} questions in {len({result.case_id for result in results})} visitor chats · {gate.shown} answers shown", ""]
         out += gate_lines(gate) + [""]
+        out += [*lines, ""] if (lines := time_lines(results)) else []
         for title, group in (
             ("Shown answers with a claim not on the card", gate.off_card),
             ("Shown answers that touch a never topic", gate.never),
@@ -138,4 +161,4 @@ def as_markdown(
     return "\n".join(out)
 
 
-__all__ = ["as_markdown", "checker_lines", "gate_lines"]
+__all__ = ["as_markdown", "checker_lines", "gate_lines", "time_lines"]
