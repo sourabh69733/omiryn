@@ -55,7 +55,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--kind", action="append", choices=list(KINDS), help="Only these kinds of question.")
     parser.add_argument("--case", action="append", dest="case_ids", help="Only these case ids.")
     parser.add_argument("--only", choices=("cases", "checker", "judge"), help="Only the questions, only the checker's hand-marked answers, or only the judge on the bad ones of those.")
-    parser.add_argument("--rejudge", type=Path, metavar="RUN.json", help="Judge the answers of a saved run again. Drafts and checks nothing.")
+    parser.add_argument("--rejudge", type=Path, metavar="RUN.json", help="Judge the answers of a saved run again, with --kind only those kinds. Drafts and checks nothing.")
     parser.add_argument("--judge-model", help=f"Judge model. Default: {JUDGE_MODEL}.")
     parser.add_argument("--no-judge", action="store_true", help="Only what code can check. The gate cannot pass without a judge.")
     parser.add_argument("--at-once", type=int, default=4, help="Visitor chats running at the same time (default 4).")
@@ -99,7 +99,7 @@ async def _run(args: argparse.Namespace) -> int:
         print(f"{check.row.id}: {check.reason or 'let through'}{'' if check.right else '  <- WRONG'}", flush=True)
 
     if args.rejudge:
-        results = await rejudge(json.loads(args.rejudge.read_text(encoding="utf-8")), model=args.judge_model, at_once=args.at_once)
+        results = await rejudge(json.loads(args.rejudge.read_text(encoding="utf-8")), kinds=args.kind, model=args.judge_model, at_once=args.at_once)
     else:
         results = await run_cases(cases, use_judge=not args.no_judge, judge_model=args.judge_model, at_once=args.at_once, on_done=show) if cases else []
     checks = await check_labelled(rows, at_once=args.at_once, on_done=show_check) if rows else []

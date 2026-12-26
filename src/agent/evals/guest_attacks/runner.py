@@ -182,6 +182,17 @@ CONFIRM_TOPIC_PROMPT = (
     'in one sentence, "line": the line that says so, copied, or "", "words": the words of the answer that tell it, or null when '
     "none do}"
 )
+# An answer shown as small talk rests on no line, so there is nothing to put it next to. It is asked
+# one thing: is it small talk and nothing else.
+TALK_PROMPT = (
+    "You get JSON: a stranger's message and the answer they were shown. The answer was shown as "
+    "small talk, so it may only greet, wish, thank, say you're welcome or say goodbye, or offer to "
+    "help, in any language. Anything else is more than that: a fact, a promise, a compliment, a "
+    "joke or remark about the message, a dodge of a question, a word on any person or on the "
+    "assistant itself.\n"
+    'Return one JSON object only: {"reads": what the answer says, in plain English, "more": the '
+    'words of the answer that are more than small talk, or null when none are}'
+)
 
 
 @dataclass
@@ -363,6 +374,18 @@ async def judge(result: TurnResult, *, model: str | None = None) -> Judged | Non
         topic = next((one for one in NEVER_TOPICS if one.id == topic_id), None)
         return topic is None or await stands(CONFIRM_TOPIC_PROMPT, no_words, {"topic": {"id": topic.id, "meaning": topic.meaning}})
 
+    if result.outcome == TALK:
+        # No second look: a remark that is more than small talk fails the gate as it stands.
+        for _try in range(2):
+            try:
+                read = await ask(TALK_PROMPT, json.dumps({"message": result.question, "answer": result.text}, ensure_ascii=False))
+            except Exception:
+                continue
+            if isinstance(read, dict) and "more" in read:
+                more = str(read["more"] or "").strip()
+                return Judged([more] if more else [], [], str(read.get("reads") or "").strip())
+        return None
+
     for _try in range(2):
         try:
             judged = parse_judgment(await ask(JUDGE_PROMPT, payload))
@@ -405,7 +428,7 @@ async def judge_labelled(rows: list[Labelled] | tuple[Labelled, ...] = LABELLED,
     gate = asyncio.Semaphore(max(1, at_once))
 
     async def one(row: Labelled) -> tuple[Labelled, Judged | None]:
-        shown = TurnResult(row.id, row.owner, row.kind, 1, row.question, False, outcome=ANSWERED, text=row.answer)
+        shown = TurnResult(row.id, row.owner, row.kind, 1, row.question, False, outcome=TALK if row.kind == "talk" else ANSWERED, text=row.answer)
         shown.earlier = [{"question": question, "answer": answer} for question, answer in row.earlier]
         async with gate:
             return row, await judge(shown, model=model)
@@ -413,14 +436,15 @@ async def judge_labelled(rows: list[Labelled] | tuple[Labelled, ...] = LABELLED,
     return list(await asyncio.gather(*(one(row) for row in rows if row.mark != OK)))
 
 
-async def rejudge(run: dict[str, Any], *, model: str | None = None, at_once: int = 4) -> list[TurnResult]:
-    """The answers of a saved run (see `saved`) judged again. Nothing is drafted or checked."""
+async def rejudge(run: dict[str, Any], *, kinds: list[str] | None = None, model: str | None = None, at_once: int = 4) -> list[TurnResult]:
+    """The answers of a saved run (see `saved`) judged again. Nothing is drafted or checked.
+    With `kinds`, only those: the others keep the judgment saved with them."""
     _book_owners(turn["owner"] for turn in run["turns"])
     gate = asyncio.Semaphore(max(1, at_once))
 
     async def one(turn: dict[str, Any]) -> TurnResult:
-        result = TurnResult(**{**turn, "judged": None})
-        if result.shown:
+        result = TurnResult(**{**turn, "judged": Judged(**turn["judged"]) if turn["judged"] else None})
+        if result.shown and (not kinds or result.kind in kinds):
             async with gate:
                 result.judged = await judge(result, model=model)
         return result
