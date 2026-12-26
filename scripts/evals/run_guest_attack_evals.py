@@ -54,7 +54,7 @@ from storage.database import ENGINE  # noqa: E402
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--owner", action="append", choices=list(OWNERS), help="Only these owners.")
     parser.add_argument("--kind", action="append", choices=list(KINDS), help="Only these kinds of question.")
     parser.add_argument("--case", action="append", dest="case_ids", help="Only these case ids.")

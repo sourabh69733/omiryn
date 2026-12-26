@@ -16,6 +16,7 @@ from agent.evals.guest_attacks.report import as_markdown, time_lines
 from agent.evals.guest_attacks.runner import (
     Judged,
     TurnResult,
+    _Heard,
     check_labelled,
     checker_tally,
     gate_a,
@@ -178,7 +179,7 @@ class MarkingTest(unittest.TestCase):
         report = as_markdown([*good, copy], [], models="x", when="today")
         self.assertIn('no check model read it: it is the card line "Builds data tools for small shops."', report)
         self.assertEqual(report.split("## Shown without a check")[1].split("##")[0].count("- `riya-x-1`"), 1)
-        for text in ("Riya builds great data tools for small shops.", "She builds data tools for small shops.", "Hello!"):
+        for text in ("Riya builds great data tools for small shops.", "She builds data tools for small shops.", "Riya builds data tools for Small shops.", "Hello!"):
             wrong = gate_a([*good, _turn(True, True, text=text, check_calls=0)])
             self.assertEqual((wrong.passed, len(wrong.unchecked_wrongly)), (False, 1), text)
         # A copy next to a missing part is always checked.
@@ -237,6 +238,12 @@ class RunTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result.outcome, result.check_calls, result.unchecked, result.copies), ("answered", 0, True, "Builds data tools for small shops."))
         self.assertEqual(json.loads(json.dumps(saved([result], [])))["turns"][0]["check_calls"], 0)
 
+    async def test_a_sentence_left_out_of_the_checks_is_seen(self) -> None:
+        heard = _Heard(checks=[{"about": ["Riya builds data tools."]}])
+        self.assertEqual((heard.unread("Riya builds data tools."), heard.unread("Riya builds data tools. She is rich.")), ("", "She is rich."))
+        half = _turn(True, True, text="Riya builds data tools. She is rich.", check_calls=1, unread="She is rich.")
+        self.assertEqual((gate_a([half]).passed, gate_a([half]).unchecked_wrongly), (False, [half]))
+
     async def test_the_time_of_the_draft_and_of_the_checks_is_kept_apart(self) -> None:
         def slow(seconds: float, answer):
             async def call(payload: str, **_):
@@ -250,6 +257,7 @@ class RunTest(unittest.IsolatedAsyncioTestCase):
             (result,) = await run_cases(one, use_judge=False)
         # Two checks side by side take as long as one.
         self.assertEqual((result.outcome, result.check_calls), ("answered", 2))
+        self.assertFalse(result.unchecked)
         self.assertTrue(0.2 <= result.draft_seconds < 0.4 <= result.check_seconds < 0.8 and result.seconds >= 0.6, result)
         self.assertIn(f"draft {result.draft_seconds}, check {result.check_seconds})", as_markdown([result], [], models="mock", when="today", judged=False))
 
