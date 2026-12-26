@@ -201,6 +201,8 @@ class AnswerQuestionTest(unittest.TestCase):
         self.link, self.token = create_share_link(OWNER, "work", "Bio")
         self.session = start_share_session(self.link, "mark-a", adult_ok=True)
         self.draft = {"sentences": [{"text": BUILDS.text, "kind": "person", "from": ["L1"]}, {"text": CHARGES.text, "kind": "person", "from": ["L2"]}], "missing": False}
+        # Not word for word its line, so a check has to rule on it (tests/test_guest_copies.py).
+        self.near_copy = {"sentences": [{"text": "Riya makes data tools for small shops.", "kind": "person", "from": ["L1"]}], "missing": False}
 
     async def good_check(self, payload: str, **_) -> dict:
         (one,) = json.loads(payload)["sentences"]
@@ -307,11 +309,11 @@ class AnswerQuestionTest(unittest.TestCase):
         async def check(payload: str, **_):
             return answers.pop() if answers else await self.good_check(payload)
 
-        one = {"sentences": self.draft["sentences"][:1], "missing": False}
+        one = self.near_copy
         self.assertEqual((self.ask(draft=one, check=check).reason, self.checked.call_count), ("never_topic", 1))
 
     def test_a_ruling_that_says_the_opposite_is_not_asked_for_again(self) -> None:
-        one = {"sentences": self.draft["sentences"][:1], "missing": False}
+        one = self.near_copy
         for fit in ("opposite", "Opposite", "more", "contradicts"):
             async def check(payload: str, fit=fit, **_):
                 verdict = await self.good_check(payload)
@@ -330,7 +332,7 @@ class AnswerQuestionTest(unittest.TestCase):
                 del verdict["sentences"][0]["extra"]
             return verdict
 
-        one = {"sentences": self.draft["sentences"][:1], "missing": False}
+        one = self.near_copy
         self.assertEqual((self.ask(draft=one, check=check).outcome, self.checked.call_count), ("answered", 2))
 
     def test_the_assistants_facts_are_told_as_facts_with_ids_apart_from_the_card(self) -> None:
