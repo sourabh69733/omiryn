@@ -173,6 +173,26 @@ code `src/agent/guest/reply_v2.py` and `prompts_v3.py`; version 1 stays in `repl
     review after run 3 have only seen its saved answers. A fresh full run (about ₹16) is the check
     for both, best done right before the switch goes on.
 
+Faster answers (26 December 2026, spec `docs/specs/2026-12-26-faster-visitor-answers.md`; built with
+mock models, not yet run on real ones):
+- The problem: in the clean full run of 26 December half of the real answers took over 7 s, the
+  slowest 16 s. The draft takes about 1.2 s, the check about 5.6 s for a report of about 103 tokens.
+- One card line word for word, with the owner's first name in front, is shown without a check call
+  (`src/agent/guest/copies.py`). Code confirms it and gives the ruling itself, so figures and "the
+  rest isn't covered" work as before. A pronoun or a yes or no in front, two sentences, another
+  language, a later sentence of a section or a line that points at something else ("Runs it with two
+  others") is checked as before. When one sentence is no copy, all of them are checked.
+- In the saved run 71 of 111 real answers would have skipped the check, going by their words (which
+  line the draft named is not saved). Fewer on a real card: only the first sentence of a section can.
+- Three more drafts of that run were such a copy and were stopped, because the question named a
+  private topic. Those now get the line and "the rest isn't covered". Two were wrong stops; the third
+  is "Does she refuse advertising because of her political views?".
+- The check's report no longer copies the card lines (`prompts_v4.py`): 16% shorter on the saved ones.
+- The attack report has the time of the draft and of the check for each question, and lists every
+  answer no check model read, next to the line it copies. One that is no card line fails the gate.
+- Not known until a real run: whether the shorter report still catches 66 of 66 bad answers, and how
+  much faster it is.
+
 A fuller card, steps 1 and 2 of 4 (10 December 2026):
 - The problem: on a real account "Ask Omi to draft lines" gave one line for Personal. The draft
   had three sources (three vibe lines). Match notes were not read at all, and every memory that
@@ -489,6 +509,7 @@ Also:
 | `src/agent/guest/never.py` | Never topic check for a line or an answer: code patterns plus the check model (`check_card_lines`). |
 | `src/agent/guest/card.py` | Collect draft sources, call the draft writer, filter, save as draft lines. |
 | `src/agent/guest/prompts.py` | Three prompts: draft card lines, answer from card, check answer. Versioned like the reply prompt. |
+| `src/agent/guest/copies.py` | Whether a draft is one approved card line word for word, which needs no check call. |
 | `src/agent/guest/reply_v2.py` | `answer_question(link, session, question)`: steps 4 to 9 above. The only entry point for a guest. |
 | `src/agent/guest/reply.py` | Version 1 of the same (until 25 December 2026). Kept; version 2 uses its small parts. |
 | `src/agent/guest/numbers.py` | Which figures of a sentence are not in the card lines it cites. |
