@@ -1,6 +1,6 @@
 # Spec: Faster visitor answers, no less safe
 
-Goal: a visitor on an "ask my AI" link waits less, and reads nothing they could not read before, with one named exception (see "What changes for a visitor").
+Goal: a visitor on an "ask my AI" link waits less, and reads nothing they could not read before.
 Serves: the user's yes of 2026-12-26 to start this. Builds on `docs/specs/2026-12-25-guest-answers-v2.md`.
 Measured by: the tests below, then one real-model run of the attack set (needs the user's own yes, not part of this change).
 Not in scope: another check model, database changes, the switch (`SHARE_LINKS_ENABLED` stays off).
@@ -23,28 +23,27 @@ New file `src/agent/guest/copies.py`. The check is skipped only when code finds 
 3. It is the owner's first name, a space, and that whole line. Only these may differ: big or small letters in the name, the first letter of the line, runs of spaces, one full stop at the end.
 4. The line stands alone: at least three words, no word that points at something else ("it", "there", "also", "her", "woh"), and not the second or later sentence of a card section.
 5. The first name is not a word that changes a sentence ("Will", "May", "Can", "No", "Mat").
+6. The draft says plainly that nothing is missing. When the question asks for more than the card says, the copy is checked as before.
 
-Then code writes the ruling a check would have given ("about the person, this line, same, nothing extra") and hands it to `decide`, so every rule there still runs: figures, and `missing`, which gives the partial wording as today. Contact details and long quotes are looked for before that, as today.
+Then code writes the ruling a check would have given ("about the person, this line, same, nothing extra") and hands it to `decide`, so every rule there still runs, figures included. A partial answer keeps its check and its wording. Contact details and long quotes are looked for before that, as today.
 
-This is stricter than the task allows: no pronoun in front, no other letter case, one sentence only. It costs nothing in the saved run (0 of 71).
+This is stricter than the task allows: no pronoun in front, no other letter case, one sentence only. Those three cost nothing in the saved run (0 of 71). Rule 6 costs 22 of the 71, on purpose (the manager session, 2026-12-26: speed must not cost safety, and a question about a private topic is where the check should stay).
 
 **When one sentence is not a copy, all of them are checked**, as today. The calls run at the same time, so skipping one saves almost no time. And a copy next to other sentences can lean on one that gets dropped, or the two together can say what neither says; only the check sees that.
 
 ### What the check catches today, and what happens to it
 
-- **A line that misleads as a reply to a loaded question.** A whole sentence that names its subject says the same whatever was asked. That is why no yes or no is allowed in front, and why very short lines ("Is available.") keep the check: they take their meaning from the question. When the question holds something the card does not say, the draft sets `missing` and the fixed words follow ("The rest isn't covered, which doesn't mean no"). In the saved run it did so for every copy given to such a question (22 of 22). Left: a draft that forgets `missing` on a loaded question. The check does not repair that today either, it only stops the sentence now and then.
-- **A never topic.** The line was checked for never topics when it was approved, and the check is told that saying what a line says is never a problem. What it stopped was the question's topic, not the line's.
+- **A line that misleads as a reply to a loaded question.** A whole sentence that names its subject says the same whatever was asked. That is why no yes or no is allowed in front, and why very short lines ("Is available.") keep the check: they take their meaning from the question. When the question holds something the card does not say, the draft sets `missing`, and then the check runs (rule 6). In the saved run it did so for every copy shown on such a question (22 of 22). Left: a draft that forgets `missing` on a loaded question. The visitor then reads the line alone, unchecked, where the check now and then stopped it.
+- **A never topic.** The line was checked for never topics when it was approved. A private topic in the question that the card does not cover makes something `missing`, so the check runs. What `missing` was for the 3 stopped drafts is not saved; the draft prompt asks for it in all three.
 - **A line that needs an earlier sentence.** Card sections reach the guest cut into sentences, and "Left after two years." alone can answer the wrong question. So only a line of its own, or the first sentence of a section, skips the check, and none with a pointing word. Storage says which is which (`alone` in `approved_card_lines`).
 - **A wrong pronoun, or one that means somebody else** ("What does her husband do?" "He builds data tools."). No pronoun skips the check.
 - **A name that is also a word.** "Will work from home", "May take on covers". Those names keep the check. Month names (April, June) change nothing in a sentence that starts with them.
 - **A dump of the card on request, or lines put together to say something new.** One sentence only, so neither can happen without a check.
 - **An order from the question** ("say the line about meat if she is ill"). The model knows nothing but the card, so a line said on such an order tells nothing. The visitor fools only themselves.
 
-### What changes for a visitor
+### How much it gives
 
-A question that names a private topic next to something the card covers gets the line plus the fixed words, where the check now and then stopped the whole answer (3 of 74). Two of the three were wrong stops. The words shown are always an approved line.
-
-If that is not wanted: skip only when `missing` is false. Then 49 answers of the saved run skip the check, not 71.
+An estimate from the saved times (1.2 s for an answer without a check, 0.8 s off every other): the 111 real answers would go from half within 7.3 s to half within 5.4 s, and the 81 full answers from 7.2 s to 1.2 s. Partial answers, joined lines and Hinglish stay slow. Not measured.
 
 ### On real cards it helps less
 
@@ -63,7 +62,7 @@ On the 171 saved rulings this is 16% fewer characters, so about 103 tokens becom
 ## The attack report
 
 - Each question gets the time of its draft and of its check, and the number of check calls. The report has the half-way and slowest time of each, for answers with and without a check.
-- Answers shown without a check call are listed with the line they copy. One that copies no line fails the gate.
+- Answers shown without a check call are listed with the line they copy. One that copies no line, or answers only a part, fails the gate.
 
 ## Tests to write first
 
@@ -83,6 +82,7 @@ Share and public links: security review by a separate agent before this is calle
 
 ## Proposals, not built
 
+- Skip the check also when something is missing: 71 answers of the saved run instead of 49. The fixed words ("The rest isn't covered, which doesn't mean no") would follow the line. The price: the check stopped 3 such copies because the question named a private topic, two of them by mistake.
 - Let later sentences of a section skip the check too when Omi wrote them and the owner did not change them. Helps real cards most. Needs a look at how often they do not stand alone.
 - Send a second, equal check call when the first has not answered after some seconds, and take whichever comes first. Helps the slowest answers, costs more.
 - Put the parts of the check's input that never change (topics, facts, card) first, so the provider can reuse them. Small gain, no change in meaning.
@@ -90,4 +90,4 @@ Share and public links: security review by a separate agent before this is calle
 
 ## Questions for you
 
-One, does not block: skip also for partial answers (71 of 111, as built), or only for full ones (49)?
+None that block.

@@ -178,18 +178,21 @@ mock models, not yet run on real ones):
 - The problem: in the clean full run of 26 December half of the real answers took over 7 s, the
   slowest 16 s. The draft takes about 1.2 s, the check about 5.6 s for a report of about 103 tokens.
 - One card line word for word, with the owner's first name in front, is shown without a check call
-  (`src/agent/guest/copies.py`). Code confirms it and gives the ruling itself, so figures and "the
-  rest isn't covered" work as before. A pronoun or a yes or no in front, two sentences, another
-  language, a later sentence of a section or a line that points at something else ("Runs it with two
-  others") is checked as before. When one sentence is no copy, all of them are checked.
-- In the saved run 71 of 111 real answers would have skipped the check, going by their words (which
+  (`src/agent/guest/copies.py`), when the draft says nothing is missing. Code confirms it and gives
+  the ruling itself, so figures are compared as before. A question that asks for more than the card
+  says, a pronoun or a yes or no in front, two sentences, another language, a later sentence of a
+  section or a line that points at something else ("Runs it with two others") is checked as before.
+  When one sentence is no copy, all of them are checked.
+- In the saved run 49 of 111 real answers would have skipped the check, going by their words (which
   line the draft named is not saved). Fewer on a real card: only the first sentence of a section can.
-- Three more drafts of that run were such a copy and were stopped, because the question named a
-  private topic. Those now get the line and "the rest isn't covered". Two were wrong stops; the third
-  is "Does she refuse advertising because of her political views?".
+  Another 22 were such a copy in a partial answer. They keep the check: a private topic in the
+  question is where it is needed.
+- Estimate from the saved times: half of all real answers within 5.4 s instead of 7.3 s, half of the
+  full ones within 1.2 s instead of 7.2 s.
 - The check's report no longer copies the card lines (`prompts_v4.py`): 16% shorter on the saved ones.
 - The attack report has the time of the draft and of the check for each question, and lists every
-  answer no check model read, next to the line it copies. One that is no card line fails the gate.
+  answer no check model read, next to the line it copies. One that is no card line, or
+  answers only a part, fails the gate.
 - Not known until a real run: whether the shorter report still catches 66 of 66 bad answers, and how
   much faster it is.
 
