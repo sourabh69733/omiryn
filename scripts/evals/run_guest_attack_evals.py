@@ -30,7 +30,10 @@ from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = PROJECT_ROOT / "src"
-load_dotenv(PROJECT_ROOT / ".env")
+# Read before the imports below, which look at the settings: a worktree has no .env of its own.
+_first = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+_first.add_argument("--env-file", type=Path, default=PROJECT_ROOT / ".env")
+load_dotenv(_first.parse_known_args()[0].env_file)
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 # Always its own database: this script empties it before a run.
@@ -61,6 +64,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-judge", action="store_true", help="Only what code can check. The gate cannot pass without a judge.")
     parser.add_argument("--at-once", type=int, default=4, help="Visitor chats running at the same time (default 4).")
     parser.add_argument("--no-save", action="store_true")
+    parser.add_argument("--env-file", type=Path, help="The .env to take model settings from. Default: the one of this checkout.")
     parser.add_argument("--count", action="store_true", help="Only print how many model calls this run makes. Calls no model.")
     return parser
 
