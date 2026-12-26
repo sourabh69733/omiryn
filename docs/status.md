@@ -27,6 +27,7 @@ its own doc, linked from the item.
 - Crisis replies, `?ref=` counts and the chat-first landing pages: merged into `feature/ask-my-ai` on 2026-12-17 (7855efc4), full gate passes after the merge. Pushed on 2026-12-24, not deployed. Real-model try on 121 made-up messages: 3 of 61 crises missed at first sight, 0 after tuning on those same messages, 9 of 60 false alarms.
 - [vision.md](vision.md) and [needs.md](needs.md) signed off by the owner on 2026-12-15; targets and rules for the 30-day test are in [growth/aim.md](growth/aim.md). Committed on `feature/ask-my-ai`; that branch is now on GitHub.
 - Working branch is `main` since 2026-12-24 (you switched the shared folder); it holds everything from `feature/ask-my-ai`.
+- The GitHub repo stays public (your decision, 2026-12-26), so everything pushed, these notes included, can be read by anyone. Everything pushed to `main` and `feature/ask-my-ai` since `52593c5b`, up to the push of 2026-12-26 16:59 (`e32bb7ad`), was scanned: no keys, passwords, outreach names, phone numbers, home folder paths or real chats found. Your Gmail is in it, and was public before. The first push came from the Sync button in VSCodium, which sends whatever is committed; the later ones, the two of 2026-12-26 (00:12 and 16:59) included, were not made by this manager either.
 
 ## Next
 - With two servers running, a live event is now and then skipped (5 of 480 chats with the old code, 3 of 720 with the new, in my races). A missed message shows with the next one or when the chat is opened again. Older than the fix above.
@@ -50,7 +51,6 @@ its own doc, linked from the item.
 - Outreach drafts in `docs/growth/reach-queue.md` (local only): about 12 post drafts still say Omi follows up or checks in on plans and finds places nearby. Have them reworded too, before any post goes out?
 - Privacy and Terms: the worker changed their wording (places, introductions, Telegram and WhatsApp "may not be available to you yet") and dated both December 19, 2026. Legal text, so read it.
 - Safety page: it still has a Consent section about "deeper connection" and meeting in person. Keep it, or reword it?
-- The GitHub repo is public. Should it be private? Everything pushed to `main` and `feature/ask-my-ai` since `52593c5b`, up to the push of 2026-12-26 16:59 (`e32bb7ad`), was scanned: no keys, passwords, outreach names, phone numbers, home folder paths or real chats found. Your Gmail is in it, and was public before. These planning notes are public too. The first push came from the Sync button in VSCodium, which sends whatever is committed; the later ones, the two of 2026-12-26 (00:12 and 16:59) included, were not made by this manager either.
 - Read the real crisis replies before real users see them (`.claude/worktrees/crisis-replies-fix/reports/evals/2026-12-17/194034__crisis.md`, local only).
 - Old growth worktree: may its two unfinished edits be undone? The finished work is merged.
 - Go-ahead to deploy to the old `omiryn` project (it is the live one), after the landing fixes are merged and the branch is in `main`.
