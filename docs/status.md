@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-27
+Updated: 2026-12-28
 
 Only the manager edits this file. One line per item. Longer detail goes in
 its own doc, linked from the item.
@@ -27,8 +27,9 @@ its own doc, linked from the item.
 - Reply fixes (no egging on self-harm jokes, fitting crisis advice, readable Hindi, safety page, prompt v4.8 as the default) and the crisis timeout fix (a stand-in model, then a general helpline note when nobody could check a message): merged into `feature/ask-my-ai` on 2026-12-18 (f094f183), full gate passes after the merge (2,056 Python tests). Not deployed. Stand-in tried on the real model on 2026-12-18, both checks forced to fail: 0 of 59 made-up crises missed, 1 of 83 false alarms, $0.16; I checked the raw reports. Details and what is still open: [crisis-replies.md](crisis-replies.md).
 - Crisis replies, `?ref=` counts and the chat-first landing pages: merged into `feature/ask-my-ai` on 2026-12-17 (7855efc4), full gate passes after the merge. Pushed on 2026-12-24, not deployed. Real-model try on 121 made-up messages: 3 of 61 crises missed at first sight, 0 after tuning on those same messages, 9 of 60 false alarms.
 - [vision.md](vision.md) and [needs.md](needs.md) signed off by the owner on 2026-12-15; targets and rules for the 30-day test are in [growth/aim.md](growth/aim.md). Committed on `feature/ask-my-ai`; that branch is now on GitHub.
+- GCP, read on 2026-12-28, nothing changed there: the live API still runs the code of 2026-12-06, with 1 to 10 requests on most days. The `omiryn` project also holds DealDost data and secrets, so it must not be switched off as a whole. Leftover: old server images (3.4 GB) and build uploads (0.6 GB), well under $1 a month.
 - Working branch is `main` since 2026-12-24 (you switched the shared folder); it holds everything from `feature/ask-my-ai`.
-- The GitHub repo stays public (your decision, 2026-12-26), so everything pushed, these notes included, can be read by anyone. Everything pushed to `main` and `feature/ask-my-ai` since `52593c5b`, up to the push of 2026-12-27 01:17 (`0bc8a427`), was scanned: no keys, passwords, outreach names, phone numbers, home folder paths or real chats found. Your Gmail is in it, and was public before. The first push came from the Sync button in VSCodium, which sends whatever is committed; the later ones, up to the one of 2026-12-27 01:17, were not made by this manager either.
+- The GitHub repo stays public (your decision, 2026-12-26), so everything pushed, these notes included, can be read by anyone. Everything pushed to `main` and `feature/ask-my-ai` since `52593c5b`, up to the push of 2026-12-27 02:34 (`b791004b`), was scanned: no keys, passwords, outreach names, phone numbers, home folder paths or real chats found. Your Gmail is in it, and was public before. The first push came from the Sync button in VSCodium, which sends whatever is committed; the later ones, up to the one of 2026-12-27 02:34, were not made by this manager either.
 
 ## Next
 - "Ask my AI" answers that need the check are still slow (half within 6.7 s, slowest 18.7 s): the check model (Qwen3-235B on DeepInfra) writes about 100 tokens at 20 to 25 a second, and the provider's speed varies. Next to try: a faster check model, measured on the 66 bad answers first (paid, needs your yes).
@@ -59,7 +60,8 @@ its own doc, linked from the item.
 - Old growth worktree: may its two unfinished edits be undone? The finished work is merged.
 - Go-ahead to deploy to the old `omiryn` project (it is the live one), after the landing fixes are merged and the branch is in `main`.
 - Before the deploy: check `.gcp.env` holds every setting the live service needs, since the script replaces them all.
-- Spending: set a limit at DeepInfra, and allow a budget alert on the GCP project. Read on 2026-12-19: no monitoring alerts exist; daily backups succeed, but a restore was never tested.
+- Spending: set a limit at DeepInfra, and allow a budget alert on the GCP project. Read on 2026-12-28: only project `omiryn` bills, about $10 a month by list prices (estimate; the real bill can't be read from here), nearly all of it the database. No monitoring alerts or uptime checks exist; whether a budget exists can't be read. Daily backups succeed (7 kept, newest 2026-12-28), but a restore was never tested.
+- GCP access settings: two small fixes wait on your yes, found on 2026-12-28. The details are not written here, because this file is public; ask the manager session.
 - Someone outside your Google account to sign in on a phone right after the deploy, then delete the account again.
 - Ask my AI: privacy wording, lawyer review, and a try on your phone inside Instagram and WhatsApp.
 - 30-day test rule: what to do if 8 or more return but fewer than 5 say "very disappointed" (the rules don't cover it). Must be set before day 1.
